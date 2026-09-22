@@ -730,12 +730,14 @@ namespace WPEFramework
                 }
             }
 #endif
-
+#ifdef RDK_APPMANAGERS_DEBUG
             std::ifstream inFile("/tmp/specchange");
             if (inFile.good())
             {
                 uid = 30490;
+                LOGINFO("Debug mode: overriding uid to 30490 from /tmp/specchange");
             }
+#endif
             config.mUserId = uid;
             config.mGroupId = gid;
 
