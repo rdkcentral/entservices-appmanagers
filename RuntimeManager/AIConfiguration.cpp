@@ -37,7 +37,7 @@
 
 extern char **environ;
 
-namespace WPEFramework
+namespace Thunder
 {
 namespace Plugin
 {
@@ -698,4 +698,4 @@ namespace Plugin
         printAIConfiguration();
     }
 } /* namespace Plugin */
-} /* namespace WPEFramework */
+} /* namespace Thunder */

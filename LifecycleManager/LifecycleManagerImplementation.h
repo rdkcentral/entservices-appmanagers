@@ -29,7 +29,7 @@
 #include "ApplicationContext.h"
 #include <map>
 
-namespace WPEFramework
+namespace Thunder
 {
     namespace Plugin
     {
@@ -171,5 +171,5 @@ namespace WPEFramework
 #endif
         };
     } /* namespace Plugin */
-} /* namespace WPEFramework */
+} /* namespace Thunder */
 

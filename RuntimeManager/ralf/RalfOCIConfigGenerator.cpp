@@ -28,7 +28,7 @@
 
 namespace ralf
 {
-    bool RalfOCIConfigGenerator::generateRalfOCIConfig(const WPEFramework::Plugin::ApplicationConfiguration &config, const WPEFramework::Exchange::RuntimeConfig &runtimeConfigObject)
+    bool RalfOCIConfigGenerator::generateRalfOCIConfig(const Thunder::Plugin::ApplicationConfiguration &config, const Thunder::Exchange::RuntimeConfig &runtimeConfigObject)
     {
         Json::Value ociConfigRootNode;
 
@@ -97,7 +97,7 @@ namespace ralf
         ociConfigRootNode[RDKPLUGINS][LOGGING][LOG_DATA][LOG_FILE_OPTIONS][PATH] = logFilePath;
     }
 
-    bool RalfOCIConfigGenerator::applyRuntimeAndAppConfigToOCIConfig(Json::Value &ociConfigRootNode, const WPEFramework::Exchange::RuntimeConfig &runtimeConfigObject, const WPEFramework::Plugin::ApplicationConfiguration &appConfig)
+    bool RalfOCIConfigGenerator::applyRuntimeAndAppConfigToOCIConfig(Json::Value &ociConfigRootNode, const Thunder::Exchange::RuntimeConfig &runtimeConfigObject, const Thunder::Plugin::ApplicationConfiguration &appConfig)
     {
         bool status = true;
         // Set user and group ID
@@ -336,7 +336,7 @@ namespace ralf
         return status;
     }
 
-    bool RalfOCIConfigGenerator::addAdditionalEnvVariablesToOCIConfig(Json::Value &ociConfigRootNode, const WPEFramework::Exchange::RuntimeConfig &runtimeConfigObject, const WPEFramework::Plugin::ApplicationConfiguration &appConfig)
+    bool RalfOCIConfigGenerator::addAdditionalEnvVariablesToOCIConfig(Json::Value &ociConfigRootNode, const Thunder::Exchange::RuntimeConfig &runtimeConfigObject, const Thunder::Plugin::ApplicationConfiguration &appConfig)
     {
         bool status = true;
         /* The following environmental variables expected

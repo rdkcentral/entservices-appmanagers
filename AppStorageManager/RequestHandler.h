@@ -5,7 +5,7 @@
 #include <memory>
 #include <mutex>
 
-namespace WPEFramework
+namespace Thunder
 {
     namespace Plugin 
     {
@@ -76,4 +76,4 @@ namespace WPEFramework
                 std::string mBaseStoragePath;
         };
     } /* namespace Plugin */
-} /* namespace WPEFramework */
+} /* namespace Thunder */

@@ -44,7 +44,7 @@ typedef enum : uint32_t {
     LifecycleManager_onRippleEvent
 } LifecycleManagerTest_events_t;
 
-namespace WPEFramework {
+namespace Thunder {
 namespace Plugin {
 class LifecycleManagerImplementationTest : public LifecycleManagerImplementation {
     public:
@@ -96,10 +96,10 @@ class LifecycleManagerShellTest : public LifecycleManager {
         }
 };
 } // namespace Plugin
-} // namespace WPEFramework
+} // namespace Thunder
 
 using ::testing::NiceMock;
-using namespace WPEFramework;
+using namespace Thunder;
 using namespace std;
 
 class EventHandlerTest : public Plugin::IEventHandler {

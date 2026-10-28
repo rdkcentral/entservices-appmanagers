@@ -22,16 +22,16 @@
 #include "RialtoConnector.h"
 
 
-namespace WPEFramework
+namespace Thunder
 {
     bool RialtoConnector::initialize()
     {
      if (!mInitialized)
      {
-        WPEFramework::Plugin::AIConfiguration* mAIConfiguration;
+        Thunder::Plugin::AIConfiguration* mAIConfiguration;
         LOGWARN("Initializing rialto connector.... Rialto Bridge version 1.1");
         firebolt::rialto::common::ServerManagerConfig config;
-        mAIConfiguration = new WPEFramework::Plugin::AIConfiguration();
+        mAIConfiguration = new Thunder::Plugin::AIConfiguration();
         mAIConfiguration->initialize();
         config.sessionServerEnvVars = mAIConfiguration->getEnvs();
         mServerManagerService  = create(shared_from_this(), config);
@@ -172,4 +172,4 @@ namespace WPEFramework
 
         return status;
     }
-} // namespace WPEFramework
+} // namespace Thunder

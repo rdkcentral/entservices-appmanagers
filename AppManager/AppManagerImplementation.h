@@ -36,7 +36,7 @@
 #include "AppManagerTypes.h"
 #include "AppInfoManager.h"
 
-namespace WPEFramework {
+namespace Thunder {
 namespace Plugin {
 
     class AppManagerImplementation : public Exchange::IAppManager, public Exchange::IConfiguration {
@@ -211,7 +211,7 @@ namespace Plugin {
         void releasePersistentStoreRemoteStoreObject();
         Core::hresult createPackageManagerObject();
         void releasePackageManagerObject();
-        void getCustomValues(WPEFramework::Exchange::RuntimeConfig& runtimeConfig);
+        void getCustomValues(Thunder::Exchange::RuntimeConfig& runtimeConfig);
         Core::hresult createStorageManagerRemoteObject();
         void releaseStorageManagerRemoteObject();
     private:
@@ -229,9 +229,9 @@ namespace Plugin {
         std::mutex mAppManagerLock;
         std::condition_variable mAppRequestListCV;
         std::list<std::shared_ptr<AppManagerRequest>> mAppRequestList;
-        Core::hresult fetchAppPackageList(std::vector<WPEFramework::Exchange::IPackageInstaller::Package>& packageList);
+        Core::hresult fetchAppPackageList(std::vector<Thunder::Exchange::IPackageInstaller::Package>& packageList);
         void checkInstallDetails(const std::string& appId, bool& installed, std::string& version,
-                     const std::vector<WPEFramework::Exchange::IPackageInstaller::Package>& packageList);
+                     const std::vector<Thunder::Exchange::IPackageInstaller::Package>& packageList);
         Core::hresult packageLock(const string& appId, PackageInfo &packageData, Exchange::IPackageHandler::LockReason lockReason);
         Core::hresult packageUnLock(const string& appId);
         bool createOrUpdatePackageInfoByAppId(const string& appId, PackageInfo &packageData);
@@ -251,6 +251,6 @@ namespace Plugin {
     bool checkInstallUninstallBlock(const std::string& appId);
     };
 } /* namespace Plugin */
-} /* namespace WPEFramework */
+} /* namespace Thunder */
 
 

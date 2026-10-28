@@ -41,7 +41,7 @@
 using namespace std;
 using namespace Utils;
 
-namespace WPEFramework
+namespace Thunder
 {
     namespace Plugin
     {
@@ -118,11 +118,11 @@ namespace WPEFramework
             {
                 LOGERR("mCurrentservice is null");
             }
-            else if (nullptr == (mLifecycleManagerRemoteObject = mCurrentservice->QueryInterfaceByCallsign<WPEFramework::Exchange::ILifecycleManager>("org.rdk.LifecycleManager")))
+            else if (nullptr == (mLifecycleManagerRemoteObject = mCurrentservice->QueryInterfaceByCallsign<Thunder::Exchange::ILifecycleManager>("org.rdk.LifecycleManager")))
             {
                 LOGERR("Failed to create LifecycleManager Remote object: callsign=org.rdk.LifecycleManager");
             }
-            else if (nullptr == (mLifecycleManagerStateRemoteObject = mCurrentservice->QueryInterfaceByCallsign<WPEFramework::Exchange::ILifecycleManagerState>("org.rdk.LifecycleManager")))
+            else if (nullptr == (mLifecycleManagerStateRemoteObject = mCurrentservice->QueryInterfaceByCallsign<Thunder::Exchange::ILifecycleManagerState>("org.rdk.LifecycleManager")))
             {
                 LOGERR("Failed to create LifecycleManagerState Remote object: callsign=org.rdk.LifecycleManager");
             }
@@ -184,7 +184,7 @@ namespace WPEFramework
             return status;
         }
 
-        void LifecycleInterfaceConnector::appendLaunchParametersEnv(const std::string& launchArgs, WPEFramework::Exchange::RuntimeConfig& runtimeConfigObject) const
+        void LifecycleInterfaceConnector::appendLaunchParametersEnv(const std::string& launchArgs, Thunder::Exchange::RuntimeConfig& runtimeConfigObject) const
         {
             Json::Value envArr(Json::arrayValue);
             {
@@ -213,7 +213,7 @@ namespace WPEFramework
  * @Params  : const string& appId , const string& intent , const string& launchArgs
  * @return  : Core::hresult
  */
-        Core::hresult LifecycleInterfaceConnector::launch(const string& appId, const string& intent, const string& launchArgs, WPEFramework::Exchange::RuntimeConfig& runtimeConfigObject)
+        Core::hresult LifecycleInterfaceConnector::launch(const string& appId, const string& intent, const string& launchArgs, Thunder::Exchange::RuntimeConfig& runtimeConfigObject)
         {
             Core::hresult status = Core::ERROR_GENERAL;
             AppManagerImplementation*appManagerImplInstance = AppManagerImplementation::getInstance();
@@ -319,7 +319,7 @@ namespace WPEFramework
         }
 
         /* PreloadApp invokes it */
-        Core::hresult LifecycleInterfaceConnector::preLoadApp(const string& appId, const string& intent, const string& launchArgs, WPEFramework::Exchange::RuntimeConfig& runtimeConfigObject, string& error)
+        Core::hresult LifecycleInterfaceConnector::preLoadApp(const string& appId, const string& intent, const string& launchArgs, Thunder::Exchange::RuntimeConfig& runtimeConfigObject, string& error)
         {
             Core::hresult status = Core::ERROR_GENERAL;
             AppManagerImplementation *appManagerImplInstance = AppManagerImplementation::getInstance();
@@ -654,7 +654,7 @@ namespace WPEFramework
             LOGINFO("getLoadedApps Entered");
             Core::hresult result = Core::ERROR_GENERAL;
             AppManagerImplementation *appManagerImplInstance = AppManagerImplementation::getInstance();
-            std::list<WPEFramework::Exchange::IAppManager::LoadedAppInfo> loadedAppInfoList;
+            std::list<Thunder::Exchange::IAppManager::LoadedAppInfo> loadedAppInfoList;
 
             mAdminLock.Lock();
             /* Checking if mLifecycleManagerRemoteObject is not valid then create the object */
@@ -737,7 +737,7 @@ End:
             return result;
         }
 
-        Exchange::IAppManager::AppLifecycleState WPEFramework::Plugin::LifecycleInterfaceConnector::mapAppLifecycleState(Exchange::ILifecycleManager::LifecycleState state)
+        Exchange::IAppManager::AppLifecycleState Thunder::Plugin::LifecycleInterfaceConnector::mapAppLifecycleState(Exchange::ILifecycleManager::LifecycleState state)
         {
             Exchange::IAppManager::AppLifecycleState result = Exchange::IAppManager::AppLifecycleState::APP_STATE_UNKNOWN;
             switch(state)
@@ -1024,5 +1024,5 @@ End:
         }
 
      } /* namespace Plugin */
-} /* namespace WPEFramework */
+} /* namespace Thunder */
 
