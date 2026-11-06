@@ -135,7 +135,13 @@ namespace Plugin {
             AppManagerImplementation& mParent;
         };
 
-        class EXTERNAL Job : public Core::IDispatch {
+    #if defined(THUNDER_VERSION) && (THUNDER_VERSION <= 4)
+        using ThunderDispatcher = Core::IDispatchType<void>;
+    #else
+        using ThunderDispatcher = Core::IDispatch;
+    #endif
+
+        class EXTERNAL Job : public ThunderDispatcher {
         protected:
              Job(AppManagerImplementation *appManagerImplementation, EventNames event, JsonObject &params)
                 : mAppManagerImplementation(appManagerImplementation)
@@ -158,11 +164,7 @@ namespace Plugin {
 
        public:
             static Core::ProxyType<Core::IDispatch> Create(AppManagerImplementation *appManagerImplementation, EventNames event, JsonObject params) {
-#ifndef USE_THUNDER_R4
-                return (Core::proxy_cast<Core::IDispatch>(Core::ProxyType<Job>::Create(appManagerImplementation, event, params)));
-#else
-                return (Core::ProxyType<Core::IDispatch>(Core::ProxyType<Job>::Create(appManagerImplementation, event, params)));
-#endif
+                return (Core::ProxyType<ThunderDispatcher>(Core::ProxyType<Job>::Create(appManagerImplementation, event, params)));
             }
 
             virtual void Dispatch() {
