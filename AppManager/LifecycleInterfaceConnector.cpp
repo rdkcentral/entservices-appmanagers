@@ -29,8 +29,6 @@
 #include <list>
 #include <unistd.h>
 #include <json/json.h>
-#include <plugins/System.h>
-
 #include <interfaces/ILifecycleManager.h>
 #include "AppManagerImplementation.h"
 #include "UtilsString.h"
