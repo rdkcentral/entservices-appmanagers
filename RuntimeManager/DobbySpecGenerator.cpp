@@ -1546,35 +1546,26 @@ Json::Value DobbySpecGenerator::createResourceManagerMount(const ApplicationConf
 
     struct stat details;
     Json::Value resmgrMount;
-    int fd = open(resmgrMountSource.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd >= 0)
+    if ((0 == lstat(resmgrMountSource.c_str(), &details)) && (false == S_ISLNK(details.st_mode)))
     {
-        if (fstat(fd, &details) == 0)
-        {
-            resmgrMount = createBindMount(resmgrMountSource, resmgrMountPoint, mntOptions);
+        resmgrMount = createBindMount(resmgrMountSource, resmgrMountPoint, mntOptions);
 
-            // check the group owner matches the app
-            if ((details.st_gid != config.mGroupId) &&
-                (fchown(fd, -1, config.mGroupId) != 0))
-            {
-                LOGERR("failed to change group owner of '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
-            }
-
-            // and that the group perms are set to 0770
-            if (fchmod(fd, 0770) != 0)
-            {
-                LOGERR("failed to set file permissions to 0770 for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
-            }
-        }
-		else
+        // check the group owner matches the app
+        if ((details.st_gid != config.mGroupId) &&
+            (0 != lchown(resmgrMountSource.c_str(), -1, config.mGroupId)))
         {
-            LOGERR("fstat() failed for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
+            LOGERR("failed to change group owner of '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
         }
-        close(fd);
+
+        // and that the group perms are set to 0770
+        if (0 != chmod(resmgrMountSource.c_str(), 0770))
+        {
+            LOGERR("failed to set file permissions to 0770 for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
+        }
     }
-	else
+    else
     {
-        LOGERR("failed to open '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
+        LOGWARN("'%s' not available, skipping resource manager mount", resmgrMountSource.c_str());
     }
 
     return resmgrMount;
