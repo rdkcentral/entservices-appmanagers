@@ -89,7 +89,7 @@ using namespace WPEFramework::Plugin;
 
 namespace {
 const string callSign = _T("AppManager");
-const string runtimeConfigPayload = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001,"vendor":{"nested":{"preserved":true}}})";
+const string runtimeConfigPayload = R"({"appPath":"/tmp/app","capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001,"vendor":{"nested":{"preserved":true}}})";
 }
 class AppManagerTest : public ::testing::Test {
 protected:

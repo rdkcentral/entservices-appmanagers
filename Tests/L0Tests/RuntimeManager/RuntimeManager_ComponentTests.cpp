@@ -1001,6 +1001,68 @@ uint32_t Test_DobbySpecGenerator_GenerateWithoutRuntimePath()
     return tr.failures;
 }
 
+/* Test_DobbySpecGenerator_PrivateDataMount
+ *
+ * /home/private is mounted only when a storage capability is declared and
+ * unpackedPath is set. The mounts array must never contain a null entry.
+ */
+uint32_t Test_DobbySpecGenerator_PrivateDataMount()
+{
+    L0Test::TestResult tr;
+
+    struct Case {
+        const char* capabilities;
+        const char* unpackedPath;
+        size_t expectedMounts;
+    };
+    const Case cases[] = {
+        { "storage",         "/tmp/private-data", 1u },
+        { "private-storage", "/tmp/private-data", 1u },
+        { "storage",         "",                  0u },
+        { "private-storage", "",                  0u },
+        { "wan-lan",         "/tmp/private-data", 0u },
+        { "",                "",                  0u },
+    };
+
+    WPEFramework::Plugin::DobbySpecGenerator gen(GetAIConfigurationFixture());
+    for (const Case& testCase : cases)
+    {
+        auto appCfg = MakeValidAppConfig();
+        auto rtCfg  = MakeValidRuntimeConfiguration();
+        rtCfg.capabilities = testCase.capabilities;
+        rtCfg.unpackedPath = testCase.unpackedPath;
+        std::string spec;
+
+        L0Test::ExpectTrue(tr, gen.generate(appCfg, rtCfg, spec), "Spec generation succeeds");
+
+        Json::Value root;
+        Json::CharReaderBuilder builder;
+        std::istringstream stream(spec);
+        std::string errors;
+        const bool parsed = Json::parseFromStream(builder, stream, &root, &errors);
+        L0Test::ExpectTrue(tr, parsed && root["mounts"].isArray(), "Spec has a mounts array");
+        if (!parsed || !root["mounts"].isArray())
+        {
+            continue;
+        }
+
+        size_t privateMounts = 0u;
+        for (const auto& mount : root["mounts"])
+        {
+            L0Test::ExpectTrue(tr, mount.isObject(), "Every mounts entry is an object");
+            if (mount.isObject() && "/home/private" == mount["destination"].asString())
+            {
+                ++privateMounts;
+                L0Test::ExpectEqStr(tr, mount["source"].asString(), std::string(testCase.unpackedPath),
+                    "Private data mount uses unpackedPath as its source");
+            }
+        }
+        L0Test::ExpectTrue(tr, testCase.expectedMounts == privateMounts, "Expected number of /home/private mounts");
+    }
+
+    return tr.failures;
+}
+
 /* Test_DobbySpecGenerator_GenerateSpecContainsCpu
  *
  * Verifies the generated JSON spec contains a "cpu" section.

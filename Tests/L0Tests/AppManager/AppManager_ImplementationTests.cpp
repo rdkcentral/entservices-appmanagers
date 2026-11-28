@@ -720,7 +720,7 @@ uint32_t Test_AM_LaunchAppWithPackageHandler()
         WPEFramework::Exchange::IPackageHandler::ILockIterator*& appMetadata) {
         lockId = 1;
         unpackedPath = "/tmp/testApp1";
-        configMetadata = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
+        configMetadata = R"({"appPath":"/tmp/testApp1","capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
         appMetadata = nullptr;
         return WPEFramework::Core::ERROR_NONE;
     };
@@ -798,7 +798,7 @@ uint32_t Test_AM_PreloadAppWithPackageHandler()
         WPEFramework::Exchange::IPackageHandler::ILockIterator*& appMetadata) {
         lockId = 2;
         unpackedPath = "/tmp/testApp2";
-        configMetadata = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
+        configMetadata = R"({"appPath":"/tmp/testApp2","capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
         appMetadata = nullptr;
         return WPEFramework::Core::ERROR_NONE;
     };
@@ -1501,6 +1501,43 @@ uint32_t Test_AM_CreateOrUpdatePackageInfoValidData()
         static_cast<uint32_t>(WPEFramework::Plugin::AppInfoManager::getInstance().getPackageInfoType("com.test.validapp")),
         static_cast<uint32_t>(WPEFramework::Plugin::AppManagerTypes::APPLICATION_TYPE_SYSTEM),
         "libpackage SYSTEM appType is retained in the cached package info");
+    return fixture.tr.failures;
+}
+
+// createOrUpdatePackageInfoByAppId(): an app that declares storage needs an unpackedPath.
+uint32_t Test_AM_CreateOrUpdatePackageInfoStorageCapability()
+{
+    AppManagerTestFixture fixture(true, true);
+
+    struct Case {
+        const char* appId;
+        const char* capabilities;
+        const char* unpackedPath;
+        bool expected;
+    };
+    const Case cases[] = {
+        { "com.test.storage.nopath",        "wan-lan,storage",         "",          false },
+        { "com.test.storage.path",          "wan-lan,storage",         "/tmp/data", true  },
+        { "com.test.privatestorage.nopath", "private-storage,wan-lan", "",          false },
+        { "com.test.privatestorage.path",   "private-storage",         "/tmp/data", true  },
+        { "com.test.storage.value",         "Storage=1",               "",          false },
+        { "com.test.localstorage.nopath",   "local-storage",           "",          true  },
+        { "com.test.nostorage.nopath",      "wan-lan",                 "",          true  },
+    };
+
+    for (const Case& testCase : cases)
+    {
+        WPEFramework::Plugin::AppManagerTypes::PackageInfo pkg;
+        pkg.version        = "1.0.0";
+        pkg.unpackedPath   = testCase.unpackedPath;
+        pkg.configMetadata = std::string(R"({"appPath":"/opt/test/app","capabilities":")")
+            + testCase.capabilities + R"("})";
+
+        const bool result = fixture.impl->createOrUpdatePackageInfoByAppId(testCase.appId, pkg);
+        L0Test::ExpectTrue(fixture.tr, result == testCase.expected, testCase.appId);
+    }
+
+    WPEFramework::Plugin::AppInfoManager::getInstance().clear();
     return fixture.tr.failures;
 }
 
@@ -2828,7 +2865,7 @@ uint32_t Test_AM_WorkerThreadLaunchSuccess()
         WPEFramework::Exchange::IPackageHandler::ILockIterator*& appMetadata) {
         lockId = 7;
         unpackedPath = "/tmp/app.worker.launch";
-        configMetadata = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001,"vendor":{"nested":{"preserved":true},"tags":["alpha","beta"]}})";
+        configMetadata = R"({"appPath":"/tmp/app.worker.launch","capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001,"vendor":{"nested":{"preserved":true},"tags":["alpha","beta"]}})";
         appMetadata = nullptr;
         return WPEFramework::Core::ERROR_NONE;
     };
@@ -2924,8 +2961,8 @@ uint32_t Test_AM_WorkerThreadLaunchSuccess()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// PackageManager returns a malformed opaque payload. The worker must reject it,
-// unlock the package, and never forward it to LifecycleManager::SpawnApp.
+// PackageManager returns a malformed opaque payload. packageLock must reject it,
+// release the lock, and never forward it to LifecycleManager::SpawnApp.
 // ─────────────────────────────────────────────────────────────────────────────
 uint32_t Test_AM_WorkerThreadMalformedRuntimeConfigDoesNotSpawn()
 {
@@ -2989,7 +3026,7 @@ uint32_t Test_AM_WorkerThreadMalformedRuntimeConfigDoesNotSpawn()
     L0Test::ExpectTrue(tr, !spawnCalled.load(std::memory_order_acquire),
         "LifecycleManager::SpawnApp is not called for malformed package runtime config");
     L0Test::ExpectTrue(tr, !WPEFramework::Plugin::AppInfoManager::getInstance().exists("app.worker.malformed"),
-        "Malformed runtime config removes the AppInfo entry created by packageLock");
+        "Malformed runtime config leaves no AppInfo entry");
 
     impl->Release();
     const auto cleanDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
@@ -3090,7 +3127,7 @@ uint32_t Test_AM_WorkerThreadPreloadSuccess()
         WPEFramework::Exchange::IPackageHandler::ILockIterator*& appMetadata) {
         lockId = 8;
         unpackedPath = "/tmp/app.worker.preload";
-        configMetadata = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
+        configMetadata = R"({"appPath":"/tmp/app.worker.preload","capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
         appMetadata = nullptr;
         return WPEFramework::Core::ERROR_NONE;
     };
@@ -3804,6 +3841,8 @@ uint32_t Test_AM_PackageLockCreateOrUpdateFails()
 
     L0Test::ExpectEqU32(tr, status, WPEFramework::Core::ERROR_GENERAL,
         "packageLock() returns ERROR_GENERAL when Lock() succeeds but config metadata has no appPath");
+    L0Test::ExpectEqU32(tr, handler->unlockCount.load(), 1u,
+        "packageLock() releases the package lock when the package info is rejected");
 
     impl->Release();
     WPEFramework::Plugin::AppInfoManager::getInstance().clear();
@@ -3811,7 +3850,7 @@ uint32_t Test_AM_PackageLockCreateOrUpdateFails()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// packageLock: app with no storage requested (dataImageSize == 0) legitimately
+// packageLock: app without a storage capability legitimately
 // has an empty unpackedPath → packageLock must still succeed.
 // ─────────────────────────────────────────────────────────────────────────────
 uint32_t Test_AM_PackageLockNoStorageEmptyUnpackedPath()
@@ -3834,7 +3873,7 @@ uint32_t Test_AM_PackageLockNoStorageEmptyUnpackedPath()
         std::string& configMetadata,
         WPEFramework::Exchange::IPackageHandler::ILockIterator*&) -> WPEFramework::Core::hresult {
         lockId = 43;
-        configMetadata = R"({"dataImageSize":0,"appPath":"/opt/app.nostorage.test"})";
+        configMetadata = R"({"capabilities":"wan-lan","appPath":"/opt/app.nostorage.test"})";
         return WPEFramework::Core::ERROR_NONE;
     };
 
