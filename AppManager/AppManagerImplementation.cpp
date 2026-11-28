@@ -1282,6 +1282,42 @@ Core::hresult AppManagerImplementation::SetInactiveTargetState(const string& app
 }
 #endif
 
+static bool hasStorageCapability(const std::string& capabilities)
+{
+    std::string token;
+    bool escaped = false;
+
+    for (size_t i = 0; i <= capabilities.size(); ++i)
+    {
+        const bool atEnd = (i == capabilities.size());
+        if (!atEnd && escaped)
+        {
+            token += capabilities[i];
+            escaped = false;
+        }
+        else if (!atEnd && capabilities[i] == '\\')
+        {
+            escaped = true;
+        }
+        else if (atEnd || capabilities[i] == ',')
+        {
+            std::string name = token.substr(0, token.find('='));
+            std::transform(name.begin(), name.end(), name.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (name == "storage" || name == "private-storage")
+            {
+                return true;
+            }
+            token.clear();
+        }
+        else
+        {
+            token += capabilities[i];
+        }
+    }
+    return false;
+}
+
 bool AppManagerImplementation::createOrUpdatePackageInfoByAppId(const string& appId, PackageInfo &packageData)
 {
     bool result = false;
@@ -1302,6 +1338,12 @@ bool AppManagerImplementation::createOrUpdatePackageInfoByAppId(const string& ap
     else if (!config["appPath"].isString() || config["appPath"].asString().empty())
     {
         LOGWARN("AppId[%s] app path is missing or empty in config metadata", appId.c_str());
+    }
+    else if (config["capabilities"].isString()
+        && hasStorageCapability(config["capabilities"].asString())
+        && packageData.unpackedPath.empty())
+    {
+    LOGWARN("AppId[%s] has storage capability but unpacked path is empty", appId.c_str());
     }
     else
     {

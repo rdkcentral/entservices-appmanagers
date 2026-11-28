@@ -538,9 +538,17 @@ Json::Value DobbySpecGenerator::createMounts(const ApplicationConfiguration& con
 
     mounts.append(createBindMount("/etc/ssl/certs", "/etc/ssl/certs",
                                (MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV)));
+    std::vector<std::pair<std::string, std::string>> capabilities;
+    parseCapabilities(runtimeConfig.capabilities, capabilities);
 
-    mounts.append(createPrivateDataMount(runtimeConfig));
-    
+    if (hasCapability(capabilities, "storage") || hasCapability(capabilities, "private-storage"))
+    {
+        Json::Value privateDataMount = createPrivateDataMount(runtimeConfig);
+        if (!privateDataMount.isNull())
+        {
+            mounts.append(std::move(privateDataMount));
+        }
+    } 
     createFkpsMounts(config, runtimeConfig, mounts);
 
     if (!config.mWesterosSocketPath.empty())
