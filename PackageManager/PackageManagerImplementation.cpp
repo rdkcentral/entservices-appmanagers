@@ -915,7 +915,7 @@ namespace Plugin {
         }
         else{
             LOGERR("Package: %s Version: %s lock failed", packageId.c_str(), version.c_str());
-            return Core::ERROR_GENERAL;
+            return result;
         }
 
         LOGDBG("result: %" PRIu32, result);
