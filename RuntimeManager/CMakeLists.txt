@@ -81,7 +81,7 @@ install(TARGETS ${MODULE_NAME}
     DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/${STORAGE_DIRECTORY}/plugins)
 
 set (RUNTIMEMANAGER_SOURCES)
-option(RUNTIMEMANAGER_ENABLE_XCAST "Enable XCast additional-data lookup" ON)
+option(RUNTIMEMANAGER_ENABLE_XCAST "Enable XCast additional-data lookup" OFF)
 list(APPEND RUNTIMEMANAGER_SOURCES  RuntimeManagerImplementation.cpp)
 list(APPEND RUNTIMEMANAGER_SOURCES  RuntimeConfiguration.cpp)
 list(APPEND RUNTIMEMANAGER_SOURCES  RuntimeManagerTelemetryReporting.cpp)

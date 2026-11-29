@@ -288,7 +288,7 @@ extern uint32_t Test_DobbySpecGenerator_GenerateWithEnvVariablesInRuntimeConfigu
 extern uint32_t Test_DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled();
 extern uint32_t Test_DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled();
 extern uint32_t Test_DobbySpecGenerator_GenerateThunderPluginFromCapabilities();
-extern uint32_t Test_DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue();
+extern uint32_t Test_DobbySpecGenerator_GenerateDialEnvFromPackageDialId();
 extern uint32_t Test_DobbySpecGenerator_GenerateWithEmptyCapabilitiesString();
 extern uint32_t Test_DobbySpecGenerator_GenerateIgnoresRuntimeLogLevelsForEthanLog();
 extern uint32_t Test_DobbySpecGenerator_GstRegistryInjectedWhenRialtoInactive();
@@ -492,7 +492,7 @@ int main()
         { "DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled",    Test_DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled },
         { "DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled",     Test_DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled },
         { "DobbySpecGenerator_GenerateThunderPluginFromCapabilities",                Test_DobbySpecGenerator_GenerateThunderPluginFromCapabilities },
-        { "DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue",            Test_DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue },
+        { "DobbySpecGenerator_GenerateDialEnvFromPackageDialId",                     Test_DobbySpecGenerator_GenerateDialEnvFromPackageDialId },
         { "DobbySpecGenerator_GenerateWithEmptyCapabilitiesString",                  Test_DobbySpecGenerator_GenerateWithEmptyCapabilitiesString },
         { "DobbySpecGenerator_GenerateIgnoresRuntimeLogLevelsForEthanLog",           Test_DobbySpecGenerator_GenerateIgnoresRuntimeLogLevelsForEthanLog },
         { "DobbySpecGenerator_GstRegistryInjectedWhenRialtoInactive",                Test_DobbySpecGenerator_GstRegistryInjectedWhenRialtoInactive },

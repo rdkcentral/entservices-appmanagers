@@ -1012,6 +1012,7 @@ namespace Plugin {
     {
         Utils::RuntimeConfigPayload payload;
         payload.SetBoolean("dial", config.dial);
+        payload.SetString("dialId", config.dialId);
         payload.SetBoolean("wanLanAccess", config.wanLanAccess);
         payload.SetBoolean("thunder", config.thunder);
         payload.SetInteger("systemMemoryLimit", config.systemMemoryLimit);

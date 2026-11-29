@@ -2102,26 +2102,26 @@ uint32_t Test_DobbySpecGenerator_GenerateThunderPluginFromCapabilities()
     return tr.failures;
 }
 
-/* Test_DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue
+/* Test_DobbySpecGenerator_GenerateDialEnvFromPackageDialId
  *
- * Verifies dial-app value is parsed from escaped name=value capability entry
- * and applied to DIAL-related environment variables.
+ * Verifies the package-provided DIAL ID is applied to DIAL-related
+ * environment variables and is not reconstructed from capabilities.
  */
-uint32_t Test_DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue()
+uint32_t Test_DobbySpecGenerator_GenerateDialEnvFromPackageDialId()
 {
     L0Test::TestResult tr;
 
     WPEFramework::Plugin::DobbySpecGenerator gen(GetAIConfigurationFixture());
     auto appCfg = MakeValidAppConfig();
     auto rtCfg  = MakeValidRuntimeConfiguration();
-    rtCfg.dial = false;
-    rtCfg.dialId.clear();
-    rtCfg.capabilities = "dial-app=dial\\,id\\=01";
+    rtCfg.dial = true;
+    rtCfg.dialId = "dial,id=01";
+    rtCfg.capabilities.clear();
     std::string spec;
 
     const bool result = gen.generate(appCfg, rtCfg, spec);
     L0Test::ExpectTrue(tr, result,
-                       "generate() succeeds when dial-app value is provided via capabilities string");
+                       "generate() succeeds when package DIAL metadata is provided");
     L0Test::ExpectTrue(tr, spec.find("APPLICATION_DIAL_NAME=dial,id=01") != std::string::npos,
                        "Generated spec includes unescaped dial-app value from capabilities string");
 

@@ -482,14 +482,11 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
        }
    }	     
 #ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG
-   const bool dialEnabled = runtimeConfig.dial || hasCapability(capabilities, "dial-app");
+   const bool dialEnabled = !runtimeConfig.dialId.empty() &&
+                           (runtimeConfig.dial || hasCapability(capabilities, "dial-app"));
    if (dialEnabled)
    {
        std::string dialId = runtimeConfig.dialId;
-       if (dialId.empty())
-       {
-           dialId = getCapabilityValue(capabilities, "dial-app");
-       }
        // A DIAL-capable application receives its DIAL identity and
        // additional-data URL for every launch. The launch-specific values are
        // controlled by the explicit dialLaunch flag passed in the runtime
@@ -501,7 +498,7 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
        std::string additionalDataUrl = runtimeConfig.additionalDataUrl;
 #ifdef RUNTIMEMANAGER_ENABLE_XCAST
        XCastAdditionalData xcastData;
-    if (XCastDataProvider::GetAdditionalDataURL(
+       if (!dialId.empty() && XCastDataProvider::GetAdditionalDataURL(
                service, dialId, runtimeConfig.dialUsn, xcastData))
        {
            if (!xcastData.dataUrl.empty())

@@ -103,8 +103,6 @@ bool RuntimeManagerHandler::run(const string& appId, const string& appInstanceId
         LOGERR("Invalid runtime configuration payload: %s", errorReason.c_str());
         return false;
     }
-    payload.SetString("dialId", appId);
-
     uint32_t userId = 0, groupId = 0;
     std::list<string> debugSettingsList, pathsList;
     std::list<uint32_t> portsList;
