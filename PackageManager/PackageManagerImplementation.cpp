@@ -913,6 +913,10 @@ namespace Plugin {
                 LOGERR("Package: %s Version: %s Not found", packageId.c_str(), version.c_str());    // This should never happen
             }
         }
+        else{
+            LOGERR("Package: %s Version: %s lock failed", packageId.c_str(), version.c_str());
+            return CORE::ERROR_GENERAL;
+        }
 
         LOGDBG("result: %" PRIu32, result);
         return result;

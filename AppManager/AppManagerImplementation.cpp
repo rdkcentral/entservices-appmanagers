@@ -1446,6 +1446,7 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
                         LOGERR("Failed to PackageManager Lock %s", appId.c_str());
                         appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_PACKAGE_LOCK);
                         packageData.version.clear();  /* Clear version on failure */
+                        status = Core::ERROR_GENERAL;
                     }
                 }
                 else
