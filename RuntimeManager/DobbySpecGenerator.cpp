@@ -1546,28 +1546,40 @@ Json::Value DobbySpecGenerator::createResourceManagerMount(const ApplicationConf
 
     struct stat details;
     Json::Value resmgrMount;
-    if ((0 == lstat(resmgrMountSource.c_str(), &details)) && (false == S_ISLNK(details.st_mode)))
+    int fd = open(resmgrMountSource.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0)
     {
-        resmgrMount = createBindMount(resmgrMountSource, resmgrMountPoint, mntOptions);
-
-        // check the group owner matches the app
-        if ((details.st_gid != config.mGroupId) &&
-            (0 != lchown(resmgrMountSource.c_str(), -1, config.mGroupId)))
+        if (fstat(fd, &details) != 0)
         {
-            LOGERR("failed to change group owner of '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
+            LOGERR("fstat() failed for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
         }
-
-        // and that the group perms are set to 0770
-        if (0 != chmod(resmgrMountSource.c_str(), 0770))
+        else if (!S_ISSOCK(details.st_mode))
         {
-            LOGERR("failed to set file permissions to 0770 for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
+            LOGERR("'%s' is not a socket (mode=0%o)", resmgrMountSource.c_str(), static_cast<unsigned int>(details.st_mode));
         }
+        else
+        {
+            resmgrMount = createBindMount(resmgrMountSource, resmgrMountPoint, mntOptions);
+
+            if ((details.st_gid != config.mGroupId) &&
+                (fchownat(fd, "", -1, config.mGroupId, AT_EMPTY_PATH) != 0))
+            {
+                LOGERR("failed to change group owner of '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
+            }
+
+            const std::string pinnedPath = "/proc/self/fd/" + std::to_string(fd);
+            if (((details.st_mode & ALLPERMS) != 0770) &&
+                (chmod(pinnedPath.c_str(), 0770) != 0))
+            {
+                LOGERR("failed to set file permissions to 0770 for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
+            }
+        }
+        close(fd);
     }
-    else
+	else
     {
-        LOGWARN("'%s' not available, skipping resource manager mount", resmgrMountSource.c_str());
+        LOGWARN("'%s' not available (errno=%d), skipping resource manager mount", resmgrMountSource.c_str(), errno);
     }
-
     return resmgrMount;
 }
 
