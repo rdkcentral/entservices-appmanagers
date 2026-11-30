@@ -1924,6 +1924,132 @@ uint32_t Test_DobbySpecGenerator_GenerateWithEmptyWesterosSocket()
     return tr.failures;
 }
 
+/* Test_DobbySpecGenerator_ResourceManagerMount
+ * Verifies resource manager mount handling in generate() when enabled.
+ * Confirms socket mount success and skip behavior for missing/file/symlink paths.
+ */
+uint32_t Test_DobbySpecGenerator_ResourceManagerMount()
+{
+    L0Test::TestResult tr;
+    const char* resmgrPath = "/tmp/resource";
+    struct stat st;
+    if (0 == lstat(resmgrPath, &st))
+    {
+        std::cerr << "NOTE: " << resmgrPath << " already exists, skipping test" << std::endl;
+        return tr.failures;
+    }
+
+    WPEFramework::Plugin::AIConfiguration aiConfiguration;
+    aiConfiguration.initialize();
+    if (!aiConfiguration.getResourceManagerClientEnabled())
+    {
+        std::cerr << "NOTE: resourceManagerClientEnabled is false in AI configuration, skipping test" << std::endl;
+        return tr.failures;
+    }
+    WPEFramework::Plugin::DobbySpecGenerator gen(aiConfiguration);
+    auto appCfg = MakeValidAppConfig();
+    appCfg.mGroupId = getgid();
+    appCfg.mWesterosSocketPath = "/tmp/westeros";
+    auto rtCfg = MakeValidRuntimeConfiguration();
+
+    auto GenerateSpec = [&](Json::Value& root) -> bool {
+        std::string spec;
+        const bool generated = gen.generate(appCfg, rtCfg, spec);
+        L0Test::ExpectTrue(tr, generated, "generate() succeeds");
+        if (!generated)
+        {
+            return false;
+        }
+        Json::CharReaderBuilder builder;
+        std::istringstream stream(spec);
+        std::string parseErrors;
+        const bool parsed = Json::parseFromStream(builder, stream, &root, &parseErrors);
+        L0Test::ExpectTrue(tr, parsed, "Generated spec is valid JSON");
+        return parsed;
+    };
+
+    auto HasResmgrMount = [&](const Json::Value& root) -> bool {
+        if (!root.isMember("mounts") || !root["mounts"].isArray())
+        {
+            return false;
+        }
+        for (const auto& mount : root["mounts"])
+        {
+            if (mount.isObject() &&
+                mount.isMember("source") &&
+                mount.isMember("destination") &&
+                (mount["source"].asString() == resmgrPath) &&
+                (mount["destination"].asString() == resmgrPath))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    {
+        Json::Value root;
+        if (GenerateSpec(root))
+        {
+            L0Test::ExpectTrue(tr, !HasResmgrMount(root), "Missing path is skipped");
+        }
+    }
+
+    const int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, resmgrPath, sizeof(addr.sun_path) - 1);
+    const bool bound = (sock >= 0) && (0 == bind(sock, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)));
+    L0Test::ExpectTrue(tr, bound, "Test socket created");
+    if (bound)
+    {
+        chmod(resmgrPath, 0755);
+        Json::Value root;
+        if (GenerateSpec(root))
+        {
+            L0Test::ExpectTrue(tr, HasResmgrMount(root), "Socket is mounted");
+        }
+        L0Test::ExpectTrue(tr, (0 == lstat(resmgrPath, &st)) && ((st.st_mode & ALLPERMS) == 0770), "Socket mode set to 0770");
+        L0Test::ExpectEqU32(tr, st.st_gid, appCfg.mGroupId, "Socket group is the app group");
+    }
+    if (sock >= 0)
+    {
+        close(sock);
+    }
+    unlink(resmgrPath);
+
+    // regular file and symlink: not mounted, permissions of the file/target unchanged
+    const std::string target = CreateUniqueTmpPath("resmgr_target");
+    std::ofstream(target).close();
+    chmod(target.c_str(), 0644);
+    L0Test::ExpectTrue(tr, 0 == symlink(target.c_str(), resmgrPath), "Symlink created");
+    {
+        Json::Value root;
+        if (GenerateSpec(root))
+        {
+            L0Test::ExpectTrue(tr, !HasResmgrMount(root), "Symlink is skipped");
+        }
+    }
+    L0Test::ExpectTrue(tr, (0 == stat(target.c_str(), &st)) && ((st.st_mode & ALLPERMS) == 0644), "Symlink target unchanged");
+    unlink(resmgrPath);
+
+    std::ofstream(resmgrPath).close();
+    chmod(resmgrPath, 0644);
+    {
+        Json::Value root;
+        if (GenerateSpec(root))
+        {
+            L0Test::ExpectTrue(tr, !HasResmgrMount(root), "Regular file is skipped");
+        }
+    }
+    L0Test::ExpectTrue(tr, (0 == stat(resmgrPath, &st)) && ((st.st_mode & ALLPERMS) == 0644), "Regular file unchanged");
+    unlink(resmgrPath);
+    unlink(target.c_str());
+
+    return tr.failures;
+}
+
 /* Test_DobbySpecGenerator_GenerateSysMemLimitZeroFallsBack
  *
  * Verifies generate() returns false when systemMemoryLimit is 0 and appType
