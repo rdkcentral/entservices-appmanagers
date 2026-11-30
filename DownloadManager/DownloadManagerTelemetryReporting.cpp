@@ -85,6 +85,10 @@ void DownloadManagerTelemetryReporting::recordDownloadErrorTelemetry(const std::
 void DownloadManagerTelemetryReporting::publishEvent(const char* markerName,
     const std::string& telemetryMetrics, bool verboseOnly, const std::string& metricContext)
 {
+    if (!Utils::isTelemetryMetricsEnabled()) {
+        return;
+    }
+
     PluginHost::IShell* service = getService();
     if (nullptr == service) {
         LOGWARN("%s telemetry skipped: DownloadManager service is unavailable", markerName);

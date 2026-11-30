@@ -36,7 +36,7 @@ class AppManagerTelemetryReporting : public Utils::TelemetryReportingBase
         static AppManagerTelemetryReporting& getInstance();
         void reportTelemetryData(const std::string& appId, AppManagerImplementation::CurrentAction currentAction);
         void recordLaunchTime(const std::string& appId, int launchTimeMs);
-        void reportTelemetryDataOnStateChange(const string& appId, const Exchange::ILifecycleManager::LifecycleState newState);
+        void reportTelemetryDataOnStateChange(const string& appId, const Exchange::ILifecycleManager::LifecycleState newState, const string& appInstanceId = "", bool unexpectedTermination = false);
         void reportTelemetryErrorData(const std::string& appId, AppManagerImplementation::CurrentAction currentAction, AppManagerImplementation::CurrentActionError errorCode);
         void reportAppLaunchErrorTelemetry(const std::string& appId, Exchange::IAppManager::AppErrorReason errorCode);
         void reportAppLaunchCompleteTelemetry(const std::string& appId);

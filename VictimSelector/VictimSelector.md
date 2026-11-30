@@ -209,7 +209,7 @@ is acquired on demand and released after publishing.
 | `reclaimReason` | string | `RAM`; GPU/FLASH eviction remains unsupported |
 | `systemRamUsage` | integer | `/proc/meminfo`: `(MemTotal - MemAvailable) * 1024` bytes |
 | `gpuMemoryUsage` | integer | Selected app's `RuntimeManager.GetInfo`: `gpu.memory.usage` bytes |
-| `runningAppsCount` | integer | `APP_STATE_RUNNING` only |
+| `runningAppsCount` | integer | Apps in `APP_STATE_ACTIVE` or `APP_STATE_PAUSED` (`GetLoadedApps` never returns `APP_STATE_RUNNING`) |
 | `suspendedAppsCount` | integer | All `APP_STATE_SUSPENDED` apps, including protected apps |
 
 Counts precede termination and priority filtering. Missing/invalid measurements

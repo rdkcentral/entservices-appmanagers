@@ -798,6 +798,8 @@ namespace WPEFramework
                         {
                             LOGERR("UnloadApp failed with error reason: %s", errorReason.c_str());
                             appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_TERMINATE, AppManagerImplementation::ERROR_UNLOAD_APP);
+                            // A failed request must not leave an outstanding close action that a later crash could complete.
+                            appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_NONE);
                         }
                     }
                 }
@@ -861,6 +863,7 @@ namespace WPEFramework
                     {
                         LOGERR("killApp failed, result: %d, success: %d, errorReason: %s", result, success, errorReason.c_str());
                         appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_KILL, AppManagerImplementation::ERROR_KILL_APP);
+                        appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_NONE);
                         if (Core::ERROR_NONE == result)
                         {
                             result = Core::ERROR_GENERAL;
@@ -1201,7 +1204,8 @@ End:
                         reportLaunchFailure = reportUnexpectedCrash &&
                             (Exchange::ILifecycleManager::ACTIVE != oldState) &&
                             !a.hasLaunchReachedActive() &&
-                            (AppManagerImplementation::APP_ACTION_LAUNCH == a.getCurrentAction());
+                            ((AppManagerImplementation::APP_ACTION_LAUNCH == a.getCurrentAction()) ||
+                             (AppManagerImplementation::APP_ACTION_RESUME == a.getCurrentAction()));
                         if (reportUnexpectedCrash) {
                             crashedAppVersion = a.getPackageInfo().version;
                             crashedAppState = a.getUnexpectedTerminationState();
@@ -1281,12 +1285,14 @@ End:
                     }
                 }
 
+                // Report before unload cleanup, which removes the AppInfo this reads.
+                AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(appId, newState, appInstanceId,
+                    "unexpectedTermination" == navigationIntent);
+
                 if(Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED == newAppState)
                 {
                     appManagerImplInstance->handleOnAppUnloaded(appId, appInstanceId);
                 }
-
-                AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(appId, newState);
             }
         }
 
@@ -1324,7 +1330,8 @@ End:
                     errorCode = mapErrorReason(errorReason);
                     AppInfo launchSnap;
                     if (AppInfoManager::getInstance().get(appId, launchSnap) &&
-                        (AppManagerImplementation::APP_ACTION_LAUNCH == launchSnap.getCurrentAction()))
+                        ((AppManagerImplementation::APP_ACTION_LAUNCH == launchSnap.getCurrentAction()) ||
+                         (AppManagerImplementation::APP_ACTION_RESUME == launchSnap.getCurrentAction())))
                     {
                         AppManagerTelemetryReporting::getInstance().reportAppLaunchErrorTelemetry(appId, errorCode);
                     }

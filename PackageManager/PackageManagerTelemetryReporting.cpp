@@ -56,6 +56,10 @@ void PackageManagerTelemetryReporting::publishAppPackageInstallErrorTelemetry(
     const std::string& version,
     const std::string& errorTelemetry)
 {
+    if (!Utils::isTelemetryMetricsEnabled()) {
+        return;
+    }
+
     if (errorTelemetry.empty()) {
         LOGERR("AppPackageInstallError telemetry requires an errorTelemetry value");
         return;
@@ -99,6 +103,10 @@ void PackageManagerTelemetryReporting::publishAppPackageInstallCompleteTelemetry
     uint64_t packageSize,
     uint64_t installTime)
 {
+    if (!Utils::isTelemetryMetricsEnabled()) {
+        return;
+    }
+
     if (packageId.empty() || version.empty()) {
         LOGWARN("AppPackageInstallComplete telemetry skipped: packageId or version is empty");
         return;

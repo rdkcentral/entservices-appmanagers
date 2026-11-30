@@ -19,6 +19,7 @@
 
 #include "VictimSelectorImplementation.h"
 #include "Telemetry/TelemetryMarkers.h"
+#include "Telemetry/UtilsTelemetryMetrics.h"
 #include <interfaces/ITelemetryMetrics.h>
 
 #include <algorithm>
@@ -296,7 +297,9 @@ Core::hresult VictimSelectorImplementation::selectVictim(std::string& appId, boo
     uint32_t runningAppsCount = 0;
     uint32_t suspendedAppsCount = 0;
     while (apps->Next(info)) {
-        if (Exchange::IAppManager::APP_STATE_RUNNING == info.lifecycleState) {
+        // GetLoadedApps never reports APP_STATE_RUNNING; a running app is ACTIVE or PAUSED.
+        if ((Exchange::IAppManager::APP_STATE_ACTIVE == info.lifecycleState) ||
+            (Exchange::IAppManager::APP_STATE_PAUSED == info.lifecycleState)) {
             ++runningAppsCount;
         } else if (Exchange::IAppManager::APP_STATE_SUSPENDED == info.lifecycleState) {
             ++suspendedAppsCount;
@@ -482,7 +485,7 @@ void VictimSelectorImplementation::onAppLifecycleStateChanged(
         completeEviction = (mPendingAppId == appId) &&
             ((Exchange::IAppManager::APP_STATE_UNLOADED == newState) || (Exchange::IAppManager::APP_ERROR_NONE != errorReason));
         if (completeEviction) {
-            if (evicted && !mPendingTelemetry.empty() && (nullptr != mService)) {
+            if (evicted && !mPendingTelemetry.empty() && (nullptr != mService) && Utils::isTelemetryMetricsEnabled()) {
                 telemetryPayload = std::move(mPendingTelemetry);
                 service = mService;
                 service->AddRef();

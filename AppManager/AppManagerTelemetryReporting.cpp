@@ -62,6 +62,8 @@ namespace Plugin
                 const auto notSpace = [](unsigned char ch) { return !std::isspace(ch); };
                 token.erase(token.begin(), std::find_if(token.begin(), token.end(), notSpace));
                 token.erase(std::find_if(token.rbegin(), token.rend(), notSpace).base(), token.end());
+                std::transform(token.begin(), token.end(), token.begin(),
+                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
                 if (token == expectedCapability) {
                     return true;
                 }
@@ -223,7 +225,7 @@ namespace Plugin
         }
     }
 
-    void AppManagerTelemetryReporting::reportTelemetryDataOnStateChange(const string& appId, const Exchange::ILifecycleManager::LifecycleState newState)
+    void AppManagerTelemetryReporting::reportTelemetryDataOnStateChange(const string& appId, const Exchange::ILifecycleManager::LifecycleState newState, const string& appInstanceId, bool unexpectedTermination)
     {
         if (!Utils::isTelemetryMetricsEnabled()) {
             return;
@@ -241,13 +243,15 @@ namespace Plugin
 
         AppInfo stateSnap;
         bool stateFound = AppInfoManager::getInstance().get(appId, stateSnap);
-        if (stateFound &&
+        // Completion markers are only valid for the instance that owns the request.
+        const bool instanceMatches = appInstanceId.empty() || (stateSnap.getAppInstanceId() == appInstanceId);
+        if (stateFound && instanceMatches &&
             (Exchange::ILifecycleManager::LifecycleState::ACTIVE == newState) &&
             ((AppManagerImplementation::APP_ACTION_LAUNCH == stateSnap.getCurrentAction()) ||
              (AppManagerImplementation::APP_ACTION_RESUME == stateSnap.getCurrentAction()))) {
             reportAppLaunchCompleteTelemetry(appId);
         }
-        if (stateFound &&
+        if (stateFound && instanceMatches &&
             (AppManagerImplementation::APP_ACTION_PRELOAD == stateSnap.getCurrentAction()) &&
             (Exchange::ILifecycleManager::LifecycleState::PAUSED == newState)) {
             reportAppPreloadCompleteTelemetry(appId);
@@ -282,7 +286,8 @@ namespace Plugin
                             jsonParam["totalCloseTime"] = (int)(currentTime - stateSnap.getCurrentActionTime());
                             jsonParam["closeType"] = ((AppManagerImplementation::APP_ACTION_CLOSE == stateSnap.getCurrentAction())?"CLOSE":((AppManagerImplementation::APP_ACTION_TERMINATE == stateSnap.getCurrentAction())?"TERMINATE":"KILL"));
                             markerName = TELEMETRY_MARKER_CLOSE_TIME;
-                            if (AppManagerImplementation::APP_ACTION_CLOSE != stateSnap.getCurrentAction())
+                            // An unexpected exit is a crash, not a completed terminate/kill.
+                            if (!unexpectedTermination && (AppManagerImplementation::APP_ACTION_CLOSE != stateSnap.getCurrentAction()))
                             {
                                 reportAppCloseCompleteTelemetry(appId, stateSnap.getCurrentAction());
                             }
@@ -320,7 +325,8 @@ namespace Plugin
 
         LOGINFO("Received data for appId %s current action %d app errorCode %d",appId.c_str(), currentAction, errorCode);
 
-        if (AppManagerImplementation::APP_ACTION_LAUNCH == currentAction) {
+        if ((AppManagerImplementation::APP_ACTION_LAUNCH == currentAction) ||
+            (AppManagerImplementation::APP_ACTION_RESUME == currentAction)) {
             reportAppLaunchErrorTelemetry(appId, mapLaunchError(errorCode));
             return;
         }
@@ -439,6 +445,18 @@ namespace Plugin
             return;
         }
 
+        // Consume completion once per launch/preload request.
+        bool claimed = false;
+        AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
+            if (!a.isCompletionReported() && (a.getCurrentAction() == snapshot.getCurrentAction())) {
+                a.setCompletionReported(true);
+                claimed = true;
+            }
+        });
+        if (!claimed) {
+            return;
+        }
+
         JsonObject jsonParam;
         jsonParam["appId"] = appId;
         jsonParam["appVersion"] = appVersion;
@@ -473,6 +491,18 @@ namespace Plugin
         if (appVersion.empty() || appType.empty() || (totalPreloadTime < 0) || (totalPreloadTime > INT_MAX)) {
             LOGWARN("AppPreloadComplete telemetry skipped for appId=%s: version empty=%d appType empty=%d totalPreloadTime=%lld",
                 appId.c_str(), appVersion.empty(), appType.empty(), totalPreloadTime);
+            return;
+        }
+
+        // Consume completion once per launch/preload request.
+        bool claimed = false;
+        AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
+            if (!a.isCompletionReported() && (a.getCurrentAction() == snapshot.getCurrentAction())) {
+                a.setCompletionReported(true);
+                claimed = true;
+            }
+        });
+        if (!claimed) {
             return;
         }
 
@@ -644,6 +674,9 @@ namespace Plugin
 
     void AppManagerTelemetryReporting::publishEventDirect(const std::string& appId, const JsonObject& jsonParam, const char* marker, bool verboseOnly)
     {
+        if (!Utils::isTelemetryMetricsEnabled()) {
+            return;
+        }
         std::string telemetryMetrics;
         if (!buildTelemetryPayload(jsonParam, telemetryMetrics)) {
             LOGERR("Failed to serialize %s telemetry for appId=%s", marker, appId.c_str());

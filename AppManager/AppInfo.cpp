@@ -38,6 +38,7 @@ AppInfo::AppInfo()
     , mLaunchTelemetryIntent("")
     , mLaunchTelemetryVersion("")
     , mLaunchReachedActive(false)
+    , mCompletionReported(false)
     , mUnexpectedTerminationState(Exchange::ILifecycleManager::UNLOADED)
     , mCurrentAction(AppManagerTypes::APP_ACTION_NONE)
     , mCurrentActionTime(0)
@@ -64,6 +65,7 @@ Exchange::IAppManager::AppLifecycleState AppInfo::getLaunchInitialState() const 
 const std::string& AppInfo::getLaunchTelemetryIntent() const { return mLaunchTelemetryIntent; }
 const std::string& AppInfo::getLaunchTelemetryVersion() const { return mLaunchTelemetryVersion; }
 bool AppInfo::hasLaunchReachedActive() const { return mLaunchReachedActive; }
+bool AppInfo::isCompletionReported() const { return mCompletionReported; }
 Exchange::ILifecycleManager::LifecycleState AppInfo::getUnexpectedTerminationState() const { return mUnexpectedTerminationState; }
 
 AppManagerTypes::CurrentAction AppInfo::getCurrentAction() const { return mCurrentAction; }
@@ -77,6 +79,7 @@ void AppInfo::setAppInstanceId(const std::string& id)
     if (mAppInstanceId != id) {
         mUnexpectedTerminationState = Exchange::ILifecycleManager::UNLOADED;
         mLaunchReachedActive = false;
+        mCompletionReported = false;
     }
     mAppInstanceId = id;
 }
@@ -100,11 +103,21 @@ void AppInfo::setLaunchTelemetryContext(Exchange::IAppManager::AppLifecycleState
     mLaunchTelemetryIntent = intent;
     mLaunchTelemetryVersion = version;
     mLaunchReachedActive = false;
+    mCompletionReported = false;
 }
 void AppInfo::setLaunchReachedActive(bool reached) { mLaunchReachedActive = reached; }
+void AppInfo::setCompletionReported(bool reported) { mCompletionReported = reported; }
 void AppInfo::setUnexpectedTerminationState(Exchange::ILifecycleManager::LifecycleState state) { mUnexpectedTerminationState = state; }
 
-void AppInfo::setCurrentAction(AppManagerTypes::CurrentAction action) { mCurrentAction = action; }
+void AppInfo::setCurrentAction(AppManagerTypes::CurrentAction action)
+{
+    mCurrentAction = action;
+    mCompletionReported = false;
+    if (AppManagerTypes::APP_ACTION_RESUME == action) {
+        // A resume is a new launch attempt; an earlier ACTIVE must not mask its abort.
+        mLaunchReachedActive = false;
+    }
+}
 
 void AppInfo::setCurrentActionTime(time_t t) { mCurrentActionTime = t; }
 

@@ -366,7 +366,7 @@ uint32_t Test_VS_VictimSelectionCountsStatesBeforePriorityFiltering()
 {
     L0Test::TestResult result;
     std::list<WPEFramework::Exchange::IAppManager::LoadedAppInfo> apps;
-    apps.push_back(LoadedApp("running", WPEFramework::Exchange::IAppManager::APP_STATE_RUNNING));
+    apps.push_back(LoadedApp("loading", WPEFramework::Exchange::IAppManager::APP_STATE_LOADING));
     apps.push_back(LoadedApp("active", WPEFramework::Exchange::IAppManager::APP_STATE_ACTIVE));
     apps.push_back(LoadedApp("victim", WPEFramework::Exchange::IAppManager::APP_STATE_PAUSED));
     apps.push_back(LoadedApp("suspended", WPEFramework::Exchange::IAppManager::APP_STATE_SUSPENDED));
@@ -382,7 +382,7 @@ uint32_t Test_VS_VictimSelectionCountsStatesBeforePriorityFiltering()
         WPEFramework::Core::ERROR_NONE, "Eviction behavior is preserved");
     WPEFramework::Core::JSON::VariantContainer telemetry;
     L0Test::ExpectTrue(result, telemetry.FromString(selector->mPendingTelemetry), "Snapshot captured before termination");
-    L0Test::ExpectTrue(result, 1 == telemetry["runningAppsCount"].Number(), "Only RUNNING counted");
+    L0Test::ExpectTrue(result, 2 == telemetry["runningAppsCount"].Number(), "ACTIVE and PAUSED apps counted; LOADING is not");
     L0Test::ExpectTrue(result, 2 == telemetry["suspendedAppsCount"].Number(), "Protected suspended apps counted");
     L0Test::ExpectTrue(result, 200 == telemetry["gpuMemoryUsage"].Number(), "Selected victim's GPU usage");
     selector->Release();

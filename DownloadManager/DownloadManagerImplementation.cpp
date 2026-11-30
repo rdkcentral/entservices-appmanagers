@@ -622,7 +622,8 @@ namespace Plugin {
                     timeInQueueMs,
                     totalTimeMs);
             }
-            if (downloadFailed)
+            // A user cancellation aborts the transfer and surfaces as HttpError; it is not a download failure.
+            if (downloadFailed && !downloadRequest->cancelled())
             {
                 DownloadManagerTelemetryReporting::getInstance().publishAppPackageDownloadErrorTelemetry(
                     downloadRequest->getId(),
