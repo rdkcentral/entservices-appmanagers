@@ -428,11 +428,19 @@ namespace Plugin
             return;
         }
 
-        const std::string initialState = initialLaunchStateName(snapshot.getLaunchInitialState());
+        // Claim atomically for this instance/action/request; the claimed snapshot feeds the payload.
         if ((AppManagerImplementation::APP_ACTION_RESUME == snapshot.getCurrentAction()) &&
             (Exchange::IAppManager::APP_STATE_UNLOADED == snapshot.getLaunchInitialState())) {
             return;
         }
+        {
+            const AppInfo expected = snapshot;
+            if (!AppInfoManager::getInstance().claimCompletion(appId, expected, snapshot)) {
+                return;
+            }
+        }
+
+        const std::string initialState = initialLaunchStateName(snapshot.getLaunchInitialState());
         const std::string appVersion = snapshot.getLaunchTelemetryVersion().empty()
             ? snapshot.getPackageInfo().version : snapshot.getLaunchTelemetryVersion();
         const std::string appType = appTypeName(snapshot.getPackageInfo());
@@ -442,18 +450,6 @@ namespace Plugin
             (totalLaunchTime < 0) || (totalLaunchTime > INT_MAX)) {
             LOGWARN("AppLaunchComplete telemetry skipped for appId=%s: initialState empty=%d version empty=%d appType empty=%d totalLaunchTime=%lld",
                 appId.c_str(), initialState.empty(), appVersion.empty(), appType.empty(), totalLaunchTime);
-            return;
-        }
-
-        // Consume completion once per launch/preload request.
-        bool claimed = false;
-        AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
-            if (!a.isCompletionReported() && (a.getCurrentAction() == snapshot.getCurrentAction())) {
-                a.setCompletionReported(true);
-                claimed = true;
-            }
-        });
-        if (!claimed) {
             return;
         }
 
@@ -484,6 +480,11 @@ namespace Plugin
             return;
         }
 
+        AppInfo expected = snapshot;
+        if (!AppInfoManager::getInstance().claimCompletion(appId, expected, snapshot)) {
+            return;
+        }
+
         const std::string& appVersion = snapshot.getPackageInfo().version;
         const std::string appType = appTypeName(snapshot.getPackageInfo());
         const long long totalPreloadTime = static_cast<long long>(currentTimestampMs()) -
@@ -491,18 +492,6 @@ namespace Plugin
         if (appVersion.empty() || appType.empty() || (totalPreloadTime < 0) || (totalPreloadTime > INT_MAX)) {
             LOGWARN("AppPreloadComplete telemetry skipped for appId=%s: version empty=%d appType empty=%d totalPreloadTime=%lld",
                 appId.c_str(), appVersion.empty(), appType.empty(), totalPreloadTime);
-            return;
-        }
-
-        // Consume completion once per launch/preload request.
-        bool claimed = false;
-        AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
-            if (!a.isCompletionReported() && (a.getCurrentAction() == snapshot.getCurrentAction())) {
-                a.setCompletionReported(true);
-                claimed = true;
-            }
-        });
-        if (!claimed) {
             return;
         }
 
@@ -656,26 +645,15 @@ namespace Plugin
             // Already reported, the app is gone or another close action took over, so this close did not complete.
             return;
         }
+        AppInfo expected = snapshot;
+        if (!AppInfoManager::getInstance().claimCompletion(appId, expected, snapshot)) {
+            return;
+        }
         const std::string appVersion = snapshot.getPackageInfo().version;
         const long long totalCloseTime = static_cast<long long>(currentTimestampMs()) - static_cast<long long>(snapshot.getCurrentActionTime());
         if (appVersion.empty() || (totalCloseTime < 0) || (totalCloseTime > INT_MAX)) {
             LOGWARN("AppCloseComplete telemetry skipped for appId=%s: version empty=%d totalCloseTime=%lld",
                 appId.c_str(), appVersion.empty(), totalCloseTime);
-            return;
-        }
-
-        // Claim the completion once for this instance/action/request; duplicate UNLOADED notifications lose.
-        bool claimed = false;
-        AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
-            if (!a.isCompletionReported() &&
-                (a.getCurrentAction() == currentAction) &&
-                (a.getAppInstanceId() == snapshot.getAppInstanceId()) &&
-                (a.getCurrentActionTime() == snapshot.getCurrentActionTime())) {
-                a.setCompletionReported(true);
-                claimed = true;
-            }
-        });
-        if (!claimed) {
             return;
         }
 
