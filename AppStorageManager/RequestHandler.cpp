@@ -89,7 +89,7 @@ namespace WPEFramework
             {
                 // Directory might already exist - verify it's actually a directory
                 struct stat st;
-                if (0 == stat(path.c_str(), &st))
+                if (0 == lstat(path.c_str(), &st))
                 {
                     if (S_ISDIR(st.st_mode))
                     {
@@ -142,7 +142,7 @@ namespace WPEFramework
             {
                 // Another thread/process might have created it - verify it's a directory
                 struct stat st;
-                if (0 == stat(path.c_str(), &st) && S_ISDIR(st.st_mode))
+                if (0 == lstat(path.c_str(), &st) && S_ISDIR(st.st_mode))
                 {
                     return true;
                 }
@@ -690,7 +690,6 @@ namespace WPEFramework
             Core::hresult status = Core::ERROR_GENERAL;
             std::string appDir = "";
             StorageAppInfo storageInfo;
-
             LOGINFO("Entered CreateStorage Implementation appId: %s", appId.c_str());
             if (appId.empty())
             {
@@ -699,6 +698,7 @@ namespace WPEFramework
             }
             else if (!isValidAppStorageDirectory(appId))
             {
+                path.clear();
                 LOGWARN("Rejected invalid appId");
                 errorReason = "appId contains invalid characters";
             }

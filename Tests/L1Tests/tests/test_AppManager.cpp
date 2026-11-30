@@ -313,9 +313,12 @@ protected:
         AppInfoManager::getInstance().clear();
         plugin->Deinitialize(mServiceMock);
         drainWorkerPool();
-        for (int i = 0; i < 200 && Plugin::AppManagerImplementation::getInstance() != nullptr; ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        delete mServiceMock;
+        EXPECT_EQ(nullptr, Plugin::AppManagerImplementation::getInstance())
+            << "AppManagerImplementation still alive after teardown";
+        if (Plugin::AppManagerImplementation::getInstance() == nullptr)
+        {
+           delete mServiceMock;
+	}
         mAppManagerImpl = nullptr;
     }
     AppManagerTest()
