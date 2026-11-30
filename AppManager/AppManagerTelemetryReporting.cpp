@@ -287,7 +287,7 @@ namespace Plugin
                             jsonParam["closeType"] = ((AppManagerImplementation::APP_ACTION_CLOSE == stateSnap.getCurrentAction())?"CLOSE":((AppManagerImplementation::APP_ACTION_TERMINATE == stateSnap.getCurrentAction())?"TERMINATE":"KILL"));
                             markerName = TELEMETRY_MARKER_CLOSE_TIME;
                             // An unexpected exit is a crash, not a completed terminate/kill.
-                            if (!unexpectedTermination && (AppManagerImplementation::APP_ACTION_CLOSE != stateSnap.getCurrentAction()))
+                            if (instanceMatches && !unexpectedTermination && (AppManagerImplementation::APP_ACTION_CLOSE != stateSnap.getCurrentAction()))
                             {
                                 reportAppCloseCompleteTelemetry(appId, stateSnap.getCurrentAction());
                             }
@@ -652,8 +652,8 @@ namespace Plugin
         }
 
         AppInfo snapshot;
-        if (!AppInfoManager::getInstance().get(appId, snapshot) || (currentAction != snapshot.getCurrentAction())) {
-            // The app is gone or another close action took over, so this close did not complete.
+        if (!AppInfoManager::getInstance().get(appId, snapshot) || (currentAction != snapshot.getCurrentAction()) || snapshot.isCompletionReported()) {
+            // Already reported, the app is gone or another close action took over, so this close did not complete.
             return;
         }
         const std::string appVersion = snapshot.getPackageInfo().version;
@@ -661,6 +661,21 @@ namespace Plugin
         if (appVersion.empty() || (totalCloseTime < 0) || (totalCloseTime > INT_MAX)) {
             LOGWARN("AppCloseComplete telemetry skipped for appId=%s: version empty=%d totalCloseTime=%lld",
                 appId.c_str(), appVersion.empty(), totalCloseTime);
+            return;
+        }
+
+        // Claim the completion once for this instance/action/request; duplicate UNLOADED notifications lose.
+        bool claimed = false;
+        AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
+            if (!a.isCompletionReported() &&
+                (a.getCurrentAction() == currentAction) &&
+                (a.getAppInstanceId() == snapshot.getAppInstanceId()) &&
+                (a.getCurrentActionTime() == snapshot.getCurrentActionTime())) {
+                a.setCompletionReported(true);
+                claimed = true;
+            }
+        });
+        if (!claimed) {
             return;
         }
 

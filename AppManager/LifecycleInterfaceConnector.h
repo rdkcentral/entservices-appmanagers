@@ -124,9 +124,9 @@ namespace WPEFramework
                     void releaseLifecycleManagerRemoteObject();
                     Core::hresult launch(const string& appId, const string& intent, const string& launchArgs, std::string& runtimeConfigPayload);
                     Core::hresult preLoadApp(const string& appId, const string& intent, const string& launchArgs, std::string& runtimeConfigPayload, string& error);
-                    Core::hresult closeApp(const string& appId);
-                    Core::hresult terminateApp(const string& appId);
-                    Core::hresult killApp(const string& appId);
+                    Core::hresult closeApp(const string& appId, time_t requestTime = 0);
+                    Core::hresult terminateApp(const string& appId, time_t requestTime = 0);
+                    Core::hresult killApp(const string& appId, time_t requestTime = 0);
 #ifdef APP_MANAGER_RESOURCE_MONITOR
                     Core::hresult setTargetAppState(const string& appId, Exchange::ILifecycleManager::LifecycleState state);
 #endif

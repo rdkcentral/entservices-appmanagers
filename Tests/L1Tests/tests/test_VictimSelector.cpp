@@ -3,6 +3,7 @@
 #include "VictimSelector.h"
 #include "ServiceMock.h"
 #include <interfaces/ITelemetryMetrics.h>
+#include "Telemetry/UtilsTelemetryMetrics.h"
 #include <interfaces/IAppManager.h>
 #include <interfaces/IRuntimeManager.h>
 #include <istream>
@@ -49,6 +50,9 @@ protected:
 
     void SetUp() override
     {
+        if (!WPEFramework::Plugin::Utils::isTelemetryMetricsEnabled()) {
+            GTEST_SKIP() << "Build with AIMANAGERS_TELEMETRY_METRICS_SUPPORT=ON";
+        }
         selector = WPEFramework::Core::Service<WPEFramework::Plugin::VictimSelectorImplementation>::Create<WPEFramework::Plugin::VictimSelectorImplementation>();
         telemetry = WPEFramework::Core::Service<VictimTelemetryMock>::Create<VictimTelemetryMock>();
         selector->mService = &service;
@@ -60,8 +64,12 @@ protected:
 
     void TearDown() override
     {
-        selector->Release();
-        telemetry->Release();
+        if (nullptr != selector) {
+            selector->Release();
+        }
+        if (nullptr != telemetry) {
+            telemetry->Release();
+        }
     }
 
     void Notify(const string& appId, WPEFramework::Exchange::IAppManager::AppErrorReason error)

@@ -1758,7 +1758,7 @@ Core::hresult AppManagerImplementation::CloseApp(const string& appId)
         mAdminLock.Lock();
         if (nullptr != mLifecycleInterfaceConnector)
         {
-            status = mLifecycleInterfaceConnector->closeApp(appId);
+            status = mLifecycleInterfaceConnector->closeApp(appId, requestTime);
         }
         else
         {
@@ -1766,7 +1766,6 @@ Core::hresult AppManagerImplementation::CloseApp(const string& appId)
         }
         if(status == Core::ERROR_NONE)
         {
-            updateCurrentActionTime(appId, requestTime, AppManagerImplementation::APP_ACTION_CLOSE);
             appManagerTelemetryReporting.reportTelemetryData(appId, AppManagerImplementation::APP_ACTION_CLOSE);
             appManagerTelemetryReporting.reportAppCloseCompleteTelemetry(appId, AppManagerImplementation::APP_ACTION_CLOSE);
         }
@@ -1804,7 +1803,7 @@ Core::hresult AppManagerImplementation::TerminateApp(const string& appId )
         mAdminLock.Lock();
         if (nullptr != mLifecycleInterfaceConnector)
         {
-            status = mLifecycleInterfaceConnector->terminateApp(appId);
+            status = mLifecycleInterfaceConnector->terminateApp(appId, requestTime);
         }
         else
         {
@@ -1812,7 +1811,6 @@ Core::hresult AppManagerImplementation::TerminateApp(const string& appId )
         }
         if(status == Core::ERROR_NONE)
         {
-            updateCurrentActionTime(appId, requestTime, AppManagerImplementation::APP_ACTION_TERMINATE);
             appManagerTelemetryReporting.reportTelemetryData(appId, AppManagerImplementation::APP_ACTION_TERMINATE);
         }
         mAdminLock.Unlock();
@@ -1834,11 +1832,10 @@ Core::hresult AppManagerImplementation::KillApp(const string& appId)
     mAdminLock.Lock();
     if (nullptr != mLifecycleInterfaceConnector)
     {
-        status = mLifecycleInterfaceConnector->killApp(appId);
+        status = mLifecycleInterfaceConnector->killApp(appId, requestTime);
     }
     if(status == Core::ERROR_NONE)
     {
-        updateCurrentActionTime(appId, requestTime, AppManagerImplementation::APP_ACTION_KILL);
         appManagerTelemetryReporting.reportTelemetryData(appId, AppManagerImplementation::APP_ACTION_KILL);
     }
     mAdminLock.Unlock();
@@ -2495,10 +2492,14 @@ void AppManagerImplementation::getCustomValues(Utils::RuntimeConfigPayload& runt
         }
 }
 
-void AppManagerImplementation::updateCurrentAction(const std::string& appId, CurrentAction action)
+void AppManagerImplementation::updateCurrentAction(const std::string& appId, CurrentAction action, time_t actionTime)
 {
     bool found = AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
         a.setCurrentAction(action);
+        if (0 != actionTime)
+        {
+            a.setCurrentActionTime(actionTime);
+        }
     });
     if (found)
     {

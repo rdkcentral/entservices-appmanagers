@@ -647,8 +647,12 @@ namespace WPEFramework
         }
 
         /* Close App invokes it */
-        Core::hresult LifecycleInterfaceConnector::closeApp(const string& appId)
+        Core::hresult LifecycleInterfaceConnector::closeApp(const string& appId, time_t requestTime)
         {
+            if (0 == requestTime)
+            {
+                requestTime = AppManagerTelemetryReporting::getInstance().getCurrentTimestampMs();
+            }
             uint32_t status = Core::ERROR_GENERAL;
             std::string appInstanceId = "";
             std::string appIntent = "";
@@ -670,7 +674,7 @@ namespace WPEFramework
 
                     if(nullptr != mLifecycleManagerRemoteObject)
                     {
-                        appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_CLOSE);
+                        appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_CLOSE, requestTime);
 
 			    mAppCurrentActionList[appId] = Exchange::IAppManager::AppLifecycleState::APP_STATE_TERMINATING;
 
@@ -730,7 +734,7 @@ namespace WPEFramework
                                     status = Core::ERROR_GENERAL;
 #ifdef APP_MANAGER_RESOURCE_MONITOR
                                     mAdminLock.Unlock();
-                                    terminateApp(appId);
+                                    terminateApp(appId, requestTime);
                                     mAdminLock.Lock();
 #endif
                                 }
@@ -741,7 +745,7 @@ namespace WPEFramework
                                 appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_CLOSE, AppManagerImplementation::ERROR_SET_TARGET_APP_STATE);
 #ifdef APP_MANAGER_RESOURCE_MONITOR
                                 mAdminLock.Unlock();
-                                terminateApp(appId);
+                                terminateApp(appId, requestTime);
                                 mAdminLock.Lock();
 #endif
                             }
@@ -768,8 +772,12 @@ namespace WPEFramework
         }
 
         /* Terminate App invokes it */
-        Core::hresult LifecycleInterfaceConnector::terminateApp(const string& appId)
+        Core::hresult LifecycleInterfaceConnector::terminateApp(const string& appId, time_t requestTime)
         {
+            if (0 == requestTime)
+            {
+                requestTime = AppManagerTelemetryReporting::getInstance().getCurrentTimestampMs();
+            }
             uint32_t status = Core::ERROR_GENERAL;
             std::string appInstanceId = "";
             AppManagerImplementation* appManagerImplInstance = AppManagerImplementation::getInstance();
@@ -791,7 +799,7 @@ namespace WPEFramework
                     appInstanceId = termSnap.getAppInstanceId();
                     if (nullptr != mLifecycleManagerRemoteObject)
                     {
-                        appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_TERMINATE);
+                        appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_TERMINATE, requestTime);
                         mAppCurrentActionList[appId] = Exchange::IAppManager::AppLifecycleState::APP_STATE_TERMINATING;
                         status = mLifecycleManagerRemoteObject->UnloadApp(appInstanceId, errorReason, success);
                         if (Core::ERROR_NONE != status)
@@ -819,8 +827,12 @@ namespace WPEFramework
         }
 
         /* Kill App invokes it */
-        Core::hresult LifecycleInterfaceConnector::killApp(const string& appId)
+        Core::hresult LifecycleInterfaceConnector::killApp(const string& appId, time_t requestTime)
         {
+            if (0 == requestTime)
+            {
+                requestTime = AppManagerTelemetryReporting::getInstance().getCurrentTimestampMs();
+            }
             LOGINFO("killApp entered");
             Core::hresult result = Core::ERROR_GENERAL;
             AppManagerImplementation* appManagerImplInstance = AppManagerImplementation::getInstance();
@@ -855,7 +867,7 @@ namespace WPEFramework
                     string errorReason{};
                     bool success{};
 
-                    appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_KILL);
+                    appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_KILL, requestTime);
 		    mAppCurrentActionList[appId] = Exchange::IAppManager::AppLifecycleState::APP_STATE_TERMINATING;
                     result = mLifecycleManagerRemoteObject->KillApp(appInstanceId, errorReason, success);
 
@@ -1329,7 +1341,10 @@ End:
                 {
                     errorCode = mapErrorReason(errorReason);
                     AppInfo launchSnap;
+                    // Only an outstanding launch/resume that has not reached ACTIVE can fail as a launch.
                     if (AppInfoManager::getInstance().get(appId, launchSnap) &&
+                        (launchSnap.getAppInstanceId() == appInstanceId) &&
+                        !launchSnap.hasLaunchReachedActive() &&
                         ((AppManagerImplementation::APP_ACTION_LAUNCH == launchSnap.getCurrentAction()) ||
                          (AppManagerImplementation::APP_ACTION_RESUME == launchSnap.getCurrentAction())))
                     {

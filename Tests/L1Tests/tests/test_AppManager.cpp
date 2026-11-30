@@ -5513,6 +5513,15 @@ TEST_F(AppCloseCompleteTest, CloseTerminateAndKillCompletionsArePublishedAsVerbo
     }
 }
 
+TEST_F(AppCloseCompleteTest, DuplicateUnloadedNotificationsPublishOnce)
+{
+    using Act = Plugin::AppManagerImplementation;
+    SeedAction(Act::APP_ACTION_TERMINATE);
+    ExpectComplete("TERMINATE");
+    AppManagerTelemetryReporting::getInstance().reportAppCloseCompleteTelemetry(APPMANAGER_APP_ID, Act::APP_ACTION_TERMINATE);
+    AppManagerTelemetryReporting::getInstance().reportAppCloseCompleteTelemetry(APPMANAGER_APP_ID, Act::APP_ACTION_TERMINATE);
+}
+
 TEST_F(AppCloseCompleteTest, SupersededOrUnrelatedActionsAreNotPublished)
 {
     using Act = Plugin::AppManagerImplementation;

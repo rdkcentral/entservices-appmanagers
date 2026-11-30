@@ -302,7 +302,8 @@ namespace Plugin {
         static AppManagerImplementation* _instance;
 
     public: /* public methods */
-        void updateCurrentAction(const std::string& appId, CurrentAction action);
+        // actionTime is stored atomically with the action when non-zero.
+        void updateCurrentAction(const std::string& appId, CurrentAction action, time_t actionTime = 0);
         void updateCurrentActionTime(const std::string& appId, time_t currentActionTime, CurrentAction currentAction);
         Core::hresult releaseDeferredReplacementLock(const std::string& appId, const std::string& requestedVersion);
     bool checkInstallUninstallBlock(const std::string& appId);
