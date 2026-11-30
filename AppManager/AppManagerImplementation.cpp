@@ -1482,6 +1482,20 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
                         {
                             LOGERR("Failed to createOrUpdate the PackageInfo");
                             appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_PACKAGE_INVALID);
+                            const Core::hresult unlockStatus = mPackageManagerHandlerObject->Unlock(appId, packageData.version);
+                            if (Core::ERROR_NONE == unlockStatus)
+                            {
+                                if (nullptr != lockAcquired)
+                                {
+                                    *lockAcquired = false;
+                                }
+                            }
+                            else
+                            {
+                                LOGERR("Failed to release package lock after validation failure for appId=%s version=%s status=%d",
+                                    appId.c_str(), packageData.version.c_str(), unlockStatus);
+                                appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_PACKAGE_UNLOCK);
+                            }
                             status = Core::ERROR_GENERAL;
                         }
                     }
