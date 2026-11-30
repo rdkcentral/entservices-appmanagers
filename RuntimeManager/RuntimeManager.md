@@ -466,18 +466,21 @@ its plugin JSON configuration:
 {
   "hibernate": {
     "enable": true,
-    "defaultCompression": "lz4"
+    "defaultCompression": "lz4",
+    "flashStoragePath": "/media/apps/memcr"
   }
 }
 ```
 
-`defaultCompression` supports `lz4` and `zstd`. When either override is omitted, the value loaded from
-`/etc/rdk/rdkappmanagers.json` is retained. RuntimeManager has no built-in
-compression or flash-destination fallback. If hibernation is enabled but
-`apps.hibernate.flashStoragePath` is missing or empty, the Hibernate request is
-rejected. The flash destination is read only from that shared file, so
-AppManager's flash-space check and RuntimeManager's OCI destination use the
-same path.
+`defaultCompression` supports `lz4` and `zstd`. When an override is omitted,
+the value loaded from `/etc/rdk/rdkappmanagers.json` is retained. The optional
+`flashStoragePath` override is useful for test or deployment-specific plugin
+configuration; otherwise the path is loaded from the shared configuration.
+RuntimeManager has no built-in compression or flash-destination fallback. If
+hibernation is enabled but `apps.hibernate.flashStoragePath` is missing or
+empty, the Hibernate request is rejected. The flash destination is shared
+with AppManager's flash-space check when it is loaded from the shared
+configuration.
 
 ### CMake Build Options
 

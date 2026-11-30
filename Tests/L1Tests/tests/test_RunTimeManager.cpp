@@ -224,7 +224,8 @@ protected:
         const std::string configLine =
             "{\"runtimeAppPortal\":\"com.sky.as.apps\",\"hibernate\":{\"enable\":"
             + std::string(hibernationEnabled ? "true" : "false")
-            + ",\"defaultCompression\":\"" + compression + "\"}}";
+            + ",\"defaultCompression\":\"" + compression
+            + "\",\"flashStoragePath\":\"/media/apps/memcr\"}}";
         ON_CALL(*mServiceMock, ConfigLine())
             .WillByDefault(::testing::Return(configLine));
 

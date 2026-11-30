@@ -61,13 +61,16 @@ namespace WPEFramework
                             : Core::JSON::Container()
                             , enable()
                             , defaultCompression()
+                            , flashStoragePath()
                         {
                             Add(_T("enable"), &enable);
                             Add(_T("defaultCompression"), &defaultCompression);
+                            Add(_T("flashStoragePath"), &flashStoragePath);
                         }
 
                         Core::JSON::Boolean enable;
                         Core::JSON::String defaultCompression;
+                        Core::JSON::String flashStoragePath;
                     };
 
                     public:
