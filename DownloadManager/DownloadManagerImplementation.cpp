@@ -200,16 +200,13 @@ namespace Plugin {
 
     Core::hresult DownloadManagerImplementation::Initialize(PluginHost::IShell* service)
     {
-        std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_NONE;
-        bool serviceAcquired = false;
         LOGINFO("entry");
 
-        if (service != nullptr && mCurrentservice == nullptr)
+        if (service != nullptr)
         {
             mCurrentservice = service;
             mCurrentservice->AddRef();
-            serviceAcquired = true;
 
             LOGINFO("DM: ConfigLine=%s", service->ConfigLine().c_str());
             DownloadManagerImplementation::Configuration config;
@@ -250,16 +247,13 @@ namespace Plugin {
             result = Core::ERROR_GENERAL;
         }
 
-        if (result != Core::ERROR_NONE && serviceAcquired) {
+        if (result != Core::ERROR_NONE && mCurrentservice != nullptr) {
             if (mDownloadDirectoryFd >= 0) {
                 close(mDownloadDirectoryFd);
                 mDownloadDirectoryFd = -1;
             }
-            if (mCurrentservice != nullptr)
-            {
-                mCurrentservice->Release();
-                mCurrentservice = nullptr;
-            }
+            mCurrentservice->Release();
+            mCurrentservice = nullptr;
             DownloadManagerTelemetryReporting::getInstance().reset();
         }
         LOGINFO("exit");
@@ -268,13 +262,8 @@ namespace Plugin {
 
     Core::hresult DownloadManagerImplementation::Deinitialize(PluginHost::IShell* service)
     {
-        std::unique_lock<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_NONE;
         LOGINFO();
-        if (mCurrentservice == nullptr || mDeinitializing) {
-            return result;
-        }
-        mDeinitializing = true;
 
         /*  Added lock to avoid race condition with downloader
             Stop the downloader thread */
@@ -285,12 +274,10 @@ namespace Plugin {
         mDownloadThreadCV.notify_one();
         if (mDownloadThreadPtr && mDownloadThreadPtr->joinable())
         {
-            lifecycleLock.unlock();
             mDownloadThreadPtr->join();
-            lifecycleLock.lock();
+            mDownloadThreadPtr.reset();
         }
         
-        mDownloadThreadPtr.reset();
         /* Clear download queues */
         {
             std::lock_guard<std::mutex> lock(mQueueMutex);
@@ -322,7 +309,6 @@ namespace Plugin {
 	}
 
         DownloadManagerTelemetryReporting::getInstance().reset();
-	mDeinitializing = false;
 
         return result;
     }
@@ -332,11 +318,7 @@ namespace Plugin {
         const Exchange::IDownloadManager::Options &options,
         string &downloadId)
     {
-        std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_GENERAL;
-        if (mCurrentservice == nullptr || mDeinitializing) {
-            return Core::ERROR_UNAVAILABLE;
-        }
 
         mAdminLock.Lock();
         if (!mCurrentservice->SubSystems()->IsActive(PluginHost::ISubSystem::INTERNET))
@@ -493,7 +475,6 @@ namespace Plugin {
 
     Core::hresult DownloadManagerImplementation::Delete(const string &fileLocator)
     {
-        std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         if (fileLocator.empty())
         {
             LOGWARN("DM: Delete failed - fileLocator is empty!");

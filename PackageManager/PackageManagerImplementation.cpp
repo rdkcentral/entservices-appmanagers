@@ -270,15 +270,12 @@ namespace Plugin {
 
     Core::hresult PackageManagerImplementation::Initialize(PluginHost::IShell* service)
     {
-        std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_GENERAL;
-        bool serviceAcquired = false;
         LOGINFO("entry");
 
-        if (service != nullptr && mCurrentservice == nullptr) {
+        if (service != nullptr) {
             mCurrentservice = service;
             mCurrentservice->AddRef();
-            serviceAcquired = true;
             if (Core::ERROR_NONE != createStorageManagerObject()) {
                 LOGERR("Failed to create createStorageManagerObject");
             } else {
@@ -336,13 +333,12 @@ namespace Plugin {
 
     Core::hresult PackageManagerImplementation::StartCacheInitialization()
     {
-        std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         LOGINFO("entry");
         Core::hresult result = Core::ERROR_GENERAL;
 
-        if ((nullptr == mCurrentservice)|| mDeinitializing) {
+        if (nullptr == mCurrentservice) {
             LOGERR("mCurrentservice is not initialized; call Initialize() first");
-            return Core::ERROR_UNAVAILABLE;
+            return result;
         }
 
 #ifdef DEFER_CACHE_INIT
@@ -367,29 +363,20 @@ namespace Plugin {
 
     Core::hresult PackageManagerImplementation::Deinitialize(PluginHost::IShell* service)
     {
-        std::unique_lock<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_NONE;
         LOGINFO();
-        if ((mCurrentservice == nullptr) || mDeinitializing){
-            return result;
-        }
 
-        mDeinitializing = true;
         done = true;
         cv.notify_one();
-        lifecycleLock.unlock();
 #ifdef DEFER_CACHE_INIT
         // Deferred initialization: thread only exists if StartCacheInitialization() was called
-        if (mDownloadThreadPtr && mDownloadThreadPtr->joinable()) {
+        if (mDownloadThreadPtr) {
             mDownloadThreadPtr->join();
         }
 #else
         // Original behavior: thread is created during successful Initialize()
-        if (mDownloadThreadPtr) {
-            mDownloadThreadPtr->join();
-        }
+        mDownloadThreadPtr->join();
 #endif
-        lifecycleLock.lock();
         mDownloadThreadPtr.reset();
 
         PackageManagerTelemetryReporting::getInstance().reset();
@@ -408,7 +395,6 @@ namespace Plugin {
 
         mCurrentservice->Release();
         mCurrentservice = nullptr;
-        mDeinitializing = false;
 
         return result;
     }
@@ -463,11 +449,7 @@ namespace Plugin {
         const Exchange::IPackageDownloader::Options &options,
         Exchange::IPackageDownloader::DownloadId &downloadId)
     {
-        std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_NONE;
-        if (mCurrentservice == nullptr || mDeinitializing) {
-            return Core::ERROR_UNAVAILABLE;
-        }
 
         if (!mCurrentservice->SubSystems()->IsActive(PluginHost::ISubSystem::INTERNET)) {
             return Core::ERROR_UNAVAILABLE;
@@ -561,7 +543,6 @@ namespace Plugin {
 
     Core::hresult PackageManagerImplementation::Delete(const string &fileLocator)
     {
-        std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_NONE;
         std::lock_guard<std::mutex> lock(mMutex);
 
@@ -1555,10 +1536,7 @@ LOGWARN("fileLocator rejected or delete failed");
                     default: break; /* Do nothing */
                 }
                 NotifyDownloadStatus(di->GetId(), di->GetFileLocator(), reason);
-                {
-                   std::lock_guard<std::mutex> lock(mMutex);
-                   mInprogressDownload.reset();
-                }
+                mInprogressDownload.reset();
             }
         }
     }
