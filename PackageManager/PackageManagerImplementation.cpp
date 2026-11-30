@@ -315,7 +315,7 @@ namespace Plugin {
             LOGERR("invalid service or already initialized\n");
         }
 
-        if (result != Core::ERROR_NONE && serviceAcquired) {
+        if (result != Core::ERROR_NONE && mCurrentservice != nullptr) {
             if (mDownloadDirectoryFd >= 0) {
                 close(mDownloadDirectoryFd);
                 mDownloadDirectoryFd = -1;
