@@ -79,7 +79,8 @@ namespace Plugin
             bool getHibernationEnabled() const;
             const std::string& getHibernateCompression() const;
             const std::string& getHibernateFlashStoragePath() const;
-            void overrideHibernationSettings(bool enabled, const std::string& compression);
+            void overrideHibernationSettings(bool enabled, const std::string& compression,
+                                              const std::string& flashStoragePath = "");
 
         private:
             void readFromCustomData();
