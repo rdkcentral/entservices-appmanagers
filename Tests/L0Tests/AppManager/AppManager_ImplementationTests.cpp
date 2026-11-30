@@ -3820,7 +3820,8 @@ uint32_t Test_AM_PackageLockCreateOrUpdateFails()
         WPEFramework::Exchange::IPackageHandler::ILockIterator*&) -> WPEFramework::Core::hresult {
         lockId = 42;
         configMetadata = R"({"dataImageSize":1024})";
-        // No appPath in configMetadata → createOrUpdatePackageInfoByAppId returns false        return WPEFramework::Core::ERROR_NONE;
+        // No appPath in configMetadata → createOrUpdatePackageInfoByAppId returns false
+        return WPEFramework::Core::ERROR_NONE;
     };
 
     L0Test::AppManagerServiceMock::Config cfg = CreateFullServiceConfig();
