@@ -481,7 +481,7 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
            env.append("WESTEROS_SINK_USE_ESSRMGR=1");
        }
    }	     
-#ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG
+#ifdef ENABLE_DIALCONFIG
    const bool dialEnabled = !runtimeConfig.dialId.empty() &&
                            (runtimeConfig.dial || hasCapability(capabilities, "dial-app"));
    if (dialEnabled)
