@@ -619,11 +619,14 @@ namespace Plugin
     const std::string& AIConfiguration::getHibernateCompression() const { return mHibernateCompression; }
     const std::string& AIConfiguration::getHibernateFlashStoragePath() const { return mHibernateFlashStoragePath; }
 
-    void AIConfiguration::overrideHibernationSettings(bool enabled, const std::string& compression)
+    void AIConfiguration::overrideHibernationSettings(bool enabled, const std::string& compression,
+                                                       const std::string& flashStoragePath)
     {
         mHibernationEnabled = enabled;
         if (compression.empty() || compression == "lz4" || compression == "zstd")
             mHibernateCompression = compression;
+        if (!flashStoragePath.empty())
+            mHibernateFlashStoragePath = flashStoragePath;
     }
 
     void AIConfiguration::readFromConfigFile()
