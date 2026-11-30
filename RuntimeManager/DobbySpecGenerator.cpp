@@ -253,7 +253,7 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
     /*mandatory parameter check*/
     if((memLimit <= 0) || runtimeConfig.command.empty() || (config.mUserId ==0))
     {
-        LOGERR("Invalid mandatory parameter: Mem Limit=%d, Command=%s UserId %d", memLimit, runtimeConfig.command.c_str(), config.mUserId);
+        LOGERR("Invalid mandatory parameter: Mem Limit=%zd, Command=%s UserId %d", memLimit, runtimeConfig.command.c_str(), config.mUserId);
         return false;
     }
 
@@ -1571,3 +1571,4 @@ void DobbySpecGenerator::addHolePunchPortToSpec(Json::Value &spec, in_port_t por
 }
 } // namespace Plugin
 } // namespace WPEFramework
+
