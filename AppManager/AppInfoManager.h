@@ -83,8 +83,8 @@ public:
     bool update(const std::string& appId, std::function<void(AppInfo&)> updater);
 
     /* ---- Atomic compare-and-claim of a once-per-request completion report.
-     *      Under the lock, succeeds only if the live entry still has the same instance, action,
-     *      action timestamp and new state as 'expected' and has not been claimed yet. Marks it
+     *      Under the lock, succeeds only if the live entry still has the same instance,
+     *      action and action timestamp as 'expected' and has not been claimed yet. Marks it
      *      claimed and returns the live snapshot in 'claimed'. ---- */
     bool claimCompletion(const std::string& appId, const AppInfo& expected, AppInfo& claimed);
 

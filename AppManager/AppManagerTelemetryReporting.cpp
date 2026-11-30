@@ -281,7 +281,7 @@ namespace Plugin
                 case AppManagerImplementation::APP_ACTION_CLOSE:
                 case AppManagerImplementation::APP_ACTION_TERMINATE:
                 case AppManagerImplementation::APP_ACTION_KILL:
-                        if(Exchange::ILifecycleManager::LifecycleState::UNLOADED == newState)
+                        if(Exchange::ILifecycleManager::LifecycleState::UNLOADED == newState && instanceMatches)
                         {
                             jsonParam["totalCloseTime"] = (int)(currentTime - stateSnap.getCurrentActionTime());
                             jsonParam["closeType"] = ((AppManagerImplementation::APP_ACTION_CLOSE == stateSnap.getCurrentAction())?"CLOSE":((AppManagerImplementation::APP_ACTION_TERMINATE == stateSnap.getCurrentAction())?"TERMINATE":"KILL"));
@@ -420,36 +420,37 @@ namespace Plugin
             return;
         }
 
+        // The caller gates on the notified state; the stored state may already have moved on.
         AppInfo snapshot;
         if (!AppInfoManager::getInstance().get(appId, snapshot) ||
             ((AppManagerImplementation::APP_ACTION_LAUNCH != snapshot.getCurrentAction()) &&
              (AppManagerImplementation::APP_ACTION_RESUME != snapshot.getCurrentAction())) ||
-            (Exchange::IAppManager::APP_STATE_ACTIVE != snapshot.getAppNewState())) {
+            ((AppManagerImplementation::APP_ACTION_RESUME == snapshot.getCurrentAction()) &&
+             (Exchange::IAppManager::APP_STATE_UNLOADED == snapshot.getLaunchInitialState()))) {
             return;
         }
 
-        // Claim atomically for this instance/action/request; the claimed snapshot feeds the payload.
-        if ((AppManagerImplementation::APP_ACTION_RESUME == snapshot.getCurrentAction()) &&
-            (Exchange::IAppManager::APP_STATE_UNLOADED == snapshot.getLaunchInitialState())) {
-            return;
-        }
-        {
-            const AppInfo expected = snapshot;
-            if (!AppInfoManager::getInstance().claimCompletion(appId, expected, snapshot)) {
-                return;
-            }
-        }
-
-        const std::string initialState = initialLaunchStateName(snapshot.getLaunchInitialState());
-        const std::string appVersion = snapshot.getLaunchTelemetryVersion().empty()
-            ? snapshot.getPackageInfo().version : snapshot.getLaunchTelemetryVersion();
-        const std::string appType = appTypeName(snapshot.getPackageInfo());
-        const long long totalLaunchTime = static_cast<long long>(currentTimestampMs()) -
-            static_cast<long long>(snapshot.getCurrentActionTime());
-        if (initialState.empty() || appVersion.empty() || appType.empty() ||
-            (totalLaunchTime < 0) || (totalLaunchTime > INT_MAX)) {
+        std::string initialState, appVersion, appType;
+        long long totalLaunchTime = 0;
+        const auto fill = [&](const AppInfo& info) {
+            initialState = initialLaunchStateName(info.getLaunchInitialState());
+            appVersion = info.getLaunchTelemetryVersion().empty()
+                ? info.getPackageInfo().version : info.getLaunchTelemetryVersion();
+            appType = appTypeName(info.getPackageInfo());
+            totalLaunchTime = static_cast<long long>(currentTimestampMs()) -
+                static_cast<long long>(info.getCurrentActionTime());
+            return !initialState.empty() && !appVersion.empty() && !appType.empty() &&
+                (totalLaunchTime >= 0) && (totalLaunchTime <= INT_MAX);
+        };
+        // Validate before claiming so an unreportable event does not consume the completion.
+        if (!fill(snapshot)) {
             LOGWARN("AppLaunchComplete telemetry skipped for appId=%s: initialState empty=%d version empty=%d appType empty=%d totalLaunchTime=%lld",
                 appId.c_str(), initialState.empty(), appVersion.empty(), appType.empty(), totalLaunchTime);
+            return;
+        }
+        // Claim atomically for this instance/action/request, then report the claimed snapshot.
+        AppInfo claimedInfo;
+        if (!AppInfoManager::getInstance().claimCompletion(appId, snapshot, claimedInfo) || !fill(claimedInfo)) {
             return;
         }
 
@@ -475,23 +476,28 @@ namespace Plugin
         AppInfo snapshot;
         if (!AppInfoManager::getInstance().get(appId, snapshot) ||
             (AppManagerImplementation::APP_ACTION_PRELOAD != snapshot.getCurrentAction()) ||
-            (Exchange::IAppManager::APP_STATE_UNLOADED != snapshot.getLaunchInitialState()) ||
-            (Exchange::IAppManager::APP_STATE_PAUSED != snapshot.getAppNewState())) {
+            (Exchange::IAppManager::APP_STATE_UNLOADED != snapshot.getLaunchInitialState())) {
             return;
         }
 
-        AppInfo expected = snapshot;
-        if (!AppInfoManager::getInstance().claimCompletion(appId, expected, snapshot)) {
-            return;
-        }
-
-        const std::string& appVersion = snapshot.getPackageInfo().version;
-        const std::string appType = appTypeName(snapshot.getPackageInfo());
-        const long long totalPreloadTime = static_cast<long long>(currentTimestampMs()) -
-            static_cast<long long>(snapshot.getCurrentActionTime());
-        if (appVersion.empty() || appType.empty() || (totalPreloadTime < 0) || (totalPreloadTime > INT_MAX)) {
+        std::string appVersion, appType;
+        long long totalPreloadTime = 0;
+        const auto fill = [&](const AppInfo& info) {
+            appVersion = info.getPackageInfo().version;
+            appType = appTypeName(info.getPackageInfo());
+            totalPreloadTime = static_cast<long long>(currentTimestampMs()) -
+                static_cast<long long>(info.getCurrentActionTime());
+            return !appVersion.empty() && !appType.empty() &&
+                (totalPreloadTime >= 0) && (totalPreloadTime <= INT_MAX);
+        };
+        // Validate before claiming so an unreportable event does not consume the completion.
+        if (!fill(snapshot)) {
             LOGWARN("AppPreloadComplete telemetry skipped for appId=%s: version empty=%d appType empty=%d totalPreloadTime=%lld",
                 appId.c_str(), appVersion.empty(), appType.empty(), totalPreloadTime);
+            return;
+        }
+        AppInfo claimedInfo;
+        if (!AppInfoManager::getInstance().claimCompletion(appId, snapshot, claimedInfo) || !fill(claimedInfo)) {
             return;
         }
 
@@ -645,15 +651,21 @@ namespace Plugin
             // Already reported, the app is gone or another close action took over, so this close did not complete.
             return;
         }
-        AppInfo expected = snapshot;
-        if (!AppInfoManager::getInstance().claimCompletion(appId, expected, snapshot)) {
-            return;
-        }
-        const std::string appVersion = snapshot.getPackageInfo().version;
-        const long long totalCloseTime = static_cast<long long>(currentTimestampMs()) - static_cast<long long>(snapshot.getCurrentActionTime());
-        if (appVersion.empty() || (totalCloseTime < 0) || (totalCloseTime > INT_MAX)) {
+        std::string appVersion;
+        long long totalCloseTime = 0;
+        const auto fill = [&](const AppInfo& info) {
+            appVersion = info.getPackageInfo().version;
+            totalCloseTime = static_cast<long long>(currentTimestampMs()) - static_cast<long long>(info.getCurrentActionTime());
+            return !appVersion.empty() && (totalCloseTime >= 0) && (totalCloseTime <= INT_MAX);
+        };
+        // Validate before claiming so an unreportable event does not consume the completion.
+        if (!fill(snapshot)) {
             LOGWARN("AppCloseComplete telemetry skipped for appId=%s: version empty=%d totalCloseTime=%lld",
                 appId.c_str(), appVersion.empty(), totalCloseTime);
+            return;
+        }
+        AppInfo claimedInfo;
+        if (!AppInfoManager::getInstance().claimCompletion(appId, snapshot, claimedInfo) || !fill(claimedInfo)) {
             return;
         }
 

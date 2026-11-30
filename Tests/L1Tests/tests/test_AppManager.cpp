@@ -5600,6 +5600,20 @@ TEST_F(AppLaunchCompleteTest, ColdAndInactiveLaunchesPublishFullPayloadByDefault
     EXPECT_EQ(caseCount, eventIndex);
 }
 
+TEST_F(AppLaunchCompleteTest, ActiveNotificationPublishesEvenIfStoredStateMovedOn)
+{
+    using Act = Plugin::AppManagerImplementation;
+    SeedLaunch(Exchange::IAppManager::APP_STATE_UNLOADED, Act::APP_ACTION_LAUNCH,
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    AppInfoManager::getInstance().update(APPMANAGER_APP_ID, [](AppInfo& app) {
+        app.setAppNewState(Exchange::IAppManager::APP_STATE_PAUSED);
+    });
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppLaunchComplete", false))
+        .WillOnce(::testing::Return(Core::ERROR_NONE));
+    AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+        APPMANAGER_APP_ID, Exchange::ILifecycleManager::ACTIVE);
+}
+
 TEST_F(AppLaunchCompleteTest, NonLaunchActionsAndInvalidResumeOriginDoNotPublish)
 {
     using Act = Plugin::AppManagerImplementation;

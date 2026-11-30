@@ -91,8 +91,7 @@ bool AppInfoManager::claimCompletion(const std::string& appId, const AppInfo& ex
     if (live.isCompletionReported() ||
         (live.getAppInstanceId() != expected.getAppInstanceId()) ||
         (live.getCurrentAction() != expected.getCurrentAction()) ||
-        (live.getCurrentActionTime() != expected.getCurrentActionTime()) ||
-        (live.getAppNewState() != expected.getAppNewState()))
+        (live.getCurrentActionTime() != expected.getCurrentActionTime()))
         return false;
     live.setCompletionReported(true);
     claimed = live;
