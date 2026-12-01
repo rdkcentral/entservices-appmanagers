@@ -1198,6 +1198,77 @@ uint32_t AppManagerImplementation::GetAppRamTargetMB(const string& appId) const
 
 #endif // APP_MANAGER_RESOURCE_MONITOR
 
+/* Checks whether the comma separated capability list contains the given token, ignoring any "=value" suffix and
+ * honouring backslash escaped commas. */
+static bool capabilityListHasToken(const std::string& serializedCapabilities, const std::string& token)
+{
+    std::string entry;
+    bool escaped = false;
+    const auto matches = [&token](std::string value) {
+        const size_t parameterStart = value.find('=');
+        if (parameterStart != std::string::npos)
+            value.erase(parameterStart);
+
+        const auto notSpace = [](unsigned char ch) { return !std::isspace(ch); };
+        value.erase(value.begin(), std::find_if(value.begin(), value.end(), notSpace));
+        value.erase(std::find_if(value.rbegin(), value.rend(), notSpace).base(), value.end());
+        std::transform(value.begin(), value.end(), value.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        return value == token;
+    };
+
+    for (const char ch : serializedCapabilities)
+    {
+        if (escaped)
+        {
+            entry.push_back(ch);
+            escaped = false;
+        }
+        else if (ch == '\\')
+        {
+            escaped = true;
+        }
+        else if (ch == ',')
+        {
+            if (matches(entry))
+                return true;
+            entry.clear();
+        }
+        else
+        {
+            entry.push_back(ch);
+        }
+    }
+    if (escaped)
+        entry.push_back('\\');
+    return matches(entry);
+}
+
+bool AppManagerImplementation::HasFireboltCapability(const string& appId)
+{
+    const PackageInfo packageInfo = AppInfoManager::getInstance().getPackageInfo(appId);
+    Json::Value runtimeConfig;
+    Json::Reader reader;
+    if (packageInfo.configMetadata.empty() || !reader.parse(packageInfo.configMetadata, runtimeConfig) ||
+        !runtimeConfig.isObject() || !runtimeConfig.isMember("capabilities"))
+    {
+        return false;
+    }
+
+    const Json::Value& capabilities = runtimeConfig["capabilities"];
+    if (capabilities.isString())
+        return capabilityListHasToken(capabilities.asString(), "firebolt");
+    if (capabilities.isArray())
+    {
+        for (Json::ArrayIndex index = 0; index < capabilities.size(); ++index)
+        {
+            if (capabilities[index].isString() && capabilityListHasToken(capabilities[index].asString(), "firebolt"))
+                return true;
+        }
+    }
+    return false;
+}
+
 bool AppManagerImplementation::SupportsHibernation(const string& appId)
 {
     const PackageInfo packageInfo = AppInfoManager::getInstance().getPackageInfo(appId);
@@ -1210,46 +1281,7 @@ bool AppManagerImplementation::SupportsHibernation(const string& appId)
         {
             const Json::Value& capabilities = runtimeConfig["capabilities"];
             const auto hasHibernateModeToken = [](const std::string& serializedCapabilities) {
-                std::string entry;
-                bool escaped = false;
-                const auto matches = [](std::string value) {
-                    const size_t parameterStart = value.find('=');
-                    if (parameterStart != std::string::npos)
-                        value.erase(parameterStart);
-
-                    const auto notSpace = [](unsigned char ch) { return !std::isspace(ch); };
-                    value.erase(value.begin(), std::find_if(value.begin(), value.end(), notSpace));
-                    value.erase(std::find_if(value.rbegin(), value.rend(), notSpace).base(), value.end());
-                    std::transform(value.begin(), value.end(), value.begin(),
-                        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-                    return value == "hibernate-mode";
-                };
-
-                for (const char ch : serializedCapabilities)
-                {
-                    if (escaped)
-                    {
-                        entry.push_back(ch);
-                        escaped = false;
-                    }
-                    else if (ch == '\\')
-                    {
-                        escaped = true;
-                    }
-                    else if (ch == ',')
-                    {
-                        if (matches(entry))
-                            return true;
-                        entry.clear();
-                    }
-                    else
-                    {
-                        entry.push_back(ch);
-                    }
-                }
-                if (escaped)
-                    entry.push_back('\\');
-                return matches(entry);
+                return capabilityListHasToken(serializedCapabilities, "hibernate-mode");
             };
 
             // configMetadata is the package's RuntimeConfig. Its capabilities

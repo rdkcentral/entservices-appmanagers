@@ -1158,6 +1158,49 @@ End:
             }
         }
 
+        /* Apps with the firebolt capability report readiness themselves, every other app is marked ready as soon as it is initializing. */
+        void LifecycleInterfaceConnector::sendAppReadyIfNeeded(const string& appId)
+        {
+            AppManagerImplementation* appManagerImplInstance = AppManagerImplementation::getInstance();
+            if ((nullptr == appManagerImplInstance) || appId.empty())
+            {
+                return;
+            }
+
+            if (appManagerImplInstance->HasFireboltCapability(appId))
+            {
+                LOGINFO("appId=%s has the firebolt capability and reports its own readiness, not sending AppReady", appId.c_str());
+                return;
+            }
+
+            Exchange::ILifecycleManagerState* lifecycleManagerState = nullptr;
+            {
+                Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
+                lifecycleManagerState = mLifecycleManagerStateRemoteObject;
+                if (nullptr != lifecycleManagerState)
+                {
+                    lifecycleManagerState->AddRef();
+                }
+            }
+
+            if (nullptr == lifecycleManagerState)
+            {
+                LOGERR("Cannot send AppReady for appId=%s because the LifecycleManager state interface is not available", appId.c_str());
+                return;
+            }
+
+            const Core::hresult status = lifecycleManagerState->AppReady(appId);
+            if (Core::ERROR_NONE == status)
+            {
+                LOGINFO("Sent AppReady to LifecycleManager for appId=%s as it has no firebolt capability", appId.c_str());
+            }
+            else
+            {
+                LOGERR("Failed to send AppReady to LifecycleManager for appId=%s, status %d", appId.c_str(), static_cast<int>(status));
+            }
+            lifecycleManagerState->Release();
+        }
+
         void LifecycleInterfaceConnector::processAppLifecycleStateChanged(const string& appId, const string& appInstanceId, const Exchange::ILifecycleManager::LifecycleState oldState, const Exchange::ILifecycleManager::LifecycleState newState, const string& navigationIntent)
         {
             AppManagerImplementation* appManagerImplInstance = AppManagerImplementation::getInstance();
@@ -1170,6 +1213,12 @@ End:
             {
                 LOGINFO("Skipping notification: new or old app state is UNKNOWN");
                 return;
+            }
+
+            if ((Exchange::ILifecycleManager::LifecycleState::LOADING == oldState) &&
+                (Exchange::ILifecycleManager::LifecycleState::INITIALIZING == newState))
+            {
+                sendAppReadyIfNeeded(appId);
             }
 
             if(nullptr != appManagerImplInstance)

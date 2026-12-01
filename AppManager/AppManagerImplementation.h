@@ -222,6 +222,7 @@ namespace Plugin {
         Core::hresult GetMaxHibernatedFlashUsage(int32_t& maxHibernatedFlashUsage) const override;
         Core::hresult GetMaxInactiveRamUsage(int32_t& maxInactiveRamUsage) const override;
         bool SupportsHibernation(const string& appId);
+        bool HasFireboltCapability(const string& appId);
     #ifdef APP_MANAGER_RESOURCE_MONITOR
         Core::hresult SetInactiveTargetState(const string& appId, Exchange::ILifecycleManager::LifecycleState state);
         Core::hresult Reconcile(const string& appId, uint32_t ramTargetMB, bool allowTerminate);
