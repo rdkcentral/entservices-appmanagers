@@ -375,7 +375,9 @@ namespace Plugin {
         }
 #else
         // Original behavior: thread is created during successful Initialize()
-        mDownloadThreadPtr->join();
+        if (mDownloadThreadPtr && mDownloadThreadPtr->joinable()) {
+            mDownloadThreadPtr->join();
+        }
 #endif
         mDownloadThreadPtr.reset();
 
