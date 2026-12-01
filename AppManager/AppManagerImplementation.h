@@ -111,11 +111,20 @@ namespace Plugin {
             APP_EVENT_UNLOADED
         };
 
+        // Lets LaunchApp wait for the worker thread's package lock outcome.
+        struct LaunchLockResult{
+            std::mutex mMutex;
+            std::condition_variable mCV;
+            bool mDone = false;
+            Core::hresult mStatus = Core::ERROR_NONE;
+        };
+
         struct AppLaunchRequestParam{
             string appId;
             string launchArgs;
             string intent;
             string packageVersion;
+            std::shared_ptr<LaunchLockResult> lockResult;
         };
 
         struct AppManagerRequest{

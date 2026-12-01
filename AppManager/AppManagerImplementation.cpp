@@ -266,6 +266,13 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
 
                         bool packageLockAcquired = false;
                         Core::hresult status = packageLock(appId, packageData, lockReason, &packageLockAcquired);
+                        if (appRequestParam->lockResult)
+                        {
+                            std::lock_guard<std::mutex> lockResultGuard(appRequestParam->lockResult->mMutex);
+                            appRequestParam->lockResult->mStatus = status;
+                            appRequestParam->lockResult->mDone = true;
+                            appRequestParam->lockResult->mCV.notify_all();
+                        }
                         bool launchInvoked = false;
                         const bool deferredReplacementLockAcquired = (deferredReplacementLockCandidate && (Core::ERROR_NONE == status) && (false == packageLockAcquired));
                         if (status == Core::ERROR_NONE)
@@ -1598,6 +1605,8 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
     LOGINFO("appId=%s intentSize=%zu launchArgsSize=%zu", appId.c_str(), intent.size(), launchArgs.size());
     bool installed = false;
     PackageInfo packageData;
+    std::shared_ptr<LaunchLockResult> lockResult;
+    static constexpr int kLaunchLockWaitSeconds = 30;
     mAdminLock.Lock();
     if (appId.empty())
     {
@@ -1642,7 +1651,8 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
         if (request != nullptr)
         {
             request->mRequestAction = APP_ACTION_LAUNCH;
-            request->mRequestParam = std::make_shared<AppLaunchRequestParam>(AppLaunchRequestParam{appId, launchArgs, intent, packageData.version});
+            lockResult = std::make_shared<LaunchLockResult>();
+            request->mRequestParam = std::make_shared<AppLaunchRequestParam>(AppLaunchRequestParam{appId, launchArgs, intent, packageData.version, lockResult});
             if (request->mRequestParam != nullptr)
             {
 #ifdef APP_MANAGER_RESOURCE_MONITOR
@@ -1660,6 +1670,19 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
                 mAppManagerLock.unlock();
                 mAppRequestListCV.notify_one();
                 status = Core::ERROR_NONE;
+
+                // packageLock() takes mAdminLock, so release it while waiting for the worker.
+                mAdminLock.Unlock();
+                {
+                    std::unique_lock<std::mutex> lockResultGuard(lockResult->mMutex);
+                    if (lockResult->mCV.wait_for(lockResultGuard, std::chrono::seconds(kLaunchLockWaitSeconds), [&lockResult] { return lockResult->mDone; })
+                        && (Core::ERROR_NONE != lockResult->mStatus))
+                    {
+                        LOGERR("Package lock failed for appId %s with status %d, failing launch", appId.c_str(), lockResult->mStatus);
+                        status = Core::ERROR_UNAVAILABLE;
+                    }
+                }
+                mAdminLock.Lock();
             }
             else
             {
