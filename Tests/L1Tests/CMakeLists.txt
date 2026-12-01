@@ -243,6 +243,7 @@ target_link_options(${TEST_RUNNER_NAME} PRIVATE
     -Wl,--wrap,mkdir
     -Wl,--wrap,chmod
     -Wl,--wrap,stat
+    -Wl,--wrap,lstat
     -Wl,--wrap,open
     -Wl,--wrap,rmdir
     -Wl,--wrap,access

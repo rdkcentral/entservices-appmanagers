@@ -127,6 +127,18 @@ class AppStorageManagerTest : public ::testing::Test {
                     return 0;
             });
 
+            ON_CALL(*p_wrapsImplMock, lstat(_, _))
+                .WillByDefault([](const char* path, struct stat* info) {
+                    if (nullptr == info) {
+                        return -1;
+                    }
+                    std::memset(info, 0, sizeof(*info));
+                    info->st_mode = S_IFDIR | 0755;
+                    info->st_uid = 0;
+                    info->st_gid = 0;
+                    return 0;
+            });
+
             ON_CALL(*p_wrapsImplMock, closedir(_))
                 .WillByDefault([](DIR* dirp) {
                     return 0;
