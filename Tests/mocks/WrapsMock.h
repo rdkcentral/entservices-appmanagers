@@ -25,6 +25,7 @@
 #include "Wraps.h"
 
 extern "C" FILE* __real_setmntent(const char* command, const char* type);
+extern "C" int __real_lstat(const char* path, struct stat* info);
 
 #undef curl_easy_setopt
 #undef curl_easy_getinfo
@@ -42,6 +43,11 @@ public:
         .WillByDefault(::testing::Invoke(
             [&](const char* command, const char* type) -> FILE* {
                 return __real_setmntent(command, type);
+            }));
+        ON_CALL(*this, lstat(::testing::_, ::testing::_))
+        .WillByDefault(::testing::Invoke(
+            [&](const char* path, struct stat* info) -> int {
+                return __real_lstat(path, info);
             }));
     }
     virtual ~WrapsImplMock() = default;
@@ -70,6 +76,7 @@ public:
     MOCK_METHOD(int, mkdir, (const char* path, mode_t mode), (override));
     MOCK_METHOD(int, mount, (const char* source, const char* target, const char* filesystemtype, unsigned long mountflags, const void* data), ());
     MOCK_METHOD(int, stat, (const char* path, struct stat* info), (override));
+    MOCK_METHOD(int, lstat, (const char* path, struct stat* info), (override));
     MOCK_METHOD(int, open, (const char* pathname, int flags, mode_t mode),(override));
     MOCK_METHOD(FILE*, fopen, (const char *pathname, const char *mode),(override));    
     MOCK_METHOD(int, umount, (const char* path), (override));
