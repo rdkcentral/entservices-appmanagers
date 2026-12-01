@@ -311,6 +311,7 @@ protected:
         dispatcher->Release();
 
         AppInfoManager::getInstance().clear();
+        drainWorkerPool();
         plugin->Deinitialize(mServiceMock);
         drainWorkerPool();
         EXPECT_EQ(nullptr, Plugin::AppManagerImplementation::getInstance())
