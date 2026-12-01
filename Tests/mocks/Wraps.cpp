@@ -43,7 +43,6 @@ extern "C" int __real_unlink(const char* filePath);
 extern "C" int __real_statvfs(const char* path, struct statvfs* buf);
 extern "C" int __real_mkdir(const char* path, mode_t mode);
 extern "C" int __real_stat(const char* path, struct stat* info);
-extern "C" int __real_lstat(const char* path, struct stat* info);
 extern "C" int __real_rmdir(const char* pathname);
 extern "C" int __real_access(const char* pathname, int mode);
 extern "C" int __real_chown(const char* path, uid_t owner, gid_t group);
@@ -182,10 +181,6 @@ extern "C" int __wrap_mount(const char* source, const char* target, const char* 
 extern "C" int __wrap_stat(const char* path, struct stat* info)
 {
     return Wraps::getInstance().stat( path,info);
-}
-extern "C" int __wrap_lstat(const char* path, struct stat* info)
-{
-    return Wraps::getInstance().lstat(path, info);
 }
 extern "C" int __wrap_open(const char* pathname, int flags, mode_t mode)
 {
@@ -441,19 +436,6 @@ int Wraps::stat(const char* path, struct stat* info)
         result = __real_stat(path, info);
     }
     //return impl->stat(path,info);
-    return result;
-}
-int Wraps::lstat(const char* path, struct stat* info)
-{
-    int result =-1;
-    if(impl != nullptr)
-    {
-        result = impl->lstat(path, info);
-    }
-    else
-    {
-        result = __real_lstat(path, info);
-    }
     return result;
 }
 int Wraps::open(const char* pathname, int flags, mode_t mode)
