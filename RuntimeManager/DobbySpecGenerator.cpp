@@ -1555,7 +1555,7 @@ Json::Value DobbySpecGenerator::createResourceManagerMount(const ApplicationConf
         }
         else if (!S_ISSOCK(details.st_mode))
         {
-            LOGERR("'%s' is not a socket (mode=0%o)", resmgrMountSource.c_str(), static_cast<unsigned int>(details.st_mode));
+            LOGWARN("'%s' is not a socket (mode=0%o)", resmgrMountSource.c_str(), static_cast<unsigned int>(details.st_mode));
         }
         else
         {
