@@ -57,7 +57,6 @@ public:
     virtual int mkdir(const char* path, mode_t mode) =0;
     virtual int mount(const char* source, const char* target, const char* filesystemtype, unsigned long mountflags, const void* data) = 0;
     virtual int stat(const char* path, struct stat* info) =0;
-    virtual int lstat(const char* path, struct stat* info) =0;
     virtual int open(const char* pathname, int flags, mode_t mode) = 0;
     virtual FILE *fopen(const char *pathname, const char *mode) = 0;    
     virtual int umount(const char* path) = 0;
@@ -119,7 +118,6 @@ public:
     static int mkdir(const char* path, mode_t mode);
     static int mount(const char* source, const char* target, const char* filesystemtype, unsigned long mountflags, const void* data);
     static int stat(const char* path, struct stat* info);
-    static int lstat(const char* path, struct stat* info);
     static int open(const char* pathname, int flags, mode_t mode);
     FILE *fopen(const char *pathname, const char *mode);    
     static int umount(const char* path);
