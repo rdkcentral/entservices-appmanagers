@@ -1946,20 +1946,28 @@ uint32_t Test_DobbySpecGenerator_ResourceManagerMount()
     const std::string configPath = CreateUniqueTmpPath("resmgr_client_enabled_yaml");
     {
         std::ofstream configFile(configPath);
+        L0Test::ExpectTrue(tr, configFile.good(), "Resource-manager fixture file is created");
+        if (!configFile.good())
+        {
+            std::remove(configPath.c_str());
+            return tr.failures;
+        }
         configFile << "apps:\n"
                    << "  essosResourceManager:\n"
                    << "    enableClient: true\n";
     }
     aiConfiguration.initialize(configPath);
-    L0Test::ExpectTrue(tr, aiConfiguration.getResourceManagerClientEnabled(),
-                       "resourceManagerClientEnabled is enabled for regression coverage");
-#else
-    aiConfiguration.initialize();
-    if (!aiConfiguration.getResourceManagerClientEnabled())
+    const bool rmClientEnabled = aiConfiguration.getResourceManagerClientEnabled();
+    L0Test::ExpectTrue(tr, rmClientEnabled, "resourceManagerClientEnabled is enabled for regression coverage");
+    if (!rmClientEnabled)
     {
-        std::cerr << "NOTE: resourceManagerClientEnabled is false in AI configuration, skipping test" << std::endl;
+        std::remove(configPath.c_str());
         return tr.failures;
     }
+#else
+    L0Test::ExpectTrue(tr, false,
+                       "Resource-manager mount regression requires ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG fixture support");
+    return tr.failures;
 #endif
 
     WPEFramework::Plugin::DobbySpecGenerator gen(aiConfiguration);
