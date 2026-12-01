@@ -179,6 +179,14 @@ namespace ralf
         bool addStorageConfigToOCIConfig(Json::Value &ociConfigRootNode, Json::Value &manifestRootNode);
 
         /**
+         * Adds log levels configuration from urn:rdk:config:log-levels to OCI process.env.
+         * The entry for this configuration is an array which will be exported as LOG_LEVEL
+         * @param ociConfigRootNode The root node of the OCI config JSON.
+         * @param configNode The package configuration node.
+         * @return true if at least one log level was added, false otherwise.
+         */
+        bool addLogLevelsConfigToOCIConfig(Json::Value &ociConfigRootNode, Json::Value &configNode);
+        /**
          * Adds flat environment variables from urn:rdk:config:env to OCI process.env.
          * As per the metadata spec matrix, this is only valid for application/service packages.
          * Each key must match POSIX env naming rules [A-Za-z_][A-Za-z0-9_]*; invalid keys are skipped.

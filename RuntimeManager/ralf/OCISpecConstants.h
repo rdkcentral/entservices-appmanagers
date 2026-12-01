@@ -103,6 +103,8 @@ namespace ralf
     constexpr const char *MAX_LOCAL_STORAGE = "maxLocalStorage";
     constexpr const char *ENV_CONFIG_URN = "urn:rdk:config:env";
 
+    constexpr const char *LOG_LEVELS_CONFIG_URN = "urn:rdk:config:log-levels";
+
 #ifdef ALLOW_DEV_MOUNT_SUPPORT
     constexpr const char *DEV_MOUNT_SUPPORT_URN = "urn:rdk:config:extra-mounts-dbg";
 #endif // ALLOW_DEV_MOUNT_SUPPORT

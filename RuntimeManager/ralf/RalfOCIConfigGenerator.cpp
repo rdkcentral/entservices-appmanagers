@@ -486,11 +486,15 @@ namespace ralf
         {
             status = addConfigEnvToOCIConfig(ociConfigRootNode, configNode);
             LOGDBG("Applied config env to OCI config ? %s\n", status ? "true" : "false");
+
+            status = addLogLevelsConfigToOCIConfig(ociConfigRootNode, configNode);
+            LOGDBG("Applied log levels config to OCI config ? %s\n", status ? "true" : "false");
         }
         else if (configNode.isMember(ENV_CONFIG_URN))
         {
             LOGWARN("Ignoring %s for packageType '%s'; only valid for application/service packages\n", ENV_CONFIG_URN, packageType.c_str());
         }
+
         // Add APP_PACKAGE_VERSION environment variable from application config to OCI config
         if (packageType == PKG_TYPE_APPLICATION)
         {
@@ -557,6 +561,41 @@ namespace ralf
         return status;
     }
 #endif // ALLOW_DEV_MOUNT_SUPPORT
+
+    bool RalfOCIConfigGenerator::addLogLevelsConfigToOCIConfig(Json::Value &ociConfigRootNode, Json::Value &configNode)
+    {
+        LOGDBG("Processing log levels configuration\n");
+
+        if (configNode.isMember(LOG_LEVELS_CONFIG_URN) && configNode[LOG_LEVELS_CONFIG_URN].isArray())
+        {
+            Json::Value logLevelsConfig = configNode[LOG_LEVELS_CONFIG_URN];
+            if (!logLevelsConfig.empty())
+            {
+                std::string logLevels;
+                for (const auto &level : logLevelsConfig)
+                {
+                    if (level.isString())
+                    {
+                        if (!logLevels.empty())
+                        {
+                            logLevels += ",";
+                        }
+                        logLevels += level.asString();
+                    }
+                }
+                if (!logLevels.empty())
+                {
+                    addToEnvironment(ociConfigRootNode, "LOG_LEVEL", logLevels);
+                    return true;
+                }
+                else
+                {
+                    LOGDBG("No valid log levels found in the configuration\n");
+                }
+            }
+        }
+        return false;
+    }
 
     bool RalfOCIConfigGenerator::addAppPackageVersionToConfig(Json::Value &ociConfigRootNode, Json::Value &manifestRootNode)
     {
