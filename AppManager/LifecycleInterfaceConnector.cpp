@@ -257,7 +257,10 @@ namespace WPEFramework
                     if (key == "dialusn")
                     {
                         dialLaunch = true;
-                        payload.SetString("dialUsn", value);
+                        std::string decodedUsn;
+                        payload.SetString("dialUsn",
+                            ::Utils::LaunchArgs::decodePercentEncoded(value, decodedUsn)
+                                ? decodedUsn : value);
                         LOGINFO("launch: extracted dialUsn from query launch arguments bytes=%zu", value.size());
                     }
                     else if (key == "additionaldataurl")
