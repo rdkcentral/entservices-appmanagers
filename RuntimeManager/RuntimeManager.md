@@ -17,10 +17,15 @@ The **RuntimeManager** plugin manages application execution through OCI-complian
 - **User ID Management**: Manage container user/group IDs via `UserIdManager`
 - **AI Configuration**: Load runtime configuration from YAML via `AIConfiguration`
 
-The `ENABLE_DIALCONFIG` CMake option (default `OFF`) enables DIAL
+The `ENABLE_RUNTIMEMANAGER_DIALCONFIG` CMake option (default `OFF`) enables DIAL
 environment-variable generation in `DobbySpecGenerator` for DIAL-enabled
-applications. Set `-DENABLE_DIALCONFIG=ON` when configuring both
+applications. Set `-DENABLE_RUNTIMEMANAGER_DIALCONFIG=ON` when configuring
 RuntimeManager and its standalone L0 tests to build and test this behavior.
+
+The `ENABLE_RUNTIMEMANAGER_DIALCONFIG_XCAST` CMake option (default `OFF`)
+independently enables the XCast additional-data lookup. Set
+`-DENABLE_RUNTIMEMANAGER_DIALCONFIG_XCAST=ON` to compile and use the XCast
+integration. Both options are disabled by default.
 
 ### Vendor Bind Mounts
 

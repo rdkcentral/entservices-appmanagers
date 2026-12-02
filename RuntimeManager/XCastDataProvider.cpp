@@ -9,10 +9,8 @@ namespace Plugin {
 
 bool XCastDataProvider::GetAdditionalDataURL(PluginHost::IShell* service,
                                               const std::string& applicationName,
-                                              const std::string& usn,
                                               XCastAdditionalData& data)
 {
-    data.usn = usn;
     data.dataUrl.clear();
 
     if (service == nullptr || applicationName.empty()) {
