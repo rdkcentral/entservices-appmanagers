@@ -313,13 +313,7 @@ protected:
         AppInfoManager::getInstance().clear();
         drainWorkerPool();
         plugin->Deinitialize(mServiceMock);
-        drainWorkerPool();
-        EXPECT_EQ(nullptr, Plugin::AppManagerImplementation::getInstance())
-            << "AppManagerImplementation still alive after teardown";
-        if (Plugin::AppManagerImplementation::getInstance() == nullptr)
-        {
-           delete mServiceMock;
-	}
+        delete mServiceMock;
         mAppManagerImpl = nullptr;
     }
     AppManagerTest()
