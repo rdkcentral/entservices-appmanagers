@@ -568,11 +568,10 @@ TEST_F(StorageManagerTest, GetStorage_chownFailure){
             return 0;
     });
 
+    // RALF chowns the base directory first; fail the later app-directory chown in GetStorage.
     EXPECT_CALL(*p_wrapsImplMock, chown(_, _, _))
-        .WillRepeatedly([](const char* path, uid_t owner, gid_t group) {
-            // Simulate Failure
-            return -1;
-    });
+        .WillOnce(Return(0))
+        .WillOnce(Return(-1));
 
     ON_CALL(*mStore2Mock, SetValue(_, _, _, _, _))
         .WillByDefault(Invoke([](Exchange::IStore2::ScopeType scope,
@@ -4935,11 +4934,13 @@ TEST_F(AppStorageManagerTest, GetStorage_ChownFails) {
             buf->f_bavail = 500000;
             return 0;
         });
+    // RALF chowns the base directory first; fail the later app-directory chown in GetStorage.
     EXPECT_CALL(*p_wrapsImplMock, chown(_, _, _))
-        .WillRepeatedly([](const char* path, uid_t owner, gid_t group) {
+        .WillOnce(Return(0))
+        .WillOnce(Invoke([](const char* path, uid_t owner, gid_t group) {
             errno = EPERM;
             return -1;
-        });
+        }));
     EXPECT_CALL(*mStore2Mock, SetValue(_, _, _, _, _))
         .WillRepeatedly(Invoke([](Exchange::IStore2::ScopeType scope,
                                 const std::string& appId,
