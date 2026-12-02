@@ -110,13 +110,7 @@ namespace Thunder
 #endif
                 } RuntimeAppInfo;
 
-#if defined(THUNDER_VERSION) && (THUNDER_VERSION <= 4)
-                using ThunderDispatcher = Core::IDispatchType<void>;
-#else
-                using ThunderDispatcher = Core::IDispatch;
-#endif
-
-                class EXTERNAL Job : public ThunderDispatcher
+                class EXTERNAL Job : public Core::IDispatch
                 {
                     protected:
                     Job(RuntimeManagerImplementation *mRuntimeManagerImpl, RuntimeEventType event, JsonValue &params)
@@ -145,7 +139,7 @@ namespace Thunder
                     public:
                         static Core::ProxyType<Core::IDispatch> Create(RuntimeManagerImplementation *mRuntimeManagerImpl, RuntimeEventType event, JsonValue params)
                         {
-                            return (Core::ProxyType<ThunderDispatcher>(Core::ProxyType<Job>::Create(mRuntimeManagerImpl, event, params)));
+                            return (Core::ProxyType<Core::IDispatch>(Core::ProxyType<Job>::Create(mRuntimeManagerImpl, event, params)));
                         }
 
                         virtual void Dispatch()
@@ -176,7 +170,7 @@ namespace Thunder
                 virtual Core::hresult Register(Exchange::IRuntimeManager::INotification *notification) override;
                 virtual Core::hresult Unregister(Exchange::IRuntimeManager::INotification *notification) override;
 
-                virtual Core::hresult Run(const string& appId, const string& appInstanceId, const uint32_t userId, const uint32_t groupId, IValueIterator* const& ports, IStringIterator* const& paths, IStringIterator* const& debugSettings, const WPEFramework::Exchange::RuntimeConfig& runtimeConfigObject) override;
+                virtual Core::hresult Run(const string& appId, const string& appInstanceId, const uint32_t userId, const uint32_t groupId, IValueIterator* const& ports, IStringIterator* const& paths, IStringIterator* const& debugSettings, const Thunder::Exchange::RuntimeConfig& runtimeConfigObject) override;
                 virtual Core::hresult Hibernate(const string& appInstanceId) override;
                 virtual Core::hresult Wake(const string& appInstanceId, const RuntimeState runtimeState) override;
                 virtual Core::hresult Suspend(const string& appInstanceId) override;
@@ -191,7 +185,7 @@ namespace Thunder
                 // IConfiguration methods
                 uint32_t Configure(PluginHost::IShell* service) override;
 
-                bool generate(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig, std::string& dobbySpec);
+                bool generate(const ApplicationConfiguration& config, const Thunder::Exchange::RuntimeConfig& runtimeConfig, std::string& dobbySpec);
 
                 // IEventHandler methods
                 virtual void onOCIContainerStartedEvent(std::string name, JsonObject& data) override;

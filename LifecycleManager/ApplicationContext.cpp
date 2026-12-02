@@ -104,7 +104,7 @@ namespace Thunder
             mStateChangeId = id;		
 	}
 
-        void ApplicationContext::setApplicationLaunchParams(const string& appId, const string& launchIntent, const string& launchArgs, Exchange::ILifecycleManager::LifecycleState targetState, const WPEFramework::Exchange::RuntimeConfig& runtimeConfigObject)
+        void ApplicationContext::setApplicationLaunchParams(const string& appId, const string& launchIntent, const string& launchArgs, Exchange::ILifecycleManager::LifecycleState targetState, const Thunder::Exchange::RuntimeConfig& runtimeConfigObject)
 	{
             mLaunchParams.mAppId = appId;
             mLaunchParams.mLaunchIntent = launchIntent;

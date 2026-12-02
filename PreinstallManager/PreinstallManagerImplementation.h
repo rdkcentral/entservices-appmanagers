@@ -83,7 +83,7 @@ namespace Thunder
                 string fileLocator;
                 string packageId;
                 string version;
-                WPEFramework::Exchange::RuntimeConfig configMetadata;
+                Thunder::Exchange::RuntimeConfig configMetadata;
                 string installStatus; // optional field to store install status for logging purpose
             } PackageInfo;
 
@@ -96,13 +96,7 @@ namespace Thunder
             typedef Exchange::IPackageInstaller::FailReason FailReason;
 
         private:
-#if defined(THUNDER_VERSION) && (THUNDER_VERSION <= 4)
-            using ThunderDispatcher = Core::IDispatchType<void>;
-#else
-            using ThunderDispatcher = Core::IDispatch;
-#endif
-
-            class EXTERNAL Job : public ThunderDispatcher
+            class EXTERNAL Job : public Core::IDispatch
             {
             protected:
                 Job(PreinstallManagerImplementation *preinstallManagerImplementation, EventNames event, JsonObject &params)
@@ -129,7 +123,7 @@ namespace Thunder
             public:
                 static Core::ProxyType<Core::IDispatch> Create(PreinstallManagerImplementation *preinstallManagerImplementation, EventNames event, JsonObject params)
                 {
-                    return (Core::ProxyType<ThunderDispatcher>(Core::ProxyType<Job>::Create(preinstallManagerImplementation, event, params)));
+                    return (Core::ProxyType<Core::IDispatch>(Core::ProxyType<Job>::Create(preinstallManagerImplementation, event, params)));
                 }
 
                 virtual void Dispatch()

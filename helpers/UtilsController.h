@@ -158,13 +158,8 @@ namespace Utils
         return thunderClient;
     }
 
-#if defined(THUNDER_VERSION) && (THUNDER_VERSION <= 4)
-    using ThunderDispatcher = Core::IDispatchType<void>;
-#else
-    using ThunderDispatcher = Core::IDispatch;
-#endif
 
-    class Job : public ThunderDispatcher
+    class Job : public Core::IDispatch
     {
     public:
         Job(std::function<void()> work)

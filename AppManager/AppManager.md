@@ -201,9 +201,9 @@ AppInfoManager::getInstance().upsert(appId, [&](AppInfo& a) {
 **Key Methods**:
 ```cpp
 Core::hresult launch(const string& appId, const string& intent, const string& launchArgs, 
-                     WPEFramework::Exchange::RuntimeConfig& runtimeConfigObject);
+                     Thunder::Exchange::RuntimeConfig& runtimeConfigObject);
 Core::hresult preLoadApp(const string& appId, const string& intent, const string& launchArgs,
-                         WPEFramework::Exchange::RuntimeConfig& runtimeConfigObject, string& error);
+                         Thunder::Exchange::RuntimeConfig& runtimeConfigObject, string& error);
 Core::hresult closeApp(const string& appId);
 Core::hresult terminateApp(const string& appId);
 Core::hresult killApp(const string& appId);

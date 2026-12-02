@@ -166,7 +166,7 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                         {
                             // Update timestamp after packageLock succeeds (app entry now exists in mAppInfo)
                             updateCurrentActionTime(appId, actualStartTime, action);
-                            WPEFramework::Exchange::RuntimeConfig runtimeConfig = packageData.configMetadata;
+                            Thunder::Exchange::RuntimeConfig runtimeConfig = packageData.configMetadata;
                             runtimeConfig.unpackedPath = packageData.unpackedPath;
 #ifdef RALF_PACKAGE_SUPPORT_ENABLED
                             runtimeConfig.userId = packageData.userId;
@@ -1644,7 +1644,7 @@ void AppManagerImplementation::OnAppInstallationStatus(const string& jsonrespons
     }
 }
 
-void AppManagerImplementation::getCustomValues(WPEFramework::Exchange::RuntimeConfig& runtimeConfig)
+void AppManagerImplementation::getCustomValues(Thunder::Exchange::RuntimeConfig& runtimeConfig)
 {
         FILE* fp = fopen("/tmp/aipath", "r");
         bool aipathchange = false;

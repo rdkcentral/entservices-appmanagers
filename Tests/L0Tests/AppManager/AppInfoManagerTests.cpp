@@ -388,7 +388,7 @@ uint32_t Test_AM_AppInfoManagerStateSettersAndGetters()
         "setPackageInfoUnpackedPath stores the path");
 
     // ---- setPackageInfoConfigMetadata ----
-    WPEFramework::Exchange::RuntimeConfig cfg{};
+    Thunder::Exchange::RuntimeConfig cfg{};
     mgr.setPackageInfoConfigMetadata("app.pkg2", cfg);
     L0Test::ExpectTrue(tr, true, "setPackageInfoConfigMetadata does not crash for valid app");
 

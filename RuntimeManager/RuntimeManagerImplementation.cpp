@@ -519,7 +519,7 @@ namespace Thunder
             return status;
         }
 
-        bool RuntimeManagerImplementation::generate(const ApplicationConfiguration &config, const WPEFramework::Exchange::RuntimeConfig &runtimeConfigObject, std::string &dobbySpec)
+        bool RuntimeManagerImplementation::generate(const ApplicationConfiguration &config, const Thunder::Exchange::RuntimeConfig &runtimeConfigObject, std::string &dobbySpec)
         {
 #ifdef RALF_PACKAGE_SUPPORT_ENABLED
             LOGINFO("Generating Ralf Package Config : %s", runtimeConfigObject.ralfPkgPath.c_str());
@@ -582,7 +582,7 @@ namespace Thunder
             }
 	        return containerId;
         }
-        Core::hresult RuntimeManagerImplementation::Run(const string &appId, const string &appInstanceId, const uint32_t userId, const uint32_t groupId, IValueIterator *const &ports, IStringIterator *const &paths, IStringIterator *const &debugSettings, const WPEFramework::Exchange::RuntimeConfig &runtimeConfigObject)
+        Core::hresult RuntimeManagerImplementation::Run(const string &appId, const string &appInstanceId, const uint32_t userId, const uint32_t groupId, IValueIterator *const &ports, IStringIterator *const &paths, IStringIterator *const &debugSettings, const Thunder::Exchange::RuntimeConfig &runtimeConfigObject)
         {
             Core::hresult status = Core::ERROR_GENERAL;
             RuntimeAppInfo runtimeAppInfo;
