@@ -243,8 +243,34 @@ namespace WPEFramework
                 // than JSON. Extract the metadata keys without changing the
                 // original APPLICATION_LAUNCH_PARAMETERS value.
                 std::string queryArguments = normalizedLaunchArgs;
+                auto hasQueryKey = [](const std::string& query, const std::string& expectedKey) {
+                    std::istringstream queryParts(query);
+                    std::string queryPart;
+                    while (std::getline(queryParts, queryPart, '&'))
+                    {
+                        const size_t separator = queryPart.find('=');
+                        if (separator == std::string::npos)
+                            continue;
+
+                        std::string key = queryPart.substr(0, separator);
+                        if (!key.empty() && key[0] == '?')
+                            key.erase(0, 1);
+                        if (key == expectedKey)
+                            return true;
+                    }
+                    return false;
+                };
+
+                // Some callers encode the query delimiters themselves. Only
+                // use the decoded copy when it reveals a metadata key that
+                // cannot be found in the raw query; otherwise split the raw
+                // query first so encoded ampersands remain part of a value.
                 std::string decodedQueryArguments;
-                if (::Utils::LaunchArgs::decodePercentEncoded(normalizedLaunchArgs, decodedQueryArguments))
+                if (::Utils::LaunchArgs::decodePercentEncoded(normalizedLaunchArgs, decodedQueryArguments)
+                    && ((hasQueryKey(decodedQueryArguments, "dialusn")
+                         && !hasQueryKey(normalizedLaunchArgs, "dialusn"))
+                        || (hasQueryKey(decodedQueryArguments, "additionaldataurl")
+                            && !hasQueryKey(normalizedLaunchArgs, "additionaldataurl"))))
                 {
                     queryArguments = decodedQueryArguments;
                 }

@@ -596,7 +596,7 @@ uint32_t Test_AM_LifecycleConnectorDialLaunchNormalizesArgsAndPreservesPayload()
         L0Test::ExpectEqU32(tr, jsonStatus, WPEFramework::Core::ERROR_NONE,
             "DIAL launch succeeds with JSON metadata launch arguments");
 
-        const std::string encodedQueryLaunchArgs = "dialusn=uuid%3Aquery-usn%26additionaldataurl%3Dhttps%253A%252F%252Fexample.com%252Fquery%253Fx%253D1%26url%3Dhttps%253A%252F%252Fexample.com%252Fvideo";
+        const std::string encodedQueryLaunchArgs = "dialusn=uuid%3Aquery-usn%26additionaldataurl%3Dhttps%253A%252F%252Fexample.com%252Fquery%253Fx%253D1%2526y%253D2%26url%3Dhttps%253A%252F%252Fexample.com%252Fvideo";
         std::string queryRuntimeConfig = runtimeConfigTemplate;
         const auto queryStatus = connector.launch("YouTube", "intent://dial-query", encodedQueryLaunchArgs, queryRuntimeConfig);
         L0Test::ExpectEqU32(tr, queryStatus, WPEFramework::Core::ERROR_NONE,
@@ -636,7 +636,7 @@ uint32_t Test_AM_LifecycleConnectorDialLaunchNormalizesArgsAndPreservesPayload()
         if (queryParsed) {
             L0Test::ExpectEqStr(tr, queryPayload["dialUsn"].String(), "uuid:query-usn",
                 "Query DIAL USN is percent-decoded into runtime configuration");
-            L0Test::ExpectEqStr(tr, queryPayload["additionalDataUrl"].String(), "https://example.com/query?x=1",
+            L0Test::ExpectEqStr(tr, queryPayload["additionalDataUrl"].String(), "https://example.com/query?x=1&y=2",
                 "Query additional-data URL is percent-decoded into runtime configuration");
             L0Test::ExpectTrue(tr, queryPayload["dialLaunch"].Boolean(),
                 "Query DIAL metadata sets the dialLaunch runtime field");
