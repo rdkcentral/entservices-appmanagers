@@ -1,5 +1,39 @@
 Branch: `RDKEMW-28031` (from `RDKEMW-28030` commit `7d27b9ec`). All commands run from `../local-build/` through `docker-run.sh` on `linux/amd64`, per `AGENTS.md`.
 
+## Current narrow correction
+
+Only this correction is being applied now. Sections 1–13 below are the historical baseline checklist, not authorization to implement deferred memory/CPU checks or replace AppStateTransitionManager.
+
+- [x] C1. Add failing L0/L1 regressions for the default 20 MiB boundary, configured allowance and hibernation after missing/malformed/failed GPU telemetry. The four focused L1 regressions failed against the original handler.
+- [x] C2. Implement the global MiB allowance (default 20, explicit zero valid), skip GPU enforcement on query failure and continue the existing hibernation check. Retain the shared SUSPENDED timeout; do not modify AppStateTransitionManager.
+- [x] C3. Align existing configuration/documentation/specification with the narrow correction and explicitly retain deferred integration topics.
+- [x] C4. Run the pinned Docker plugin build, all L0 tests, affected ResourceMonitor L1 suites, OpenSpec validation and `git diff --check`; record results and limitations.
+
+- [x] C5. Add failing L0/L1 regressions and implement immediate rejection of resolved unsupported PAUSED/SUSPENDED entry. Preserve supported-state timers, unavailable-metadata fallback and non-app timeout policy. Recheck live state and instance generation, keep RPCs outside the timer mutex, and align existing documentation. The three focused L1 regressions failed against the preceding implementation.
+- [x] C6. Re-run plugin build, all L0 and affected ResourceMonitor L1 tests, OpenSpec validation and unchanged-AppManager/diff checks after C5; record updated results. The same Docker commands listed below passed again: plugin build successful; all 10 L0 executables passed; 65 ResourceMonitor L1 tests from 8 suites passed with zero failures. Three focused L1 regressions failed before C5 and pass afterward. Coverage includes immediate PAUSED/SUSPENDED rejection, NOT_CONFIGURED, unavailable metadata, non-app timeout preservation, reactivation during lookup and replacement generation. Strict OpenSpec validation, `git diff --check` and `git diff --exit-code -- AppManager` passed. Existing CMake warnings remain; unrelated L1 suites and device QA were not run (feature-scoped local verification; no device capture supplied).
+
+- [x] C7. Investigate the pre-commit full L1 failure (835 passed, 1 failed: `ResourceMonitorTimerTest.CancellationAndPendingShutdown` took 60 seconds against a 2-second bound). Replace the pinned R4 Revoke/Flush shutdown path with early destruction/join of the owned TimerType; add repeated L0/L1 shutdown coverage. Do not modify Thunder or AppStateTransitionManager.
+- [x] C8. Rebuild plugins, run all L0 tests, stress the timer L1 suites and rerun the full L1 suite before committing. Plugin build and all 10 L0 executables passed. Timer L1 stress passed all 3 tests for 20 repetitions (60 test invocations, including 320 repeated cancellation/shutdown cycles). Full L1 passed all 837 executed tests from 39 suites, with zero failures; 4 existing disabled tests were not executed. The original pending-shutdown test now passes without relaxing its 2-second bound. Strict OpenSpec validation and staged/unstaged whitespace checks passed; AppManager remains unchanged.
+
+Final pre-commit commands from `../local-build/` after the shutdown fix:
+
+```bash
+NO_TTY=1 ./docker-run.sh build.sh entservices-appmanagers plugins
+NO_TTY=1 ./docker-run.sh build.sh entservices-appmanagers l0 run
+NO_TTY=1 ./docker-run.sh bash -c 'GTEST_REPEAT=20 GTEST_FILTER="ResourceMonitorTimerTest.*" bash /workspace/local-build/build.sh entservices-appmanagers l1 run'
+NO_TTY=1 ./docker-run.sh bash -c 'unset GTEST_FILTER GTEST_REPEAT; bash /workspace/local-build/build.sh entservices-appmanagers l1 run'
+```
+
+Existing CMake warnings remain. Device QA is not covered by these local tests; no deployment or device capture was supplied. Scheduler ownership reconciliation and AppStateTransitionManager integration remain deferred.
+
+GPU-correction verification before C5 (Docker `linux/amd64`, pinned AppManagers SDK; build commands from `../local-build/`):
+
+- `NO_TTY=1 ./docker-run.sh build.sh entservices-appmanagers plugins`: passed; ResourceMonitor plugin and implementation rebuilt successfully.
+- `NO_TTY=1 ./docker-run.sh build.sh entservices-appmanagers l0 run`: passed, all 10 L0 executables; zero failed executables.
+- `NO_TTY=1 ./docker-run.sh bash -c 'GTEST_FILTER="ResourceMonitor*" bash /workspace/local-build/build.sh entservices-appmanagers l1 run'`: passed, 62 tests from 8 suites, zero failures.
+- `openspec validate rdkemw-28031-lifecycle-enforcement --strict` and `git diff --check`: passed. `git diff --exit-code -- AppManager`: passed, confirming no AppManager changes.
+- Generated ResourceMonitor JSON contains `root.suspended_gpu_grace_period=10` and `root.maxGPUallowedInSuspended=20`. Existing CMake deprecation/policy warnings remain. The unrelated full L1 suite was not run (feature-filtered development verification; no commit requested). Scheduler reconciliation, device/flash integration and memory/CPU enforcement remain deferred.
+
 ## 1. ResourceMonitor: Add Thunder timer infrastructure
 
 - [ ] 1.1 Add timer handler and callback members to `ResourceMonitorImplementation.h`: `_timerHandler` (Core::TimerType), `_timer` (Core::ProxyType<LifecycleTimer>), `_appTimersMutex`, `_timerStopping`. Add `LifecycleTimer` class inheriting from `Core::IDispatch` with `Timed()` and `Dispatch()` methods. Acceptance: Timer infrastructure compiles, callback is registered.

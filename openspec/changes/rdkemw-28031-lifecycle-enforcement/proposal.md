@@ -1,3 +1,9 @@
+## Current correction scope
+
+This revision covers ResourceMonitor's immediate rejection of unsupported observed PAUSED/SUSPENDED states, GPU allowance and best-effort telemetry handling on the existing SUSPENDED deadline. A resolved snapshot that excludes the observed state triggers immediate termination for an interactive app, without waiting for expiry. Unavailable metadata and non-app workloads retain existing timeout behavior. Supported states keep their timers. State and instance checks prevent stale metadata evaluations from terminating reactivated, unloaded or replaced instances. Keep `suspended_gpu_grace_period` (default 10 seconds) as the shared trigger for GPU enforcement and the existing hibernation-support check; do not add another timeout. Add the global `root.maxGPUallowedInSuspended` allowance (integer MiB, default 20, explicit zero valid). A failed GPU query/parsing operation skips GPU enforcement but continues the hibernation-support check without treating unknown usage as zero.
+
+Do not modify or disable AppStateTransitionManager, change single-PAUSED ownership, add public APIs, or implement memory/CPU enforcement. Existing unsupported-hibernation termination behavior is retained for this narrow correction. The broader historical scope below is not an assertion that device/memory checks or scheduler replacement have been implemented. Ownership reconciliation and timing separation remain deferred.
+
 ## Why
 
 The HLA defines lifecycle state timeouts (PAUSED→SUSPENDED after 60s, SUSPENDED→HIBERNATED after 15s with GPU grace period) to prevent inactive apps from consuming system resources indefinitely. Currently these timeouts are not enforced, so apps can remain in PAUSED or SUSPENDED states without releasing GPU memory or reducing memory usage, risking platform resource exhaustion.

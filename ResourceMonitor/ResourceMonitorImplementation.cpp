@@ -86,7 +86,7 @@ namespace WPEFramework {
             , _nextTimerGeneration(0)
             , _timerStopping(false)
             , _timer(Core::ProxyType<LifecycleTimer>::Create(this))
-            , _timerHandler(1024 * 64, _T("ResourceLifecycleTimer"))
+            , _timerHandler(new Core::TimerType<LifecycleTimer>(1024 * 64, _T("ResourceLifecycleTimer")))
             , _adminLock()
             , _rservice(nullptr)
             {
@@ -106,8 +106,7 @@ namespace WPEFramework {
                 std::lock_guard<std::mutex> lock(_appTimersMutex);
                 _timerStopping = true;
             }
-            _timerHandler.Revoke(*_timer);
-            _timerHandler.Flush();
+            _timerHandler.reset();
             {
                 std::lock_guard<std::mutex> lock(_reactiveMonitorMutex);
                 _reactiveMonitorRunning = false;
@@ -1230,20 +1229,46 @@ namespace WPEFramework {
             if (capture) {
                 GetAppLifecycleCapabilities(appId, capabilities);
             }
-            std::lock_guard<std::mutex> lock(_appTimersMutex);
-            const auto it = _appTimers.find(appInstanceId);
-            if (_timerStopping || it == _appTimers.end() || it->second.generation != generation) {
+            bool unsupported;
+            {
+                std::lock_guard<std::mutex> lock(_appTimersMutex);
+                const auto it = _appTimers.find(appInstanceId);
+                if (_timerStopping || it == _appTimers.end() || it->second.generation != generation) {
+                    return;
+                }
+                auto& state = it->second;
+                if (!state.hasSnapshot && capabilities.status != LifecycleConfigStatus::UNAVAILABLE) {
+                    state.lifecycleSnapshot = capabilities;
+                    state.hasSnapshot = true;
+                }
+                unsupported = state.hasSnapshot && !state.lifecycleSnapshot.IsSupported(
+                    paused ? AppLifecycleState::PAUSED : AppLifecycleState::SUSPENDED);
+            }
+            const bool terminate = unsupported && !IsNonAppWorkload(appInstanceId);
+            const auto expectedState = paused ? Exchange::IAppManager::APP_STATE_PAUSED : Exchange::IAppManager::APP_STATE_SUSPENDED;
+            if (terminate && GetAppState(appInstanceId) != expectedState) {
                 return;
             }
-            auto& state = it->second;
-            if (!state.hasSnapshot && capabilities.status != LifecycleConfigStatus::UNAVAILABLE) {
-                state.lifecycleSnapshot = capabilities;
-                state.hasSnapshot = true;
+            {
+                std::lock_guard<std::mutex> lock(_appTimersMutex);
+                const auto it = _appTimers.find(appInstanceId);
+                if (_timerStopping || it == _appTimers.end() || it->second.generation != generation) {
+                    return;
+                }
+                if (terminate) {
+                    it->second.pausedTimerExpiryMs = 0;
+                    it->second.suspendedTimerExpiryMs = 0;
+                    ScheduleNextTimerLocked();
+                } else if (paused) {
+                    StartPausedTimerLocked(appInstanceId, it->second.lifecycleSnapshot);
+                } else {
+                    StartSuspendedTimerLocked(appInstanceId);
+                }
             }
-            if (paused) {
-                StartPausedTimerLocked(appInstanceId, state.lifecycleSnapshot);
-            } else {
-                StartSuspendedTimerLocked(appInstanceId);
+            if (terminate) {
+                LOGWARN("Observed unsupported %s state for appInstanceId=%s; requesting immediate termination",
+                    paused ? "PAUSED" : "SUSPENDED", appInstanceId.c_str());
+                RequestAppTermination(appInstanceId, paused ? "paused-state-not-supported" : "suspended-state-not-supported");
             }
         }
 
@@ -1379,9 +1404,9 @@ namespace WPEFramework {
                     std::chrono::steady_clock::now().time_since_epoch()).count();
                 const uint64_t waitMs = nextExpiryMs > nowMs ? nextExpiryMs - nowMs : 0;
                 const uint32_t delayMs = static_cast<uint32_t>(std::min<uint64_t>(waitMs, 86400000));
-                _timerHandler.Trigger(Core::Time::Now().Add(delayMs).Ticks(), *_timer);
+                _timerHandler->Trigger(Core::Time::Now().Add(delayMs).Ticks(), *_timer);
             } else {
-                _timerHandler.Revoke(*_timer);
+                _timerHandler->Revoke(*_timer);
             }
         }
 
@@ -1550,19 +1575,19 @@ namespace WPEFramework {
             }
             
             // GPU grace period check (RDKEMW-28031 requirement)
-            const uint64_t maxGPUAllowedBytes = 0; // AC4/AC5 require released GPU resources
+            const uint64_t maxGPUAllowedBytes = _config.MaxGpuAllowedInSuspendedBytes(); // AC4/AC5 require released GPU resources
             uint64_t gpuMemoryBytes = 0;
             if (!GetGPUMemoryUsage(appInstanceId, gpuMemoryBytes)) {
-                LOGWARN("GPU usage unavailable for appInstanceId=%s; deferring lifecycle action", appInstanceId.c_str());
-                return;
-            }
-            if (gpuMemoryBytes > maxGPUAllowedBytes) {
-                LOGWARN("GPU grace period check failed for appInstanceId=%s: GPU=%llu bytes, requesting termination",
-                    appInstanceId.c_str(), static_cast<unsigned long long>(gpuMemoryBytes));
+                LOGWARN("GPU usage unavailable for appInstanceId=%s; skipping GPU enforcement and continuing hibernation check", appInstanceId.c_str());
+            } else if (gpuMemoryBytes > maxGPUAllowedBytes) {
+                LOGWARN("GPU grace period check failed for appInstanceId=%s: GPU=%llu bytes, allowance=%llu bytes, requesting termination",
+                    appInstanceId.c_str(), static_cast<unsigned long long>(gpuMemoryBytes), static_cast<unsigned long long>(maxGPUAllowedBytes));
                 RequestAppTermination(appInstanceId, "suspended-gpu-grace-period-violation");
                 return;
+            } else {
+                LOGINFO("GPU grace period check passed for appInstanceId=%s: GPU=%llu bytes, allowance=%llu bytes",
+                    appInstanceId.c_str(), static_cast<unsigned long long>(gpuMemoryBytes), static_cast<unsigned long long>(maxGPUAllowedBytes));
             }
-            LOGINFO("GPU grace period check passed for appInstanceId=%s: GPU released", appInstanceId.c_str());
             
             // Check app hibernation support via RDKEMW-28030 metadata
             bool appSupportsHibernation = false;

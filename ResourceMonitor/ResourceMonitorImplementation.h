@@ -289,7 +289,7 @@ namespace Plugin {
         void ScheduleNextTimerLocked();
         bool _timerStopping;
         Core::ProxyType<LifecycleTimer> _timer;
-        Core::TimerType<LifecycleTimer> _timerHandler;
+        std::unique_ptr<Core::TimerType<LifecycleTimer>> _timerHandler;
 
     protected:
         void OnReconciliationComplete(const string& appId, const bool targetRamAchieved);

@@ -114,6 +114,8 @@ Core::hresult GetAppSuspendedStateConfig(const string& appId, SuspendedStateConf
 
 ## Lifecycle enforcement (RDKEMW-28031)
 
+On observing PAUSED or SUSPENDED, ResourceMonitor first checks the instance's resolved lifecycle snapshot. An interactive app in an unsupported observed state requests immediate termination through AppManager, without arming that state's deadline or querying GPU usage. `NOT_CONFIGURED` means only ACTIVE is supported; `UNAVAILABLE` is unknown and retains the existing deadline fallback. Supported states retain their 60-second PAUSED and shared 10-second SUSPENDED defaults. Non-app workloads retain the existing timeout policy. Live-state and instance-generation checks discard stale unsupported-state evaluations after reactivation, unload or replacement. This does not change AppStateTransitionManager or add validation of already-observed HIBERNATED states.
+
 ResourceMonitor observes AppManager lifecycle notifications and owns the deadline decisions. It requests SUSPENDED/HIBERNATED directly through the existing `ILifecycleManager::SetTargetAppState(appInstanceId, targetState, launchIntent)`, acquiring and releasing LifecycleManager for each request. The intent is empty, preserving LifecycleManager's existing intent. No new public `IAppManager::SetTargetAppState` method or target-state metric is required.
 
 AppManager remains the application-information/notification source and handles termination through its existing API. Its `GetLoadedApps()` path refreshes observed and target state from LifecycleManager. ResourceMonitor monitors AppManager/RuntimeManager service changes to refresh its subscriptions and synchronized interface references.
@@ -121,9 +123,14 @@ AppManager remains the application-information/notification source and handles t
 | Configuration key | Default | Action at expiry, after checking the expected state |
 |---|---|---|
 | `paused_to_suspended_timeout` | 60 s | `SYSTEM_APP`/`SYSTEM` workloads request termination. Other apps request SUSPENDED only if the snapshot declares support; otherwise request termination. |
-| `suspended_gpu_grace_period` | 10 s | Query per-container GPU usage through RuntimeManager `GetInfo`. Nonzero usage requests termination. Zero usage requests HIBERNATED if supported, otherwise termination. An unavailable or malformed GPU query skips the expiry's action. |
+| `suspended_gpu_grace_period` | 10 s | Shared deadline for GPU enforcement and the hibernation-support check. Valid per-container GPU usage above the allowance requests termination. Usage at or below the allowance, or unavailable/malformed telemetry, proceeds to the existing hibernation-support decision: request HIBERNATED if declared, otherwise termination. |
+| `maxGPUallowedInSuspended` | 20 MiB | Global GPU allowance, configured as an unsigned integer in MiB and converted to bytes using 64-bit arithmetic. Equality is allowed; an explicitly configured zero requires zero measured usage. |
 
-A failed/unavailable transition request is logged; it does not introduce automatic retry or a new termination-on-RPC-failure policy. An unavailable GPU query also does not automatically re-arm the deadline. The reported Suspended memory metadata is not a memory-floor enforcement gate in this change. No Dobby changes, new device-hibernation API, CPU enforcement, or HLA 20 MiB GPU allowance were added.
+Both settings belong under `configuration.root` and are emitted by the `.config` and `.conf.in` generators. Missing settings use their defaults. A zero GPU grace period falls back to 10 seconds; a zero GPU allowance is valid.
+
+The existing SUSPENDED deadline is used for both checks; there is no additional suspend-to-hibernate timer in ResourceMonitor. Unknown GPU usage is not treated as a zero measurement: GPU enforcement is explicitly skipped and the hibernation-support check continues. No telemetry retry is scheduled.
+
+A failed/unavailable transition request is logged; it does not introduce automatic retry or a new termination-on-RPC-failure policy. The reported Suspended memory metadata is not a memory-floor enforcement gate in this change. AppStateTransitionManager is unchanged, including its independent timers, device/flash checks and retries. Duplicate scheduling remains a separate integration topic. Memory-floor and CPU enforcement, new device eligibility checks and Dobby changes are not included.
 
 ### One Thunder timer, multiple application deadlines
 
@@ -133,7 +140,7 @@ A failed/unavailable transition request is logged; it does not introduce automat
 - `OnLifecycleTimerExpired()` collects all due deadlines under `_appTimersMutex` and clears their fields. It invokes the handlers sequentially outside that mutex; handlers recheck the live state before acting. It then schedules the next earliest deadline. `Timed()` returns `0`, so repetition is explicit re-arming rather than a fixed polling interval.
 - Example: A is PAUSED until t=60 s while B and C are SUSPENDED until t=10 s. One wake-up at t=10 s handles both B and C, then selects A's t=60 s deadline. If D enters SUSPENDED at t=20 s, its t=30 s deadline moves the shared wake-up earlier without changing A's stored deadline.
 - State exits cancel the corresponding deadlines; reactivation, hibernation, or termination cancels outstanding deadlines while retaining a resolved snapshot. Unload erases the instance entry. An already queued wake-up may still occur after unload, but the erased entry is absent from the scan.
-- Shutdown sets `_timerStopping` and revokes the callback before plugin-interface cleanup. The reactive-monitor and reconciliation workers remain separate from this lifecycle scheduler.
+- Shutdown sets `_timerStopping` and resets the owned `Core::TimerType` before plugin-interface cleanup. Its destructor stops and joins the worker, draining any in-flight callback before dependencies are released. This avoids the pinned Thunder R4 `Revoke()`/`Flush()` lost-wake race, which can otherwise wait until a canceled deadline. No worker is detached. The reactive-monitor and reconciliation workers remain separate from this lifecycle scheduler.
 
 ### Planning-document status
 

@@ -170,7 +170,7 @@ TEST_F(ResourceMonitorTimerTest, IdleWakeAndEarlierDeadline)
         EXPECT_NE(0u, implementation->_appTimers.at("later").pausedTimerExpiryMs);
     }
     implementation->CancelAllTimers("later");
-    EXPECT_FALSE(implementation->_timerHandler.HasEntry(*implementation->_timer));
+    EXPECT_FALSE(implementation->_timerHandler->HasEntry(*implementation->_timer));
     implementation->StartPausedTimer("next", Plugin::AppLifecycleCapabilities());
     SetDeadline("next", true, 20);
     EXPECT_TRUE(WaitForExpiry("next", true));
@@ -181,13 +181,31 @@ TEST_F(ResourceMonitorTimerTest, CancellationAndPendingShutdown)
     implementation->StartPausedTimer("app", Plugin::AppLifecycleCapabilities());
     implementation->StartSuspendedTimer("app");
     implementation->CancelPausedTimer("app");
-    EXPECT_TRUE(implementation->_timerHandler.HasEntry(*implementation->_timer));
+    EXPECT_TRUE(implementation->_timerHandler->HasEntry(*implementation->_timer));
     implementation->CancelSuspendedTimer("app");
-    EXPECT_FALSE(implementation->_timerHandler.HasEntry(*implementation->_timer));
+    EXPECT_FALSE(implementation->_timerHandler->HasEntry(*implementation->_timer));
     implementation->StartPausedTimer("app", Plugin::AppLifecycleCapabilities());
     const auto start = std::chrono::steady_clock::now();
     implementation.reset();
     EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+}
+
+TEST_F(ResourceMonitorTimerTest, RepeatedCancellationAndPendingShutdown)
+{
+    for (uint32_t iteration = 0; iteration < 16; ++iteration) {
+        if (!implementation) {
+            implementation.reset(new TestableResourceMonitorImplementation());
+        }
+        implementation->StartPausedTimer("app", Plugin::AppLifecycleCapabilities());
+        SetDeadline("app", true, 5000);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        implementation->CancelPausedTimer("app");
+        implementation->StartPausedTimer("app", Plugin::AppLifecycleCapabilities());
+        SetDeadline("app", true, 5000);
+        const auto start = std::chrono::steady_clock::now();
+        implementation.reset();
+        ASSERT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2)) << iteration;
+    }
 }
 
 class ResourceMonitorTest : public ::testing::Test {
@@ -488,9 +506,9 @@ TEST_F(ResourceMonitorAcceptanceTest, AC4_QueriesGpuOnlyAfterGraceExpires)
     EXPECT_TRUE(apps->Terminations().empty());
 }
 
-TEST_F(ResourceMonitorAcceptanceTest, AC5_TerminatesAnyRemainingGpuConsumer)
+TEST_F(ResourceMonitorAcceptanceTest, AC5_TerminatesOnlyAboveDefaultGpuAllowance)
 {
-    for (const uint64_t usage : { uint64_t(1), uint64_t(20 * 1024 * 1024), uint64_t(32 * 1024 * 1024) }) {
+    for (const uint64_t usage : { uint64_t(0), uint64_t(1), uint64_t(20971519), uint64_t(20971520), uint64_t(20971521) }) {
         const string id = "app" + std::to_string(usage);
         session->Add(id);
         session->Emit(id, Exchange::IAppManager::APP_STATE_PAUSED);
@@ -498,8 +516,8 @@ TEST_F(ResourceMonitorAcceptanceTest, AC5_TerminatesAnyRemainingGpuConsumer)
         runtime->SetInfo(id + ".instance", "{\"gpu\":{\"memory\":{\"usage\":" + std::to_string(usage) + "}}}");
         session->Expire(id, false);
     }
-    EXPECT_EQ(3u, apps->Terminations().size());
-    EXPECT_TRUE(session->Transitions().empty());
+    EXPECT_EQ(std::vector<string>({ "app20971521" }), apps->Terminations());
+    EXPECT_EQ(4u, session->Transitions().size());
 }
 
 TEST_F(ResourceMonitorAcceptanceTest, AC6_DefaultGraceIsTenSeconds)
@@ -514,7 +532,7 @@ class ResourceMonitorConfiguredGraceTest : public ResourceMonitorAcceptanceTest 
 protected:
     string Configuration() const override
     {
-        return "{\"root\":{\"low_memory_warnings_enabled\":false,\"suspended_gpu_grace_period\":7}}";
+        return "{\"root\":{\"low_memory_warnings_enabled\":false,\"suspended_gpu_grace_period\":7,\"maxGPUallowedInSuspended\":2}}";
     }
 };
 
@@ -524,6 +542,35 @@ TEST_F(ResourceMonitorConfiguredGraceTest, AC6_PluginUsesConfiguredGrace)
     session->Emit("app", Exchange::IAppManager::APP_STATE_SUSPENDED);
     EXPECT_GT(session->Remaining("app", false), 6000u);
     EXPECT_LE(session->Remaining("app", false), 7000u);
+}
+
+TEST_F(ResourceMonitorConfiguredGraceTest, ConfiguredGpuAllowanceUsesMiB)
+{
+    for (const uint64_t usage : { uint64_t(2097152), uint64_t(2097153) }) {
+        const string id = "app" + std::to_string(usage);
+        session->Add(id);
+        session->Emit(id, Exchange::IAppManager::APP_STATE_SUSPENDED);
+        runtime->SetInfo(id + ".instance", "{\"gpu\":{\"memory\":{\"usage\":" + std::to_string(usage) + "}}}");
+        session->Expire(id, false);
+    }
+    EXPECT_EQ(std::vector<string>({ "app2097153" }), apps->Terminations());
+    const auto transitions = session->Transitions();
+    ASSERT_EQ(1u, transitions.size());
+    EXPECT_EQ("app2097152.instance", transitions[0].first);
+    EXPECT_EQ(Exchange::ILifecycleManager::HIBERNATED, transitions[0].second);
+}
+
+TEST_F(ResourceMonitorAcceptanceTest, ExplicitZeroGpuAllowanceIsValid)
+{
+    Plugin::ResourceMonitorConfigJSON config;
+    ASSERT_TRUE(config.FromString("{\"root\":{\"maxGPUallowedInSuspended\":0}}"));
+    ASSERT_TRUE(session->monitor->_config.Load(config));
+    session->Add("app");
+    session->Emit("app", Exchange::IAppManager::APP_STATE_SUSPENDED);
+    runtime->SetInfo("app.instance", "{\"gpu\":{\"memory\":{\"usage\":1}}}");
+    session->Expire("app", false);
+    EXPECT_EQ(std::vector<string>({ "app" }), apps->Terminations());
+    EXPECT_TRUE(session->Transitions().empty());
 }
 
 TEST_F(ResourceMonitorAcceptanceTest, AC7_RequestsHibernatedWhenSupportedAndGpuReleased)
@@ -644,8 +691,50 @@ TEST_F(ResourceMonitorAcceptanceTest, ReplacedInstanceRejectsStaleSnapshotLookup
     session->Emit("app", Exchange::IAppManager::APP_STATE_PAUSED);
     const auto& state = session->monitor->_appTimers.at("app.instance");
     EXPECT_EQ(0u, state.pausedTimerExpiryMs);
-    EXPECT_NE(0u, state.suspendedTimerExpiryMs);
+    EXPECT_EQ(0u, state.suspendedTimerExpiryMs);
     EXPECT_FALSE(state.lifecycleSnapshot.IsSupported(Plugin::AppLifecycleState::HIBERNATED));
+    EXPECT_EQ(std::vector<string>({ "app" }), apps->Terminations());
+}
+
+TEST_F(ResourceMonitorAcceptanceTest, UnsupportedObservedStatesTerminateImmediately)
+{
+    session->Add("noPaused", "\"suspended\",\"hibernated\"");
+    session->Emit("noPaused", Exchange::IAppManager::APP_STATE_PAUSED);
+    session->Add("noSuspended", "\"paused\",\"hibernated\"");
+    session->Emit("noSuspended", Exchange::IAppManager::APP_STATE_SUSPENDED);
+    session->Add("notConfigured");
+    session->packages->payloads["notConfigured"] = "{\"ralfPkgPath\":\"/metadata.json\"}";
+    session->Emit("notConfigured", Exchange::IAppManager::APP_STATE_PAUSED);
+    EXPECT_EQ(std::vector<string>({ "noPaused", "noSuspended", "notConfigured" }), apps->Terminations());
+    EXPECT_EQ(0u, session->Remaining("noPaused", true));
+    EXPECT_EQ(0u, session->Remaining("noSuspended", false));
+    EXPECT_EQ(0u, session->Remaining("notConfigured", true));
+    EXPECT_TRUE(session->Transitions().empty());
+    EXPECT_EQ(0u, runtime->calls.load());
+}
+
+TEST_F(ResourceMonitorAcceptanceTest, NonAppAndUnavailableMetadataRetainTimers)
+{
+    session->Add("service", "", "SYSTEM_APP");
+    session->Emit("service", Exchange::IAppManager::APP_STATE_PAUSED);
+    session->Add("unavailable");
+    session->packages->payloads.erase("unavailable");
+    session->Emit("unavailable", Exchange::IAppManager::APP_STATE_PAUSED);
+    EXPECT_GT(session->Remaining("service", true), 59000u);
+    EXPECT_GT(session->Remaining("unavailable", true), 59000u);
+    EXPECT_TRUE(apps->Terminations().empty());
+}
+
+TEST_F(ResourceMonitorAcceptanceTest, ReactivationDuringUnsupportedLookupDoesNotTerminate)
+{
+    session->Add("app", "\"suspended\"");
+    session->packages->onGetLockedInfo = [this] {
+        session->Emit("app", Exchange::IAppManager::APP_STATE_ACTIVE);
+    };
+    session->Emit("app", Exchange::IAppManager::APP_STATE_PAUSED);
+    EXPECT_TRUE(apps->Terminations().empty());
+    EXPECT_EQ(0u, session->Remaining("app", true));
+    EXPECT_TRUE(session->Transitions().empty());
 }
 
 TEST_F(ResourceMonitorAcceptanceTest, AC8_DoesNotRequestUnsupportedStates)
@@ -672,10 +761,10 @@ TEST_F(ResourceMonitorAcceptanceTest, AC9_TerminatesNonAppInsteadOfSuspending)
     EXPECT_TRUE(session->Transitions().empty());
 }
 
-TEST_F(ResourceMonitorAcceptanceTest, UnknownGpuUsageDoesNotAuthorizeHibernation)
+TEST_F(ResourceMonitorAcceptanceTest, UnknownGpuUsageSkipsEnforcementAndContinuesHibernation)
 {
     uint32_t index = 0;
-    for (const auto& info : { "{}", "not-json", "{\"gpu\":{\"memory\":{\"usage\":-1}}}",
+    for (const auto& info : { "{}", "not-json", "{\"gpu\":null}", "{\"gpu\":{\"memory\":{\"usage\":-1}}}",
         "{\"gpu\":{\"memory\":{\"usage\":1.5}}}", "{\"gpu\":{\"memory\":{\"usage\":\"unknown\"}}}" }) {
         const string id = "app" + std::to_string(index++);
         session->Add(id);
@@ -684,7 +773,24 @@ TEST_F(ResourceMonitorAcceptanceTest, UnknownGpuUsageDoesNotAuthorizeHibernation
         runtime->SetInfo(id + ".instance", info);
         session->Expire(id, false);
     }
-    EXPECT_TRUE(session->Transitions().empty());
+    const auto transitions = session->Transitions();
+    ASSERT_EQ(index, transitions.size());
+    for (const auto& transition : transitions) {
+        EXPECT_EQ(Exchange::ILifecycleManager::HIBERNATED, transition.second);
+    }
+    EXPECT_TRUE(apps->Terminations().empty());
+}
+
+TEST_F(ResourceMonitorAcceptanceTest, FailedGpuQueryContinuesHibernation)
+{
+    session->Add("app");
+    session->Emit("app", Exchange::IAppManager::APP_STATE_SUSPENDED);
+    runtime->result = Core::ERROR_UNAVAILABLE;
+    session->Expire("app", false);
+    const auto transitions = session->Transitions();
+    ASSERT_EQ(1u, transitions.size());
+    EXPECT_EQ("app.instance", transitions[0].first);
+    EXPECT_EQ(Exchange::ILifecycleManager::HIBERNATED, transitions[0].second);
     EXPECT_TRUE(apps->Terminations().empty());
 }
 

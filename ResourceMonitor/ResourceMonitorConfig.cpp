@@ -65,6 +65,7 @@ void ResourceMonitorConfig::SetDefaults()
     _hardThresholdDeltaPercentage = ResourceMonitorConfig::DEFAULT_HARD_THRESHOLD_DELTA;
     _pausedToSuspendedTimeout = ResourceMonitorConfig::DEFAULT_PAUSED_TO_SUSPENDED_TIMEOUT;
     _suspendedGpuGracePeriod = ResourceMonitorConfig::DEFAULT_SUSPENDED_GPU_GRACE_PERIOD;
+    _maxGpuAllowedInSuspended = ResourceMonitorConfig::DEFAULT_MAX_GPU_ALLOWED_IN_SUSPENDED;
     _pollingIntervalRfcValue = ResourceMonitorConfig::RFC_POLLING_INTERVAL;
     CalculateMemoryThresholds();
     CalculateSwapThresholds();
@@ -321,6 +322,7 @@ bool ResourceMonitorConfig::Load(const ResourceMonitorConfigJSON& json)
 
     _suspendedGpuGracePeriod = root.SuspendedGpuGracePeriod.Value() > 0
         ? root.SuspendedGpuGracePeriod.Value() : ResourceMonitorConfig::DEFAULT_SUSPENDED_GPU_GRACE_PERIOD;
+    _maxGpuAllowedInSuspended = root.MaxGpuAllowedInSuspended.Value();
 
     #ifdef WITH_RFC
         uint32_t rfcPollingInterval = _pollingInterval;

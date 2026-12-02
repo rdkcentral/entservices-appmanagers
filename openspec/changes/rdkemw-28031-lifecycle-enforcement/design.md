@@ -1,3 +1,15 @@
+## Current correction decision
+
+The pre-commit full L1 run exposed a shutdown race in the pinned Thunder R4 `Revoke()`/`Flush()` path: `Flush()` can replace a pending RUNNING wake with DEACTIVATE while the worker is waiting on its previous deadline. ResourceMonitor therefore owns its single `Core::TimerType` through `std::unique_ptr`. After setting `_timerStopping` under the timer mutex, it resets that owner outside the mutex, invoking the existing timer destructor's STOPPING wake and join before releasing callback dependencies. Do not modify the SDK or detach workers. Repeated cancellation/pending-shutdown coverage is required in L0 and L1.
+
+Before scheduling PAUSED/SUSPENDED deadlines, inspect the resolved instance snapshot. For interactive apps, a declared unsupported observed state requests immediate termination, not another lifecycle transition. `NOT_CONFIGURED` supports only ACTIVE; transient `UNAVAILABLE` keeps deadline-based fallback. Non-app workloads keep their existing timeout policy. Publish snapshots and validate instance generation under the timer mutex; perform workload/state queries and termination outside that mutex. Recheck live state and generation after metadata resolution before immediate dispatch. Supported states retain normal timers. Do not extend this change to already-observed HIBERNATED states or modify AppStateTransitionManager.
+
+The current approved revision keeps one existing ResourceMonitor SUSPENDED deadline (`suspended_gpu_grace_period`, default 10 seconds) for both GPU enforcement and the hibernation-support evaluation. It adds no independent 15-second timer and makes no changes to AppStateTransitionManager or its configuration. Both components remain present; duplicate lifecycle scheduling is an explicitly deferred integration issue, not resolved by a build-time macro.
+
+`root.maxGPUallowedInSuspended` is a global unsigned integer in MiB, default 20. Convert to bytes with 64-bit arithmetic before comparing per-container usage. Valid usage above the allowance terminates; equality is allowed. Explicit zero is valid. Query/parsing failure logs that GPU enforcement is skipped and continues the existing capability-gated hibernation/termination decision. It does not manufacture a zero measurement or schedule a telemetry retry.
+
+The historical device/memory gates and ownership-replacement statements below are not implemented or approved by this correction. Memory-floor and CPU enforcement remain deferred; full HLA compliance is not claimed.
+
 ## Context
 
 RDKEMW-28030 provides internal C++ methods in ResourceMonitor to query an application's lifecycle capabilities and Suspended-state configuration from Package Manager. However, these capabilities are not yet enforced. The HLA defines timeouts for PAUSED and SUSPENDED states (60s for PAUSED→SUSPENDED, 10s GPU grace period in SUSPENDED) to prevent inactive apps from consuming system resources.

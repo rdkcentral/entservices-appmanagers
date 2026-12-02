@@ -161,14 +161,32 @@ uint32_t Test_RM_AC5_TerminatesGpuConsumer()
 {
     L0Test::TestResult tr;
     ResourceMonitorTestSupport::Session session;
-    session.Add("app");
-    session.Emit("app", WPEFramework::Exchange::IAppManager::APP_STATE_PAUSED);
-    session.Emit("app", WPEFramework::Exchange::IAppManager::APP_STATE_SUSPENDED);
-    session.runtime->SetInfo("app.instance", "{\"gpu\":{\"memory\":{\"usage\":1}}}");
-    session.Expire("app", false);
+    for (const uint64_t usage : { uint64_t(0), uint64_t(1), uint64_t(20971519), uint64_t(20971520), uint64_t(20971521) }) {
+        const std::string id = "app" + std::to_string(usage);
+        session.Add(id);
+        session.Emit(id, WPEFramework::Exchange::IAppManager::APP_STATE_SUSPENDED);
+        session.runtime->SetInfo(id + ".instance", "{\"gpu\":{\"memory\":{\"usage\":" + std::to_string(usage) + "}}}");
+        session.Expire(id, false);
+    }
     const auto terminated = session.apps->Terminations();
-    L0Test::ExpectTrue(tr, terminated.size() == 1 && terminated[0] == "app", "AC5: Nonzero GPU after grace terminates the app");
-    L0Test::ExpectTrue(tr, session.Transitions().empty(), "AC5: GPU consumer is not hibernated");
+    L0Test::ExpectTrue(tr, terminated.size() == 1 && terminated[0] == "app20971521",
+        "AC5: Only GPU usage above the default 20 MiB allowance terminates the app");
+    L0Test::ExpectEqU32(tr, session.Transitions().size(), 4, "GPU usage at or below the allowance proceeds to hibernation");
+    WPEFramework::Plugin::ResourceMonitorConfigJSON config;
+    config.FromString("{\"root\":{\"maxGPUallowedInSuspended\":2}}");
+    session.monitor->_config.Load(config);
+    session.Add("configured");
+    session.Emit("configured", WPEFramework::Exchange::IAppManager::APP_STATE_SUSPENDED);
+    session.runtime->SetInfo("configured.instance", "{\"gpu\":{\"memory\":{\"usage\":2097153}}}");
+    session.Expire("configured", false);
+    L0Test::ExpectEqU32(tr, session.apps->Terminations().size(), 2, "Configured GPU allowance is interpreted in MiB");
+    config.FromString("{\"root\":{\"maxGPUallowedInSuspended\":0}}");
+    session.monitor->_config.Load(config);
+    session.Add("strict");
+    session.Emit("strict", WPEFramework::Exchange::IAppManager::APP_STATE_SUSPENDED);
+    session.runtime->SetInfo("strict.instance", "{\"gpu\":{\"memory\":{\"usage\":1}}}");
+    session.Expire("strict", false);
+    L0Test::ExpectEqU32(tr, session.apps->Terminations().size(), 3, "An explicitly configured zero allowance remains valid");
     return tr.failures;
 }
 
@@ -209,6 +227,26 @@ uint32_t Test_RM_AC7_RequestsHibernated()
     L0Test::ExpectTrue(tr, transitions.size() == 1 && transitions[0].first == "app.instance" &&
         transitions[0].second == WPEFramework::Exchange::ILifecycleManager::HIBERNATED,
         "AC7: Supported application with released GPU requests Hibernated through LifecycleManager");
+    uint32_t expected = 1;
+    for (const auto& info : { "{}", "not-json", "{\"gpu\":null}", "{\"gpu\":{\"memory\":{\"usage\":-1}}}",
+        "{\"gpu\":{\"memory\":{\"usage\":1.5}}}", "{\"gpu\":{\"memory\":{\"usage\":\"unknown\"}}}" }) {
+        const std::string id = "unknown" + std::to_string(expected++);
+        session.Add(id);
+        session.Emit(id, WPEFramework::Exchange::IAppManager::APP_STATE_SUSPENDED);
+        session.runtime->SetInfo(id + ".instance", info);
+        session.Expire(id, false);
+    }
+    session.Add("unavailable");
+    session.Emit("unavailable", WPEFramework::Exchange::IAppManager::APP_STATE_SUSPENDED);
+    session.runtime->result = WPEFramework::Core::ERROR_UNAVAILABLE;
+    session.Expire("unavailable", false);
+    const auto requests = session.Transitions();
+    L0Test::ExpectEqU32(tr, requests.size(), expected + 1, "GPU parsing/query failures do not skip the hibernation check");
+    for (const auto& request : requests) {
+        L0Test::ExpectTrue(tr, request.second == WPEFramework::Exchange::ILifecycleManager::HIBERNATED,
+            "Supported instances proceed to HIBERNATED even without usable GPU telemetry");
+    }
+    L0Test::ExpectTrue(tr, session.apps->Terminations().empty(), "Unknown GPU usage does not trigger GPU enforcement");
     return tr.failures;
 }
 
@@ -226,6 +264,24 @@ uint32_t Test_RM_AC8_RejectsUnsupportedStates()
     session.Expire("noHibernate", false);
     L0Test::ExpectTrue(tr, session.Transitions().empty(), "AC8: Neither unsupported state is requested");
     L0Test::ExpectEqU32(tr, session.apps->Terminations().size(), 2, "AC8: Unsupported paths select termination");
+    session.Add("noPaused", "\"suspended\",\"hibernated\"");
+    session.Emit("noPaused", WPEFramework::Exchange::IAppManager::APP_STATE_PAUSED);
+    session.Add("noSuspended", "\"paused\",\"hibernated\"");
+    session.Emit("noSuspended", WPEFramework::Exchange::IAppManager::APP_STATE_SUSPENDED);
+    session.Add("notConfigured");
+    session.packages->payloads["notConfigured"] = "{\"ralfPkgPath\":\"/metadata.json\"}";
+    session.Emit("notConfigured", WPEFramework::Exchange::IAppManager::APP_STATE_PAUSED);
+    L0Test::ExpectEqU32(tr, session.apps->Terminations().size(), 5, "Unsupported observed states terminate without expiry");
+    L0Test::ExpectTrue(tr, session.Remaining("noPaused", true) == 0 && session.Remaining("noSuspended", false) == 0 &&
+        session.Remaining("notConfigured", true) == 0, "Unsupported observed states do not arm deadlines");
+    session.Add("nonApp", "", "SYSTEM_APP");
+    session.Emit("nonApp", WPEFramework::Exchange::IAppManager::APP_STATE_PAUSED);
+    L0Test::ExpectTrue(tr, session.Remaining("nonApp", true) > 59000, "AC9: Non-app timeout remains unchanged");
+    session.Add("unavailable");
+    session.packages->payloads.erase("unavailable");
+    session.Emit("unavailable", WPEFramework::Exchange::IAppManager::APP_STATE_PAUSED);
+    L0Test::ExpectTrue(tr, session.Remaining("unavailable", true) > 59000,
+        "Unavailable metadata retains deadline fallback rather than immediate rejection");
     return tr.failures;
 }
 
@@ -585,7 +641,7 @@ uint32_t Test_RM_Enforcement_TimerScheduling()
             "Another app's timer does not expire early");
     }
     monitor->CancelAllTimers("later");
-    L0Test::ExpectTrue(tr, !monitor->_timerHandler.HasEntry(*monitor->_timer), "No pending timer after cancellation");
+    L0Test::ExpectTrue(tr, !monitor->_timerHandler->HasEntry(*monitor->_timer), "No pending timer after cancellation");
     monitor->StartPausedTimer("restarted", AppLifecycleCapabilities());
     SetTimerDeadline(*monitor, "restarted", true, 20);
     L0Test::ExpectTrue(tr, WaitForTimer(*monitor, "restarted", true), "Idle scheduler wakes for a new timer");
@@ -596,18 +652,21 @@ uint32_t Test_RM_Enforcement_TimerScheduling()
 uint32_t Test_RM_Enforcement_TimerCancellationAndShutdown()
 {
     L0Test::TestResult tr;
-    auto* monitor = WPEFramework::Core::Service<Monitor>::Create<Monitor>();
-    monitor->StartPausedTimer("app", AppLifecycleCapabilities());
-    monitor->StartSuspendedTimer("app");
-    monitor->CancelPausedTimer("app");
-    L0Test::ExpectTrue(tr, monitor->_timerHandler.HasEntry(*monitor->_timer), "Suspended timer survives paused cancellation");
-    monitor->CancelSuspendedTimer("app");
-    L0Test::ExpectTrue(tr, !monitor->_timerHandler.HasEntry(*monitor->_timer), "Both timers are revoked");
-    monitor->StartPausedTimer("app", AppLifecycleCapabilities());
-    const auto start = std::chrono::steady_clock::now();
-    monitor->Release();
-    L0Test::ExpectTrue(tr, std::chrono::steady_clock::now() - start < std::chrono::seconds(2),
-        "Shutdown does not wait for a pending timer's deadline");
+    for (uint32_t iteration = 0; iteration < 16; ++iteration) {
+        auto* monitor = WPEFramework::Core::Service<Monitor>::Create<Monitor>();
+        monitor->StartPausedTimer("app", AppLifecycleCapabilities());
+        monitor->StartSuspendedTimer("app");
+        monitor->CancelPausedTimer("app");
+        L0Test::ExpectTrue(tr, monitor->_timerHandler->HasEntry(*monitor->_timer), "Suspended timer survives paused cancellation");
+        monitor->CancelSuspendedTimer("app");
+        L0Test::ExpectTrue(tr, !monitor->_timerHandler->HasEntry(*monitor->_timer), "Both timers are revoked");
+        monitor->StartPausedTimer("app", AppLifecycleCapabilities());
+        const auto start = std::chrono::steady_clock::now();
+        monitor->Release();
+        const bool stopped = std::chrono::steady_clock::now() - start < std::chrono::seconds(2);
+        L0Test::ExpectTrue(tr, stopped, "Shutdown does not wait for a pending timer's deadline");
+        if (!stopped) { break; }
+    }
     return tr.failures;
 }
 
