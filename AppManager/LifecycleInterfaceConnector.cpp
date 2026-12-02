@@ -274,26 +274,9 @@ namespace WPEFramework
                 }
             }
 
-            // Keep the URL in the generic environment list as well. This makes
-            // it available to Dobby even on builds where the optional DIAL
-            // configuration path is disabled.
-            if (!additionalDataUrl.empty())
-            {
-                if (!payload.UpsertEnvironment("ADDITIONAL_DATA_URL=" + additionalDataUrl, error))
-                {
-                    return false;
-                }
-                LOGINFO("launch: ADDITIONAL_DATA_URL added to runtime environment");
-            }
-
             if (dialLaunch)
             {
                 payload.SetBoolean("dialLaunch", true);
-                if (!payload.UpsertEnvironment("APPLICATION_LAUNCH_METHOD=Dial", error))
-                {
-                    return false;
-                }
-                LOGINFO("launch: APPLICATION_LAUNCH_METHOD=Dial added to runtime environment");
             }
 
             if (!payload.Serialize(runtimeConfigPayload, error))
