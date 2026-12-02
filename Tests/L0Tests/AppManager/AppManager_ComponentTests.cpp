@@ -19,6 +19,7 @@
 
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "AppManagerImplementation.h"
 #include "LifecycleInterfaceConnector.h"
@@ -569,15 +570,15 @@ uint32_t Test_AM_LifecycleConnectorDialLaunchNormalizesArgsAndPreservesPayload()
     };
 
     unsigned spawnCalls = 0;
-    std::string forwardedLaunchArgs;
-    std::string forwardedRuntimeConfig;
+    std::vector<std::string> forwardedLaunchArgs;
+    std::vector<std::string> forwardedRuntimeConfigs;
     lifecycle.spawnAppHandler = [&](const std::string&, const std::string&,
                                     WPEFramework::Exchange::ILifecycleManager::LifecycleState,
                                     const std::string& runtimeConfig, const std::string& launchArgs,
                                     std::string& appInstanceId, std::string&, bool& success) {
         ++spawnCalls;
-        forwardedLaunchArgs = launchArgs;
-        forwardedRuntimeConfig = runtimeConfig;
+        forwardedLaunchArgs.push_back(launchArgs);
+        forwardedRuntimeConfigs.push_back(runtimeConfig);
         appInstanceId = "inst-dial";
         success = true;
         return WPEFramework::Core::ERROR_NONE;
@@ -588,23 +589,68 @@ uint32_t Test_AM_LifecycleConnectorDialLaunchNormalizesArgsAndPreservesPayload()
         L0Test::ExpectEqU32(tr, connector.createLifecycleManagerRemoteObject(), WPEFramework::Core::ERROR_NONE,
             "createLifecycleManagerRemoteObject() succeeds for DIAL launch test");
 
-        std::string runtimeConfig = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","vendor":{"nested":{"preserved":true}}})";
-        const std::string encodedLaunchArgs = "%7B%22url%22%3A%22https%3A%2F%2Fexample.com%2Fvideo%22%7D";
-        const auto status = connector.launch("YouTube", "intent://dial-launch", encodedLaunchArgs, runtimeConfig);
-        L0Test::ExpectEqU32(tr, status, WPEFramework::Core::ERROR_NONE,
-            "DIAL launch succeeds with percent-encoded launch arguments");
+        const std::string runtimeConfig = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","vendor":{"nested":{"preserved":true}}})";
+        const std::string encodedJsonLaunchArgs = "%7B%22url%22%3A%22https%3A%2F%2Fexample.com%2Fvideo%22%2C%22dialusn%22%3A%22uuid%3Ajson-usn%22%2C%22additionaldataurl%22%3A%22https%3A%2F%2Fexample.com%2Fjson%22%7D";
+        const auto jsonStatus = connector.launch("YouTube", "intent://dial-launch", encodedJsonLaunchArgs, runtimeConfig);
+        L0Test::ExpectEqU32(tr, jsonStatus, WPEFramework::Core::ERROR_NONE,
+            "DIAL launch succeeds with JSON metadata launch arguments");
+
+        const std::string encodedQueryLaunchArgs = "dialusn=uuid%3Aquery-usn%26additionaldataurl%3Dhttps%253A%252F%252Fexample.com%252Fquery%253Fx%253D1%26url%3Dhttps%253A%252F%252Fexample.com%252Fvideo";
+        const auto queryStatus = connector.launch("YouTube", "intent://dial-query", encodedQueryLaunchArgs, runtimeConfig);
+        L0Test::ExpectEqU32(tr, queryStatus, WPEFramework::Core::ERROR_NONE,
+            "DIAL launch succeeds with query-string metadata launch arguments");
+
+        const std::string ordinaryLaunchArgs = "%7B%22url%22%3A%22https%3A%2F%2Fexample.com%2Fordinary%22%7D";
+        const auto ordinaryStatus = connector.launch("YouTube", "intent://ordinary-launch", ordinaryLaunchArgs, runtimeConfig);
+        L0Test::ExpectEqU32(tr, ordinaryStatus, WPEFramework::Core::ERROR_NONE,
+            "Ordinary launch succeeds without DIAL metadata");
     }
 
-    L0Test::ExpectEqU32(tr, spawnCalls, 1u, "DIAL launch calls SpawnApp once");
-    L0Test::ExpectEqStr(tr, forwardedLaunchArgs, std::string(R"({"url":"https://example.com/video"})"),
-        "DIAL launch forwards decoded JSON launch arguments");
+    L0Test::ExpectEqU32(tr, spawnCalls, 3u, "Launches call SpawnApp once each");
+    if (forwardedLaunchArgs.size() == 3u && forwardedRuntimeConfigs.size() == 3u) {
+        L0Test::ExpectTrue(tr, forwardedLaunchArgs[0].find("\"url\":\"https://example.com/video\"") != std::string::npos,
+            "JSON DIAL launch preserves decoded launch parameters");
+        L0Test::ExpectTrue(tr, forwardedLaunchArgs[1].find("dialusn=uuid:query-usn") != std::string::npos,
+            "Query DIAL launch preserves decoded launch parameters");
+        L0Test::ExpectTrue(tr, forwardedLaunchArgs[2].find("https://example.com/ordinary") != std::string::npos,
+            "Ordinary launch preserves decoded launch parameters");
 
-    JsonObject payload;
-    const bool parsed = payload.FromString(forwardedRuntimeConfig);
-    L0Test::ExpectTrue(tr, parsed, "DIAL launch forwards a valid opaque runtime configuration");
-    if (parsed) {
-        L0Test::ExpectEqStr(tr, payload["capabilities"].String(), std::string("dial-app,wan-lan"),
-            "DIAL capabilities survive launch-argument enrichment");
+        JsonObject payload;
+        const bool parsed = payload.FromString(forwardedRuntimeConfigs[0]);
+        L0Test::ExpectTrue(tr, parsed, "JSON DIAL launch forwards a valid runtime configuration");
+        if (parsed) {
+            L0Test::ExpectEqStr(tr, payload["dialUsn"].String(), "uuid:json-usn",
+                "JSON DIAL USN is extracted into runtime configuration");
+            L0Test::ExpectEqStr(tr, payload["additionalDataUrl"].String(), "https://example.com/json",
+                "JSON additional-data URL is extracted into runtime configuration");
+            L0Test::ExpectTrue(tr, payload["dialLaunch"].Boolean(),
+                "JSON DIAL metadata sets the dialLaunch runtime field");
+        }
+
+        JsonObject queryPayload;
+        const bool queryParsed = queryPayload.FromString(forwardedRuntimeConfigs[1]);
+        L0Test::ExpectTrue(tr, queryParsed, "Query DIAL launch forwards a valid runtime configuration");
+        if (queryParsed) {
+            L0Test::ExpectEqStr(tr, queryPayload["dialUsn"].String(), "uuid:query-usn",
+                "Query DIAL USN is percent-decoded into runtime configuration");
+            L0Test::ExpectEqStr(tr, queryPayload["additionalDataUrl"].String(), "https://example.com/query?x=1",
+                "Query additional-data URL is percent-decoded into runtime configuration");
+            L0Test::ExpectTrue(tr, queryPayload["dialLaunch"].Boolean(),
+                "Query DIAL metadata sets the dialLaunch runtime field");
+        }
+
+        JsonObject ordinaryPayload;
+        const bool ordinaryParsed = ordinaryPayload.FromString(forwardedRuntimeConfigs[2]);
+        L0Test::ExpectTrue(tr, ordinaryParsed, "Ordinary launch forwards a valid runtime configuration");
+        if (ordinaryParsed) {
+            L0Test::ExpectTrue(tr, ordinaryPayload["dialUsn"].String().empty(),
+                "Ordinary launch does not set a DIAL USN");
+            L0Test::ExpectTrue(tr, ordinaryPayload["additionalDataUrl"].String().empty(),
+                "Ordinary launch does not set an additional-data URL");
+            L0Test::ExpectTrue(tr, !ordinaryPayload["dialLaunch"].Boolean(),
+                "Ordinary launch does not set the dialLaunch runtime field");
+        }
+
         const JsonArray environment = payload["envVariables"].Array();
         L0Test::ExpectEqU32(tr, environment.Length(), 2u,
             "DIAL launch preserves package environment and appends launch parameters");
@@ -614,6 +660,9 @@ uint32_t Test_AM_LifecycleConnectorDialLaunchNormalizesArgsAndPreservesPayload()
             L0Test::ExpectTrue(tr, environment[1].String().find("APPLICATION_LAUNCH_PARAMETERS=") == 0,
                 "Encoded DIAL launch parameters are appended");
         }
+
+        L0Test::ExpectEqStr(tr, payload["capabilities"].String(), std::string("dial-app,wan-lan"),
+            "DIAL capabilities survive launch-argument enrichment");
         const JsonObject vendor = payload["vendor"].Object();
         const JsonObject nested = vendor["nested"].Object();
         L0Test::ExpectTrue(tr, nested["preserved"].Boolean(),
