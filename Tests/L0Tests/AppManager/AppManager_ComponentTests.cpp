@@ -596,7 +596,7 @@ uint32_t Test_AM_LifecycleConnectorDialLaunchNormalizesArgsAndPreservesPayload()
         L0Test::ExpectEqU32(tr, jsonStatus, WPEFramework::Core::ERROR_NONE,
             "DIAL launch succeeds with JSON metadata launch arguments");
 
-        const std::string encodedQueryLaunchArgs = "dialusn=uuid%3Aquery-usn%26additionaldataurl%3Dhttps%253A%252F%252Fexample.com%252Fquery%253Fx%253D1%2526y%253D2%26url%3Dhttps%253A%252F%252Fexample.com%252Fvideo";
+        const std::string encodedQueryLaunchArgs = "dialusn%3Duuid%3Aquery-usn%26additionaldataurl%3Dhttps%3A%2F%2Fexample.com%2Fquery%3Fx%3D1%2526y%3D2%26url%3Dhttps%3A%2F%2Fexample.com%2Fvideo";
         std::string queryRuntimeConfig = runtimeConfigTemplate;
         const auto queryStatus = connector.launch("YouTube", "intent://dial-query", encodedQueryLaunchArgs, queryRuntimeConfig);
         L0Test::ExpectEqU32(tr, queryStatus, WPEFramework::Core::ERROR_NONE,
@@ -613,8 +613,8 @@ uint32_t Test_AM_LifecycleConnectorDialLaunchNormalizesArgsAndPreservesPayload()
     if (forwardedLaunchArgs.size() == 3u && forwardedRuntimeConfigs.size() == 3u) {
         L0Test::ExpectTrue(tr, forwardedLaunchArgs[0].find("\"url\":\"https://example.com/video\"") != std::string::npos,
             "JSON DIAL launch preserves decoded launch parameters");
-        L0Test::ExpectTrue(tr, forwardedLaunchArgs[1].find("dialusn=uuid:query-usn") != std::string::npos,
-            "Query DIAL launch preserves decoded launch parameters");
+        L0Test::ExpectTrue(tr, forwardedLaunchArgs[1].find("dialusn%3Duuid%3Aquery-usn") != std::string::npos,
+            "Query DIAL launch preserves outer-encoded launch parameters");
         L0Test::ExpectTrue(tr, forwardedLaunchArgs[2].find("https://example.com/ordinary") != std::string::npos,
             "Ordinary launch preserves decoded launch parameters");
 

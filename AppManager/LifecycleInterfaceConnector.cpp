@@ -22,6 +22,7 @@
 #include "AppInfoManager.h"
 #include "RuntimeConfigPayload.h"
 #include <algorithm>
+#include <cctype>
 #include <string>
 #include <memory>
 #include <mutex>
@@ -243,47 +244,36 @@ namespace WPEFramework
                 // than JSON. Extract the metadata keys without changing the
                 // original APPLICATION_LAUNCH_PARAMETERS value.
                 std::string queryArguments = normalizedLaunchArgs;
-                auto hasQueryKey = [](const std::string& query, const std::string& expectedKey) {
-                    std::istringstream queryParts(query);
-                    std::string queryPart;
-                    while (std::getline(queryParts, queryPart, '&'))
-                    {
-                        const size_t separator = queryPart.find('=');
-                        if (separator == std::string::npos)
-                            continue;
-
-                        std::string key = queryPart.substr(0, separator);
-                        if (!key.empty() && key[0] == '?')
-                            key.erase(0, 1);
-                        if (key == expectedKey)
-                            return true;
-                    }
-                    return false;
-                };
-
                 auto isOuterEncodedQuery = [](const std::string& query) {
-                    const bool hasEncodedMetadataBoundary =
-                        query.find("%26dialusn%3D") != std::string::npos
-                        || query.find("%26additionaldataurl%3D") != std::string::npos;
-                    // The query delimiter and the value's percent escapes are
-                    // encoded independently in this supported form. The
-                    // latter distinguishes it from an escaped ampersand
-                    // nested in an otherwise standard query value.
-                    return hasEncodedMetadataBoundary
-                        && query.find("%25") != std::string::npos;
+                    const size_t queryStart = (!query.empty() && query[0] == '?') ? 1 : 0;
+                    auto startsWithIgnoreCase = [&query, queryStart](const std::string& prefix) {
+                        if ((query.size() - queryStart) < prefix.size())
+                            return false;
+                        for (size_t index = 0; index < prefix.size(); ++index)
+                        {
+                            if (std::tolower(static_cast<unsigned char>(query[queryStart + index]))
+                                != std::tolower(static_cast<unsigned char>(prefix[index])))
+                                return false;
+                        }
+                        return true;
+                    };
+
+                    // The supported outer-query contract encodes the first
+                    // DIAL metadata assignment delimiter. Requiring a
+                    // metadata key at the beginning prevents a nested URL
+                    // parameter such as `url=...%26additionaldataurl%3D...`
+                    // from being interpreted as an outer query.
+                    return startsWithIgnoreCase("dialusn%3d")
+                        || startsWithIgnoreCase("additionaldataurl%3d");
                 };
 
-                // Some callers encode the query delimiters themselves. Only
-                // use the decoded copy when it reveals a metadata key that
-                // cannot be found in the raw query; otherwise split the raw
-                // query first so encoded ampersands remain part of a value.
+                // Standard queries are split before values are decoded. Only
+                // the explicitly supported outer-query form is decoded before
+                // splitting, and its values must encode nested ampersands
+                // independently when they contain them.
                 std::string decodedQueryArguments;
                 if (isOuterEncodedQuery(normalizedLaunchArgs)
-                    && ::Utils::LaunchArgs::decodePercentEncoded(normalizedLaunchArgs, decodedQueryArguments)
-                    && ((hasQueryKey(decodedQueryArguments, "dialusn")
-                         && !hasQueryKey(normalizedLaunchArgs, "dialusn"))
-                        || (hasQueryKey(decodedQueryArguments, "additionaldataurl")
-                            && !hasQueryKey(normalizedLaunchArgs, "additionaldataurl"))))
+                    && ::Utils::LaunchArgs::decodePercentEncoded(normalizedLaunchArgs, decodedQueryArguments))
                 {
                     queryArguments = decodedQueryArguments;
                 }
