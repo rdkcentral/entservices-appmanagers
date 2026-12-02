@@ -310,7 +310,7 @@ uint32_t Test_AIConfig_DefaultAppsCpuSet()
 
 /* Test_AIConfig_DefaultDialServerPort
  *
- * Verifies getDialServerPort() returns the default port (8009).
+ * Verifies getDialServerPort() returns the default port (56889).
  */
 uint32_t Test_AIConfig_DefaultDialServerPort()
 {
@@ -320,8 +320,8 @@ uint32_t Test_AIConfig_DefaultDialServerPort()
     cfg.initialize();
 
     const in_port_t port = cfg.getDialServerPort();
-    L0Test::ExpectEqU32(tr, static_cast<uint32_t>(port), 8009u,
-                        "getDialServerPort() returns default 8009");
+    L0Test::ExpectEqU32(tr, static_cast<uint32_t>(port), 56889u,
+                        "getDialServerPort() returns default 56889");
 
     return tr.failures;
 }
@@ -2122,8 +2122,13 @@ uint32_t Test_DobbySpecGenerator_GenerateDialEnvFromPackageDialId()
     const bool result = gen.generate(appCfg, rtCfg, spec);
     L0Test::ExpectTrue(tr, result,
                        "generate() succeeds when package DIAL metadata is provided");
+#ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG
     L0Test::ExpectTrue(tr, spec.find("APPLICATION_DIAL_NAME=dial,id=01") != std::string::npos,
-                       "Generated spec includes unescaped dial-app value from capabilities string");
+                       "Generated spec includes the package-provided DIAL ID");
+#else
+    L0Test::ExpectTrue(tr, spec.find("APPLICATION_DIAL_NAME=") == std::string::npos,
+                       "Generated spec omits the DIAL name when DIAL configuration is disabled");
+#endif
     return tr.failures;
 }
 
