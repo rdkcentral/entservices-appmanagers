@@ -66,9 +66,6 @@ bool DownloadManagerHttpClient::isSupportedUrl(const std::string& url)
 
 DownloadManagerHttpClient::Status DownloadManagerHttpClient::downloadFile(const std::string & url, const std::string & fileName, uint32_t rateLimit)
 {
-    if (!isSupportedUrl(url))
-        return Status::HttpError;
-
     Status status = Status::Success;
     CURLcode cc;
     FILE *fp;
@@ -77,6 +74,9 @@ DownloadManagerHttpClient::Status DownloadManagerHttpClient::downloadFile(const 
     bCancel = false;
     progress = 0;
     httpCode = 0;
+
+    if (!isSupportedUrl(url))
+        return Status::HttpError;
 
     if (curl)
     {

@@ -56,14 +56,16 @@ bool HttpClient::isSupportedUrl(const std::string& url)
 
 HttpClient::Status
 HttpClient::downloadFile(const std::string & url, const std::string & fileName, uint32_t rateLimit) {
-    if (!isSupportedUrl(url))
-        return Status::HttpError;
 
     Status status = Status::Success;
     CURLcode cc = CURLE_OK;
     FILE *fp;
     bCancel = false;
+    progress = 0;
     httpCode = 0;
+
+    if (!isSupportedUrl(url))
+        return Status::HttpError;
 
     if (curl) {
         /* Security: restrict protocols to HTTPS (and HTTP as fallback) to prevent

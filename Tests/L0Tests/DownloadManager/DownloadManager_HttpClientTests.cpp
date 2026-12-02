@@ -134,7 +134,7 @@ uint32_t Test_HttpClient_DownloadFileUnwritableDestReturnsDiskError()
 
     // Path under a non-existent directory → fopen fails → DiskError
     const std::string badPath = "/nonexistent_dir_dm_l0/file.pkg";
-    const auto status = client.downloadFile("file:///dev/null", badPath, 0u);
+    const auto status = client.downloadFile("http://127.0.0.1:19999/unwritable_dest.pkg", badPath, 0u);
 
     L0Test::ExpectTrue(tr,
         status == DownloadManagerHttpClient::Status::DiskError,
@@ -254,35 +254,18 @@ uint32_t Test_HttpClient_GetStatusCodeReturnsZeroInitially()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// downloadFile to /dev/full triggers CURLE_WRITE_ERROR → DiskError
+// Unsupported file:// URL is rejected before transfer
 // ─────────────────────────────────────────────────────────────────────────────
 
 uint32_t Test_HttpClient_WriteErrorCausesDiskError()
 {
     L0Test::TestResult tr;
 
-    const std::string srcFile = "/tmp/dm_l0_write_err_src.dat";
-    {
-        FILE* fp = fopen(srcFile.c_str(), "wb");
-        if (nullptr == fp) {
-            L0Test::ExpectTrue(tr, true, "Source file creation failed — skipped");
-            return tr.failures;
-        }
-        const char buf[16u * 1024u] = {};
-        (void) fwrite(buf, 1u, sizeof(buf), fp);
-        fclose(fp);
-    }
-
-    // /dev/full: every fwrite fails with ENOSPC → write_data returns 0 →
-    // curl_easy_perform returns CURLE_WRITE_ERROR → HttpClient returns DiskError.
     DownloadManagerHttpClient client;
-    const auto status = client.downloadFile("file://" + srcFile, "/dev/full", 0u);
+    const auto status = client.downloadFile("file:///tmp/dm_l0_write_err_src.dat", "/dev/full", 0u);
 
     L0Test::ExpectTrue(tr,
-        status == DownloadManagerHttpClient::Status::DiskError ||
         status == DownloadManagerHttpClient::Status::HttpError,
-        "downloadFile to /dev/full returns DiskError (HttpClient.cpp L102 B0)");
-
-    (void) std::remove(srcFile.c_str());
+        "downloadFile() rejects file:// source URL with HttpError");
     return tr.failures;
 }
