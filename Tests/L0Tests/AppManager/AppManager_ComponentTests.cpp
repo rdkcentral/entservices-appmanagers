@@ -589,19 +589,22 @@ uint32_t Test_AM_LifecycleConnectorDialLaunchNormalizesArgsAndPreservesPayload()
         L0Test::ExpectEqU32(tr, connector.createLifecycleManagerRemoteObject(), WPEFramework::Core::ERROR_NONE,
             "createLifecycleManagerRemoteObject() succeeds for DIAL launch test");
 
-        const std::string runtimeConfig = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","vendor":{"nested":{"preserved":true}}})";
+        const std::string runtimeConfigTemplate = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","vendor":{"nested":{"preserved":true}}})";
         const std::string encodedJsonLaunchArgs = "%7B%22url%22%3A%22https%3A%2F%2Fexample.com%2Fvideo%22%2C%22dialusn%22%3A%22uuid%3Ajson-usn%22%2C%22additionaldataurl%22%3A%22https%3A%2F%2Fexample.com%2Fjson%22%7D";
-        const auto jsonStatus = connector.launch("YouTube", "intent://dial-launch", encodedJsonLaunchArgs, runtimeConfig);
+        std::string jsonRuntimeConfig = runtimeConfigTemplate;
+        const auto jsonStatus = connector.launch("YouTube", "intent://dial-launch", encodedJsonLaunchArgs, jsonRuntimeConfig);
         L0Test::ExpectEqU32(tr, jsonStatus, WPEFramework::Core::ERROR_NONE,
             "DIAL launch succeeds with JSON metadata launch arguments");
 
         const std::string encodedQueryLaunchArgs = "dialusn=uuid%3Aquery-usn%26additionaldataurl%3Dhttps%253A%252F%252Fexample.com%252Fquery%253Fx%253D1%26url%3Dhttps%253A%252F%252Fexample.com%252Fvideo";
-        const auto queryStatus = connector.launch("YouTube", "intent://dial-query", encodedQueryLaunchArgs, runtimeConfig);
+        std::string queryRuntimeConfig = runtimeConfigTemplate;
+        const auto queryStatus = connector.launch("YouTube", "intent://dial-query", encodedQueryLaunchArgs, queryRuntimeConfig);
         L0Test::ExpectEqU32(tr, queryStatus, WPEFramework::Core::ERROR_NONE,
             "DIAL launch succeeds with query-string metadata launch arguments");
 
         const std::string ordinaryLaunchArgs = "%7B%22url%22%3A%22https%3A%2F%2Fexample.com%2Fordinary%22%7D";
-        const auto ordinaryStatus = connector.launch("YouTube", "intent://ordinary-launch", ordinaryLaunchArgs, runtimeConfig);
+        std::string ordinaryRuntimeConfig = runtimeConfigTemplate;
+        const auto ordinaryStatus = connector.launch("YouTube", "intent://ordinary-launch", ordinaryLaunchArgs, ordinaryRuntimeConfig);
         L0Test::ExpectEqU32(tr, ordinaryStatus, WPEFramework::Core::ERROR_NONE,
             "Ordinary launch succeeds without DIAL metadata");
     }

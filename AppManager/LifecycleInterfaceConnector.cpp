@@ -242,7 +242,14 @@ namespace WPEFramework
                 // DIAL launch parameters can be query-string arguments rather
                 // than JSON. Extract the metadata keys without changing the
                 // original APPLICATION_LAUNCH_PARAMETERS value.
-                std::istringstream arguments(normalizedLaunchArgs);
+                std::string queryArguments = normalizedLaunchArgs;
+                std::string decodedQueryArguments;
+                if (::Utils::LaunchArgs::decodePercentEncoded(normalizedLaunchArgs, decodedQueryArguments))
+                {
+                    queryArguments = decodedQueryArguments;
+                }
+
+                std::istringstream arguments(queryArguments);
                 std::string argument;
                 while (std::getline(arguments, argument, '&'))
                 {
