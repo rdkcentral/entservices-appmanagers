@@ -45,6 +45,7 @@ class AppManagerTelemetryReporting : public Utils::TelemetryReportingBase
         void reportAppCrashedTelemetry(const std::string& appId, const std::string& appVersion,
             Exchange::ILifecycleManager::LifecycleState lifecycleState);
         void initialize(PluginHost::IShell* service);
+        void deinitialize();
 
     private /*methods*/:
         void reportAppCloseErrorTelemetry(const std::string& appId, AppManagerImplementation::CurrentAction currentAction, AppManagerImplementation::CurrentActionError errorCode);

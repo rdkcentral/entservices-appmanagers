@@ -137,6 +137,11 @@ namespace Plugin
         }
     }
 
+    void AppManagerTelemetryReporting::deinitialize()
+    {
+        setService(nullptr);
+    }
+
     void AppManagerTelemetryReporting::reportTelemetryData(const std::string& appId, AppManagerImplementation::CurrentAction currentAction)
     {
         if (!Utils::isTelemetryMetricsEnabled()) {

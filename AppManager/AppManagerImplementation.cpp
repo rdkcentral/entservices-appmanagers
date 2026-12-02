@@ -155,6 +155,7 @@ AppManagerImplementation::~AppManagerImplementation()
 #ifdef APP_MANAGER_RESOURCE_MONITOR
     releaseResourceMonitorRemoteObject();
 #endif
+    AppManagerTelemetryReporting::getInstance().deinitialize();
     if (nullptr != mCurrentservice)
     {
        mCurrentservice->Release();
