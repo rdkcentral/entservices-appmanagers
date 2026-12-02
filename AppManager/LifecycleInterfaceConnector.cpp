@@ -261,12 +261,25 @@ namespace WPEFramework
                     return false;
                 };
 
+                auto isOuterEncodedQuery = [](const std::string& query) {
+                    const bool hasEncodedMetadataBoundary =
+                        query.find("%26dialusn%3D") != std::string::npos
+                        || query.find("%26additionaldataurl%3D") != std::string::npos;
+                    // The query delimiter and the value's percent escapes are
+                    // encoded independently in this supported form. The
+                    // latter distinguishes it from an escaped ampersand
+                    // nested in an otherwise standard query value.
+                    return hasEncodedMetadataBoundary
+                        && query.find("%25") != std::string::npos;
+                };
+
                 // Some callers encode the query delimiters themselves. Only
                 // use the decoded copy when it reveals a metadata key that
                 // cannot be found in the raw query; otherwise split the raw
                 // query first so encoded ampersands remain part of a value.
                 std::string decodedQueryArguments;
-                if (::Utils::LaunchArgs::decodePercentEncoded(normalizedLaunchArgs, decodedQueryArguments)
+                if (isOuterEncodedQuery(normalizedLaunchArgs)
+                    && ::Utils::LaunchArgs::decodePercentEncoded(normalizedLaunchArgs, decodedQueryArguments)
                     && ((hasQueryKey(decodedQueryArguments, "dialusn")
                          && !hasQueryKey(normalizedLaunchArgs, "dialusn"))
                         || (hasQueryKey(decodedQueryArguments, "additionaldataurl")
