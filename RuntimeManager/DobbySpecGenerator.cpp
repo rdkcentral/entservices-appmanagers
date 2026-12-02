@@ -19,7 +19,7 @@
 
 // Spec: entservices-appmanagers
 #include "DobbySpecGenerator.h"
-#ifdef RUNTIMEMANAGER_ENABLE_XCAST
+#ifdef ENABLE_DIALCONFIG_XCAST
 #include "XCastDataProvider.h"
 #endif
 #include "ApplicationConfiguration.h"
@@ -440,7 +440,7 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
                                               const std::vector<std::pair<std::string, std::string>>& capabilities,
                                               PluginHost::IShell* service) const
 {
-#ifndef RUNTIMEMANAGER_ENABLE_XCAST
+#ifndef ENABLE_DIALCONFIG_XCAST
     (void)service;
 #endif
     Json::Value env(Json::arrayValue);
@@ -496,7 +496,7 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
        if (!dialId.empty())
            env.append(std::string("APPLICATION_DIAL_NAME=") + dialId);
        std::string additionalDataUrl = runtimeConfig.additionalDataUrl;
-#ifdef RUNTIMEMANAGER_ENABLE_XCAST
+#ifdef ENABLE_DIALCONFIG_XCAST
        XCastAdditionalData xcastData;
        if (!dialId.empty() && XCastDataProvider::GetAdditionalDataURL(
                service, dialId, runtimeConfig.dialUsn, xcastData))
@@ -517,7 +517,7 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
        std::string dialUsn = runtimeConfig.dialUsn;
        if (dialUsn.empty())
            dialUsn = mAIConfiguration->getDialUsn();
-#ifdef RUNTIMEMANAGER_ENABLE_XCAST
+#ifdef ENABLE_DIALCONFIG_XCAST
        if (dialLaunch && !xcastData.usn.empty())
            dialUsn = xcastData.usn;
 #endif
