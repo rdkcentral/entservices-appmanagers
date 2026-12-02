@@ -505,6 +505,17 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
                additionalDataUrl = xcastData.dataUrl;
        }
 #endif
+    if (additionalDataUrl.empty())
+    {
+        std::ostringstream dataUrlStream;
+        dataUrlStream << "http://127.0.0.1:"
+                << mAIConfiguration->getDialServerPort() << '/'
+                << mAIConfiguration->getDialServerPathPrefix() << '/'
+                << dialId << '/'
+                << "dial_data";
+
+        additionalDataUrl = encodeURL(dataUrlStream.str());
+    }
        if (!additionalDataUrl.empty())
        {
            env.append(std::string("ADDITIONAL_DATA_URL=") + additionalDataUrl);

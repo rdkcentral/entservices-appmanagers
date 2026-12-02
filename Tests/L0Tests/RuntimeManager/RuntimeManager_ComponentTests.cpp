@@ -2124,7 +2124,6 @@ uint32_t Test_DobbySpecGenerator_GenerateDialEnvFromPackageDialId()
                        "generate() succeeds when package DIAL metadata is provided");
     L0Test::ExpectTrue(tr, spec.find("APPLICATION_DIAL_NAME=dial,id=01") != std::string::npos,
                        "Generated spec includes unescaped dial-app value from capabilities string");
-
     return tr.failures;
 }
 
