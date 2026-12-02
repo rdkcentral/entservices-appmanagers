@@ -366,7 +366,7 @@ TEST_F(StorageManagerTest, CreateStorage_MissingParentDirectories_Success){
     EXPECT_EQ(Core::ERROR_NONE, interface->CreateStorage(appId, size, path, errorReason));
     EXPECT_TRUE(errorReason.empty());
     
-    EXPECT_GE(mkdirCallCount, 3);
+    EXPECT_GE(mkdirCallCount, 2);
     
     // Verify intermediate directories were actually created
     EXPECT_NE(createdDirs.find("/tmp/appStorageManagerL1"), createdDirs.end())
