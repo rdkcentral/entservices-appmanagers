@@ -767,6 +767,11 @@ namespace WPEFramework
             const int rialtoOverride = (nullptr != mAIConfiguration) ? mAIConfiguration->getRialtoOverride() : -1;
             const bool requiresRialto = (rialtoOverride >= 0) ? (rialtoOverride > 0) : appRequiresRialto;
 #endif
+            if (!mRialtoConnector || !requiresRialto)
+            {
+                LOGINFO("[RIALTO] Skipping Rialto session setup for appId='%s': rialtoConnector=%s requiresRialto=%d",
+                        appId.c_str(), mRialtoConnector ? "available" : "null", requiresRialto);
+            }
             if (mRialtoConnector && requiresRialto)
             {
                 LOGINFO("[RIALTO] Entering Rialto session setup for appId='%s' appInstanceId='%s'",
@@ -809,6 +814,10 @@ namespace WPEFramework
                         {
                             config.mRialtoSocketPath = rialtoSocketPath;
                             LOGINFO("[RIALTO] Rialto socket path for appId='%s': '%s'", appId.c_str(), rialtoSocketPath.c_str());
+                        }
+                        else
+                        {
+                            LOGWARN("[RIALTO] Rialto session is ACTIVE for appInstanceId='%s' but no socket path was returned, the app will not be treated as a Rialto app", appInstanceId.c_str());
                         }
                     }
                 }
@@ -1244,9 +1253,9 @@ namespace WPEFramework
             {
                 LOGWARN("Cannot activate Rialto session: appInstanceId=%s is not found in the running apps list, the app may not have been launched", appInstanceId.c_str());
             }
-            else if (!it->second.usesRialto || !mRialtoConnector)
+            else if (!mRialtoConnector)
             {
-                LOGINFO("Nothing to do for appInstanceId=%s as the app does not use a Rialto session", appInstanceId.c_str());
+                LOGWARN("Cannot activate Rialto session for appInstanceId=%s as the Rialto connector is not available", appInstanceId.c_str());
             }
             else
             {
@@ -1279,9 +1288,9 @@ namespace WPEFramework
             {
                 LOGWARN("Cannot deactivate Rialto session: appInstanceId=%s is not found in the running apps list, the app may not have been launched", appInstanceId.c_str());
             }
-            else if (!it->second.usesRialto || !mRialtoConnector)
+            else if (!mRialtoConnector)
             {
-                LOGINFO("Nothing to do for appInstanceId=%s as the app does not use a Rialto session", appInstanceId.c_str());
+                LOGWARN("Cannot deactivate Rialto session for appInstanceId=%s as the Rialto connector is not available", appInstanceId.c_str());
             }
             else
             {
