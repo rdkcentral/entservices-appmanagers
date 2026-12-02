@@ -257,7 +257,7 @@ uint32_t Test_HttpClient_GetStatusCodeReturnsZeroInitially()
 // Unsupported file:// URL is rejected before transfer
 // ─────────────────────────────────────────────────────────────────────────────
 
-uint32_t Test_HttpClient_WriteErrorCausesDiskError()
+uint32_t Test_HttpClient_RejectsFileUrlReturnsHttpError()
 {
     L0Test::TestResult tr;
 
