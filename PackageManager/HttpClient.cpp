@@ -46,7 +46,7 @@ HttpClient::~HttpClient() {
 bool HttpClient::isSupportedUrl(const std::string& url)
 {
     const size_t separator = url.find("://");
-    if (separator == std::string::npos)
+    if (std::string::npos == separator)
         return false;
 
     std::string scheme = url.substr(0, separator);
