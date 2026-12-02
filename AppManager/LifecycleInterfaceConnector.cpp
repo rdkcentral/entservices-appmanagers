@@ -22,7 +22,6 @@
 #include "AppInfoManager.h"
 #include "RuntimeConfigPayload.h"
 #include <algorithm>
-#include <cctype>
 #include <string>
 #include <memory>
 #include <mutex>
@@ -219,7 +218,47 @@ namespace WPEFramework
             std::unique_ptr<Json::CharReader> reader(readerBuilder.newCharReader());
             std::string additionalDataUrl;
             bool dialLaunch = false;
-            if (reader->parse(normalizedLaunchArgs.data(),
+            Json::Value runtimeConfigObject;
+            Json::CharReaderBuilder runtimeConfigReaderBuilder;
+            std::string runtimeConfigParseErrors;
+            std::unique_ptr<Json::CharReader> runtimeConfigReader(
+                runtimeConfigReaderBuilder.newCharReader());
+            const bool runtimeConfigParsed = runtimeConfigReader->parse(
+                runtimeConfigPayload.data(),
+                runtimeConfigPayload.data() + runtimeConfigPayload.size(),
+                &runtimeConfigObject,
+                &runtimeConfigParseErrors);
+            bool dialCapable = false;
+            if (runtimeConfigParsed && runtimeConfigObject.isObject())
+            {
+                const Json::Value& capabilities = runtimeConfigObject["capabilities"];
+                if (capabilities.isString())
+                {
+                    std::istringstream capabilityTokens(capabilities.asString());
+                    std::string capability;
+                    while (std::getline(capabilityTokens, capability, ','))
+                    {
+                        if (capability == "dial-app")
+                        {
+                            dialCapable = true;
+                            break;
+                        }
+                    }
+                }
+                else if (capabilities.isArray())
+                {
+                    for (const Json::Value& capability : capabilities)
+                    {
+                        if (capability.isString() && capability.asString() == "dial-app")
+                        {
+                            dialCapable = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (dialCapable && reader->parse(normalizedLaunchArgs.data(),
                               normalizedLaunchArgs.data() + normalizedLaunchArgs.size(),
                               &launchArgsObject, &parseErrors)
                 && launchArgsObject.isObject())
@@ -238,47 +277,15 @@ namespace WPEFramework
                             additionalDataUrl.size());
                 }
             }
-            else
+            else if (dialCapable)
             {
                 // DIAL launch parameters can be query-string arguments rather
                 // than JSON. Extract the metadata keys without changing the
                 // original APPLICATION_LAUNCH_PARAMETERS value.
-                std::string queryArguments = normalizedLaunchArgs;
-                auto isOuterEncodedQuery = [](const std::string& query) {
-                    const size_t queryStart = (!query.empty() && query[0] == '?') ? 1 : 0;
-                    auto startsWithIgnoreCase = [&query, queryStart](const std::string& prefix) {
-                        if ((query.size() - queryStart) < prefix.size())
-                            return false;
-                        for (size_t index = 0; index < prefix.size(); ++index)
-                        {
-                            if (std::tolower(static_cast<unsigned char>(query[queryStart + index]))
-                                != std::tolower(static_cast<unsigned char>(prefix[index])))
-                                return false;
-                        }
-                        return true;
-                    };
-
-                    // The supported outer-query contract encodes the first
-                    // DIAL metadata assignment delimiter. Requiring a
-                    // metadata key at the beginning prevents a nested URL
-                    // parameter such as `url=...%26additionaldataurl%3D...`
-                    // from being interpreted as an outer query.
-                    return startsWithIgnoreCase("dialusn%3d")
-                        || startsWithIgnoreCase("additionaldataurl%3d");
-                };
-
-                // Standard queries are split before values are decoded. Only
-                // the explicitly supported outer-query form is decoded before
-                // splitting, and its values must encode nested ampersands
-                // independently when they contain them.
-                std::string decodedQueryArguments;
-                if (isOuterEncodedQuery(normalizedLaunchArgs)
-                    && ::Utils::LaunchArgs::decodePercentEncoded(normalizedLaunchArgs, decodedQueryArguments))
-                {
-                    queryArguments = decodedQueryArguments;
-                }
-
-                std::istringstream arguments(queryArguments);
+                // entos-appmanagers supplies standard query arguments. Split
+                // them before decoding values so encoded ampersands inside a
+                // URL remain part of that value.
+                std::istringstream arguments(normalizedLaunchArgs);
                 std::string argument;
                 while (std::getline(arguments, argument, '&'))
                 {
