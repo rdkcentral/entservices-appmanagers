@@ -4004,7 +4004,65 @@ INSTANTIATE_TEST_SUITE_P(InvalidAppPath, AppManagerInvalidAppPathTest,
     ::testing::Values(
         R"({"capabilities":"wan-lan"})",
         R"({"appPath":"","capabilities":"wan-lan"})",
-        R"({"appPath":123,"capabilities":"wan-lan"})"));
+        R"({"appPath":123,"capabilities":"wan-lan"})",
+        R"({"ralfPkgPath":"","capabilities":"wan-lan"})",
+        R"({"ralfPkgPath":123,"capabilities":"wan-lan"})"));
+
+TEST_F(AppManagerTest, LaunchAppAcceptsRalfPkgPathWithoutAppPath)
+{
+    ASSERT_EQ(Core::ERROR_NONE, createResources());
+
+    EXPECT_CALL(*mLifecycleManagerMock, IsAppLoaded(::testing::_, ::testing::_))
+        .WillRepeatedly([](const std::string&, bool& loaded) {
+            loaded = false;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillRepeatedly([&](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([](const string&, const string&,
+            const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
+            string& unpackedPath, std::string& configMetadata,
+            Exchange::IPackageHandler::ILockIterator*& appMetadata) {
+            lockId = 1;
+            unpackedPath.clear();
+            configMetadata = R"({"ralfPkgPath":"/tmp/ralf-manifest.json","userId":30001})";
+            appMetadata = nullptr;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_, ::testing::_))
+        .Times(0);
+    EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(APPMANAGER_APP_ID, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([&](const string&, const string&, const Exchange::ILifecycleManager::LifecycleState,
+            const std::string& payload, const string&, string& appInstanceId, string& errorReason, bool& success) {
+            JsonObject config;
+            EXPECT_TRUE(config.FromString(payload));
+            EXPECT_EQ("/tmp/ralf-manifest.json", config["ralfPkgPath"].String());
+            EXPECT_FALSE(config.HasLabel("appPath"));
+            appInstanceId = APPMANAGER_APP_INSTANCE;
+            errorReason.clear();
+            success = true;
+            {
+                std::lock_guard<std::mutex> lock(mPreLoadMutex);
+                mPreLoadSpawmCalled = true;
+            }
+            mPreLoadCV.notify_one();
+            return Core::ERROR_NONE;
+        });
+
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(APPMANAGER_APP_ID, APPMANAGER_APP_INTENT, APPMANAGER_APP_LAUNCHARGS));
+    {
+        std::unique_lock<std::mutex> lock(mPreLoadMutex);
+        EXPECT_TRUE(mPreLoadCV.wait_for(lock, std::chrono::milliseconds(TIMEOUT),
+            [&] { return mPreLoadSpawmCalled; }));
+    }
+
+    drainWorkerPool();
+    releaseResources();
+}
 
 /*
  * Test Case for GetCustomValuesWithAipathFile

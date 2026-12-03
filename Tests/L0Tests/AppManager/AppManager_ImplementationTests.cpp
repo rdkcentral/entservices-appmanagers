@@ -1501,6 +1501,14 @@ uint32_t Test_AM_CreateOrUpdatePackageInfoValidData()
         static_cast<uint32_t>(WPEFramework::Plugin::AppInfoManager::getInstance().getPackageInfoType("com.test.validapp")),
         static_cast<uint32_t>(WPEFramework::Plugin::AppManagerTypes::APPLICATION_TYPE_SYSTEM),
         "libpackage SYSTEM appType is retained in the cached package info");
+
+    pkg.configMetadata = R"({"ralfPkgPath":"/tmp/ralf-manifest.json"})";
+    result = fixture.impl->createOrUpdatePackageInfoByAppId("com.test.ralfapp", pkg);
+    L0Test::ExpectTrue(fixture.tr, result,
+        "RALF package info is accepted without appPath or a data-image path");
+    L0Test::ExpectTrue(fixture.tr,
+        WPEFramework::Plugin::AppInfoManager::getInstance().exists("com.test.ralfapp"),
+        "RALF package info is cached");
     return fixture.tr.failures;
 }
 
@@ -1511,6 +1519,8 @@ uint32_t Test_AM_CreateOrUpdatePackageInfoInvalidAppPath()
         R"({"capabilities":"wan-lan"})",
         R"({"appPath":"","capabilities":"wan-lan"})",
         R"({"appPath":123,"capabilities":"wan-lan"})",
+        R"({"ralfPkgPath":"","capabilities":"wan-lan"})",
+        R"({"ralfPkgPath":123,"capabilities":"wan-lan"})",
     };
 
     for (const char* config : configs)

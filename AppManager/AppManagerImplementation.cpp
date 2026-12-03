@@ -1335,9 +1335,10 @@ bool AppManagerImplementation::createOrUpdatePackageInfoByAppId(const string& ap
     {
         LOGWARN("Unable to parse package config metadata for appId=%s", appId.c_str());
     }
-    else if (!config["appPath"].isString() || config["appPath"].asString().empty())
+    else if ((!config["ralfPkgPath"].isString() || config["ralfPkgPath"].asString().empty())
+        && (!config["appPath"].isString() || config["appPath"].asString().empty()))
     {
-        LOGWARN("AppId[%s] app path is missing or empty in config metadata", appId.c_str());
+        LOGWARN("AppId[%s] neither appPath nor ralfPkgPath is a nonempty string in config metadata", appId.c_str());
     }
     else if (config["capabilities"].isString()
         && hasStorageCapability(config["capabilities"].asString())

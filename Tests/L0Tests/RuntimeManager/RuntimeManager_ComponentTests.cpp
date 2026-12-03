@@ -2026,6 +2026,7 @@ uint32_t Test_DobbySpecGenerator_GenerateWithNonEmptyAppPorts()
     appCfg.mPorts.push_back(8080u);
     rtCfg.ralfPkgPath = "/tmp/xumo-manifest";
     rtCfg.unpackedPath = "/tmp/xumo/private-image.img";
+    rtCfg.capabilities = "storage";
     std::string spec;
 
     const bool result = gen.generate(appCfg, rtCfg, spec);
