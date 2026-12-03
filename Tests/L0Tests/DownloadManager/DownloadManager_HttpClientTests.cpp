@@ -272,6 +272,10 @@ uint32_t Test_HttpClient_RejectsFileUrlReturnsHttpError()
     return tr.failures;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Verify downloadFile() returns DiskError when downloaded data cannot be
+// written to the destination
+// ─────────────────────────────────────────────────────────────────────────────
 uint32_t Test_HttpClient_WriteErrorCausesDiskError()
 {
     L0Test::TestResult tr;
@@ -291,7 +295,7 @@ uint32_t Test_HttpClient_WriteErrorCausesDiskError()
 
     if (0 != bind(
             serverFd,
-            reinterpret_cast<sockaddr*>(&serverAddress),
+            reinterpret_cast<const sockaddr*>(&serverAddress),
             sizeof(serverAddress)))
     {
         close(serverFd);
@@ -320,7 +324,7 @@ uint32_t Test_HttpClient_WriteErrorCausesDiskError()
         return tr.failures;
     }
 
-    std::thread serverThread([serverFd]() {
+    std::thread serverThread( {
         const int connectionFd = accept(serverFd, nullptr, nullptr);
 
         if (0 <= connectionFd)
@@ -328,18 +332,43 @@ uint32_t Test_HttpClient_WriteErrorCausesDiskError()
             char request[1024] = {};
             (void)recv(connectionFd, request, sizeof(request), 0);
 
-            static const char response[] =
+            static const char responseHeader[] =
                 "HTTP/1.1 200 OK\r\n"
-                "Content-Length: 16\r\n"
+                "Content-Length: 65536\r\n"
                 "Connection: close\r\n"
-                "\r\n"
-                "0123456789ABCDEF";
+                "\r\n";
 
-            (void)send(
-                connectionFd,
-                response,
-                sizeof(response) - 1u,
-                MSG_NOSIGNAL);
+            static const char responseBody[64u * 1024u] = {};
+
+            const auto sendAll =
+                const char* data, const size_t size {
+                    size_t totalSent = 0u;
+
+                    while (totalSent < size)
+                    {
+                        const ssize_t sent = send(
+                            connectionFd,
+                            data + totalSent,
+                            size - totalSent,
+                            MSG_NOSIGNAL);
+
+                        if (0 >= sent)
+                        {
+                            return false;
+                        }
+
+                        totalSent += static_cast<size_t>(sent);
+                    }
+
+                    return true;
+                };
+
+            if (sendAll(
+                    responseHeader,
+                    sizeof(responseHeader) - 1u))
+            {
+                (void)sendAll(responseBody, sizeof(responseBody));
+            }
 
             close(connectionFd);
         }
