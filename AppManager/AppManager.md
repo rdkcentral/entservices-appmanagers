@@ -358,6 +358,8 @@ killing, or cleaning up after closing an app. It contains exactly these fields:
 
 `closeType` follows the app's outstanding close/terminate/kill action, so a
 package-unlock failure during terminate cleanup is reported as `TERMINATE`.
+Successful close requests do not emit this error marker. An actual cleanup
+failure can still emit it after the app has reached its terminal state.
 Other error codes are not reported. The event is submitted via
 `TelemetryMetrics.PublishEvent(..., false)`; it is enabled by default and
 independent of `APP_MANAGER_OBSERVABILITY_VERBOSE`. Publication failures are

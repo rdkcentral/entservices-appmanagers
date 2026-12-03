@@ -5464,6 +5464,42 @@ TEST_F(AppCloseErrorTest, CleanupErrorUsesOutstandingTerminateAction)
         Plugin::AppManagerImplementation::APP_ACTION_CLOSE, Plugin::AppManagerImplementation::ERROR_PACKAGE_UNLOCK);
 }
 
+TEST_F(AppCloseErrorTest, SuccessfulCloseDoesNotPublishCloseError)
+{
+    Seed(AppManagerImplementation::APP_ACTION_NONE, Exchange::IAppManager::APP_STATE_UNLOADED);
+    AppInfoManager::getInstance().setAppNewState(APPMANAGER_APP_ID, Exchange::IAppManager::APP_STATE_ACTIVE);
+    EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(
+        APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::PAUSED, ::testing::_))
+        .WillOnce([](const string&, Exchange::ILifecycleManager::LifecycleState, const string&) {
+            AppInfoManager::getInstance().setAppNewState(
+                APPMANAGER_APP_ID, Exchange::IAppManager::APP_STATE_PAUSED);
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillOnce([this](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, ::testing::_, ::testing::_))
+        .Times(::testing::AnyNumber())
+        .WillRepeatedly(::testing::Return(Core::ERROR_NONE));
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppCloseError", ::testing::_))
+        .Times(0);
+
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->CloseApp(APPMANAGER_APP_ID));
+}
+
+TEST_F(AppCloseErrorTest, FailedCloseStillPublishesTargetStateError)
+{
+    Seed(AppManagerImplementation::APP_ACTION_NONE, Exchange::IAppManager::APP_STATE_UNLOADED);
+    EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(
+        APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::PAUSED, ::testing::_))
+        .WillOnce(::testing::Return(Core::ERROR_GENERAL));
+    ExpectCloseError("CLOSE", AppManagerImplementation::ERROR_SET_TARGET_APP_STATE);
+
+    EXPECT_EQ(Core::ERROR_GENERAL, mAppManagerImpl->CloseApp(APPMANAGER_APP_ID));
+}
+
 TEST_F(AppCloseErrorTest, UnsupportedErrorCodeIsNotPublished)
 {
     Seed(Plugin::AppManagerImplementation::APP_ACTION_CLOSE, Exchange::IAppManager::APP_STATE_UNLOADED);
@@ -5703,4 +5739,15 @@ TEST_F(AppPreloadCompleteTest, NonColdOrNonPausedPreloadDoesNotPublish)
         AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
     AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
         APPMANAGER_APP_ID, Exchange::ILifecycleManager::ACTIVE);
+}
+
+TEST_F(AppPreloadCompleteTest, CrashCleanupThroughPausedDoesNotPublish)
+{
+    SeedPreload(Exchange::IAppManager::APP_STATE_UNLOADED,
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppPreloadComplete", ::testing::_)).Times(0);
+    EXPECT_CALL(*telemetry, Record(::testing::_, ::testing::_, ::testing::_)).Times(0);
+    EXPECT_CALL(*telemetry, Publish(::testing::_, ::testing::_)).Times(0);
+    AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+        APPMANAGER_APP_ID, Exchange::ILifecycleManager::PAUSED, "", true);
 }

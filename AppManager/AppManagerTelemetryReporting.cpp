@@ -256,7 +256,8 @@ namespace Plugin
              (AppManagerImplementation::APP_ACTION_RESUME == stateSnap.getCurrentAction()))) {
             reportAppLaunchCompleteTelemetry(appId);
         }
-        if (stateFound && instanceMatches &&
+        // A preload that crashes in INITIALIZING is torn down through PAUSED; that is not a completed preload.
+        if (stateFound && instanceMatches && !unexpectedTermination &&
             (AppManagerImplementation::APP_ACTION_PRELOAD == stateSnap.getCurrentAction()) &&
             (Exchange::ILifecycleManager::LifecycleState::PAUSED == newState)) {
             reportAppPreloadCompleteTelemetry(appId);
@@ -276,7 +277,7 @@ namespace Plugin
                 case AppManagerImplementation::APP_ACTION_RESUME:
                     break;
                 case AppManagerImplementation::APP_ACTION_PRELOAD:
-                    if(Exchange::ILifecycleManager::LifecycleState::PAUSED == newState)
+                    if((Exchange::ILifecycleManager::LifecycleState::PAUSED == newState) && !unexpectedTermination)
                     {
                         jsonParam["totalLaunchTime"] = (int)(currentTime - stateSnap.getCurrentActionTime());
                         jsonParam["launchType"] = ((AppManagerTypes::APPLICATION_TYPE_INTERACTIVE == stateSnap.getPackageInfo().type)?"PRELOAD_INTERACTIVE":"START_SYSTEM");
