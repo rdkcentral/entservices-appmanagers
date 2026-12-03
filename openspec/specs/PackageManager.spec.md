@@ -16,6 +16,7 @@ PackageManager handles the full lifecycle of application packages on RDK-based d
 - Support per-download bandwidth rate limiting
 - Install packages by parsing manifests via `libpackage-sky`, validating signatures, extracting contents, and calling AppStorageManager for storage
 - Maintain lock reference counts per package; prevent uninstall while locked
+- Expose `PackagesRequired` for an exact installed widget version; resolve its runtime through the backend and return only exact `INSTALLED` dependencies, with a valid empty iterator when none are needed. RALF dependency discovery and constraints are deferred and fail explicitly.
 - Create runtime metadata as a flat opaque JSON payload and return it with `unpackedPath` on `GetLockedInfo`; array-valued fields are real JSON arrays and unknown properties remain available to downstream managers
 - Emit progress, completion, and error notifications to registered listeners
 - Optionally emit telemetry metrics when `AIMANAGERS_TELEMETRY_METRICS_SUPPORT` is enabled
@@ -57,6 +58,7 @@ PackageManagerImplementation
 | `Unlock(packageId, version)` | Unlock package |
 | `GetLockedInfo(packageId, version, unpackedPath, runtimeConfigPayload, ...)` | Query lock state and opaque JSON payload |
 | `ListPackages(packages)` | List installed packages |
+| `PackagesRequired(packageId, version, packages)` | Query resolved widget runtime dependencies; fail if unavailable |
 | `PackageState(packageId, version, state)` | Query package install state |
 | `Register / Unregister (INotification)` | Subscribe/unsubscribe download or install notifications |
 

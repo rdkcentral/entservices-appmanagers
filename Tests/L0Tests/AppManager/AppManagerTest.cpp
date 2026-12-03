@@ -146,6 +146,7 @@ extern uint32_t Test_AM_KillAppNullConnector();
 extern uint32_t Test_AM_SendIntentNullConnector();
 extern uint32_t Test_AM_GetLoadedAppsNullConnector();
 extern uint32_t Test_AM_LaunchAppNotInstalled();
+extern uint32_t Test_AM_LaunchAppDependencyFailures();
 extern uint32_t Test_AM_LaunchAppFetchFails();
 extern uint32_t Test_AM_PreloadAppNotInstalled();
 extern uint32_t Test_AM_PreloadAppFetchFails();
@@ -351,6 +352,7 @@ int main()
         { "AM_SendIntentNullConnector", Test_AM_SendIntentNullConnector },
         { "AM_GetLoadedAppsNullConnector", Test_AM_GetLoadedAppsNullConnector },
         { "AM_LaunchAppNotInstalled", Test_AM_LaunchAppNotInstalled },
+        { "AM_LaunchAppDependencyFailures", Test_AM_LaunchAppDependencyFailures },
         { "AM_LaunchAppFetchFails", Test_AM_LaunchAppFetchFails },
         { "AM_PreloadAppNotInstalled", Test_AM_PreloadAppNotInstalled },
         { "AM_PreloadAppFetchFails", Test_AM_PreloadAppFetchFails },

@@ -274,6 +274,7 @@ class MockPackageInstaller final : public WPEFramework::Exchange::IPackageInstal
 public:
     using Package = WPEFramework::Exchange::IPackageInstaller::Package;
     using ListHandler = std::function<WPEFramework::Core::hresult(IPackageIterator*&)>;
+    using DependenciesHandler = std::function<WPEFramework::Core::hresult(const string&, const string&, IPackageIterator*&)>;
     using ConfigHandler = std::function<WPEFramework::Core::hresult(const string&, string&, string&, std::string&)>;
 
     MockPackageInstaller()
@@ -342,6 +343,16 @@ public:
         return WPEFramework::Core::ERROR_NONE;
     }
 
+    WPEFramework::Core::hresult PackagesRequired(const string& packageId, const string& version, IPackageIterator*& packages) override
+    {
+        packagesRequiredCount++;
+        if (dependenciesHandler) {
+            return dependenciesHandler(packageId, version, packages);
+        }
+        packages = CreatePackageIterator(requiredPackages);
+        return (nullptr != packages) ? WPEFramework::Core::ERROR_NONE : WPEFramework::Core::ERROR_GENERAL;
+    }
+
     WPEFramework::Core::hresult PackageState(const string&, const string&, InstallState&) override
     {
         return WPEFramework::Core::ERROR_NONE;
@@ -360,9 +371,12 @@ public:
     std::atomic<uint32_t> registerCount { 0 };
     std::atomic<uint32_t> unregisterCount { 0 };
     std::atomic<uint32_t> listPackagesCount { 0 };
+    std::atomic<uint32_t> packagesRequiredCount { 0 };
     std::atomic<uint32_t> getConfigCount { 0 };
     std::vector<Package> installedPackages;
+    std::vector<Package> requiredPackages;
     ListHandler listHandler;
+    DependenciesHandler dependenciesHandler;
     ConfigHandler configHandler;
 };
 

@@ -147,9 +147,25 @@ namespace packagemanager
             configMetadata.runtimeType = "";
             configMetadata.mimeType = "application/vnd.rdk-app.dac.native";
                 configMetadata.md5Hash = "dummy-md5-" + packageId + "-" + version;
+            if ("DependencyRuntime" == packageId) {
+                configMetadata.mimeType = "runtime/cobalt";
+            }
             return SUCCESS;
         }
         virtual Result Uninstall(const std::string &packageId) { return SUCCESS; }
+
+        virtual Result PackagesRequired(const std::string &packageId, const std::string &version, NameValues &packages) {
+            packages.clear();
+            if (packageId.empty() || version.empty() || ("DependencyFailApp" == packageId)) {
+                return FAILED;
+            }
+            if ("DependencyApp" == packageId) {
+                packages.emplace_back("DependencyRuntime", "2.0");
+            } else if ("InvalidDependencyApp" == packageId) {
+                packages.emplace_back("DependencyRuntime", "");
+            }
+            return SUCCESS;
+        }
 
         virtual Result Lock(const std::string &packageId, const std::string &version, std::string &unpackedPath, ConfigMetaData &configMetadata, NameValues &additionalLocks) { return SUCCESS; }
         virtual Result Unlock(const std::string &packageId, const std::string &version) { return SUCCESS; }

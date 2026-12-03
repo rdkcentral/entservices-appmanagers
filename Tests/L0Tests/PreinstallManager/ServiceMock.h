@@ -308,6 +308,12 @@ public:
         return WPEFramework::Core::ERROR_GENERAL;
     }
 
+    WPEFramework::Core::hresult PackagesRequired(const string&, const string&, IPackageIterator*& packages) override
+    {
+        packages = nullptr;
+        return WPEFramework::Core::ERROR_NOT_SUPPORTED;
+    }
+
     WPEFramework::Core::hresult Install(const string& packageId,
                                          const string& version,
                                          IKeyValueIterator* const& additionalMetadata,

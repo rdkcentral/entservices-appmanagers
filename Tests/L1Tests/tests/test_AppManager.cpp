@@ -157,6 +157,13 @@ protected:
         mLifecycleManagerStateMock = new NiceMock<LifecycleManagerStateMock>;
         mPackageManagerMock = new NiceMock<PackageManagerMock>;
         mPackageInstallerMock = new NiceMock<PackageInstallerMock>;
+        ON_CALL(*mPackageInstallerMock, PackagesRequired(::testing::_, ::testing::_, ::testing::_))
+            .WillByDefault([](const string&, const string&, Exchange::IPackageInstaller::IPackageIterator*& packages) {
+                const std::list<Exchange::IPackageInstaller::Package> dependencies;
+                packages = Core::Service<RPC::IteratorType<Exchange::IPackageInstaller::IPackageIterator>>::Create<
+                    Exchange::IPackageInstaller::IPackageIterator>(dependencies);
+                return (nullptr != packages) ? Core::ERROR_NONE : Core::ERROR_GENERAL;
+            });
         mStorageManagerMock = new NiceMock<StorageManagerMock>;
         mStore2Mock = new NiceMock<Store2Mock>;
         p_wrapsImplMock  = new NiceMock <WrapsImplMock>;

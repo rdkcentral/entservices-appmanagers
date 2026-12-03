@@ -707,6 +707,67 @@ namespace Plugin {
         return result;
     }
 
+    Core::hresult PackageManagerImplementation::PackagesRequired(
+        const string& packageId, const string& version, Exchange::IPackageInstaller::IPackageIterator*& packages)
+    {
+        packages = nullptr;
+        if (packageId.empty() || version.empty()) {
+            LOGERR("PackagesRequired called with an empty package ID or version");
+            return Core::ERROR_INVALID_PARAMETER;
+        }
+        CHECK_CACHE()
+        std::lock_guard<std::recursive_mutex> lock(mtxState);
+        const auto appIt = mState.find({ packageId, version });
+        if (mState.end() == appIt) {
+            LOGERR("Package %s:%s was not found for dependency checking", packageId.c_str(), version.c_str());
+            return Core::ERROR_INVALID_PARAMETER;
+        }
+        if (InstallState::INSTALLED != appIt->second.installState) {
+            LOGERR("Package %s:%s is not installed", packageId.c_str(), version.c_str());
+            return Core::ERROR_GENERAL;
+        }
+
+        packagemanager::NameValues requiredPackages;
+        const packagemanager::Result result = packageImpl->PackagesRequired(packageId, version, requiredPackages);
+        if (packagemanager::SUCCESS != result) {
+            LOGERR("Dependency discovery failed for %s:%s: status=%u",
+                packageId.c_str(), version.c_str(), static_cast<unsigned>(result));
+            return Core::ERROR_GENERAL;
+        }
+
+        std::list<Exchange::IPackageInstaller::Package> packageList;
+        for (const auto& dependency : requiredPackages) {
+            if (dependency.first.empty() || dependency.second.empty()) {
+                LOGERR("Dependency discovery returned an empty ID or version for %s:%s", packageId.c_str(), version.c_str());
+                return Core::ERROR_GENERAL;
+            }
+            const auto it = mState.find(dependency);
+            if ((mState.end() == it) || (InstallState::INSTALLED != it->second.installState)) {
+                LOGERR("Required package %s:%s for %s:%s is not installed",
+                    dependency.first.c_str(), dependency.second.c_str(), packageId.c_str(), version.c_str());
+                return Core::ERROR_GENERAL;
+            }
+
+            const auto& state = it->second;
+            Exchange::IPackageInstaller::Package package {};
+            package.packageId = dependency.first;
+            package.version = dependency.second;
+            package.state = state.installState;
+            package.digest = state.digest;
+            getRuntimeConfigUnsigned(state.runtimeConfigPayload, "dataImageSize", package.sizeKb);
+            package.packageType = state.packageType;
+            packageList.emplace_back(std::move(package));
+        }
+
+        packages = Core::Service<RPC::IteratorType<Exchange::IPackageInstaller::IPackageIterator>>::Create<
+            Exchange::IPackageInstaller::IPackageIterator>(packageList);
+        if (nullptr == packages) {
+            LOGERR("Failed to create dependency iterator for %s:%s", packageId.c_str(), version.c_str());
+            return Core::ERROR_GENERAL;
+        }
+        return Core::ERROR_NONE;
+    }
+
     Core::hresult PackageManagerImplementation::Config(const string &packageId, const string &version, string& runtimeConfigPayload)
     {
         CHECK_CACHE()
