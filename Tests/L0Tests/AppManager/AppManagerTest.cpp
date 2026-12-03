@@ -104,6 +104,7 @@ extern uint32_t Test_AM_OnAppInstallationStatusInstalledWithEmptyVersion();
 extern uint32_t Test_AM_HandleOnAppLifecycleStateChangedLoadingToLoading();
 extern uint32_t Test_AM_CreateOrUpdatePackageInfoEmptyVersion();
 extern uint32_t Test_AM_CreateOrUpdatePackageInfoValidData();
+extern uint32_t Test_AM_CreateOrUpdatePackageInfoInvalidAppPath();
 extern uint32_t Test_AM_CreateOrUpdatePackageInfoStorageCapability();
 extern uint32_t Test_AM_RemoveAppInfoByAppIdNotFound();
 extern uint32_t Test_AM_OnAppInstallationStatusEmptyResponse();
@@ -311,6 +312,7 @@ int main()
         { "AM_HandleOnAppLifecycleStateChangedLoadingToLoading", Test_AM_HandleOnAppLifecycleStateChangedLoadingToLoading },
         { "AM_CreateOrUpdatePackageInfoEmptyVersion", Test_AM_CreateOrUpdatePackageInfoEmptyVersion },
         { "AM_CreateOrUpdatePackageInfoValidData", Test_AM_CreateOrUpdatePackageInfoValidData },
+        { "AM_CreateOrUpdatePackageInfoInvalidAppPath", Test_AM_CreateOrUpdatePackageInfoInvalidAppPath },
         { "AM_CreateOrUpdatePackageInfoStorageCapability", Test_AM_CreateOrUpdatePackageInfoStorageCapability },
         { "AM_RemoveAppInfoByAppIdNotFound", Test_AM_RemoveAppInfoByAppIdNotFound },
         { "AM_OnAppInstallationStatusEmptyResponse", Test_AM_OnAppInstallationStatusEmptyResponse },

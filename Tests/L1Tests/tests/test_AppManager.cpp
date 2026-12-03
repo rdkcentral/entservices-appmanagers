@@ -3948,6 +3948,64 @@ TEST_F(AppManagerTest, LaunchAppLockFailureLockReturnError)
     }
 }
 
+class AppManagerInvalidAppPathTest : public AppManagerTest,
+                                     public ::testing::WithParamInterface<const char*> {
+};
+
+TEST_P(AppManagerInvalidAppPathTest, LaunchAppRejectsInvalidAppPath)
+{
+    ASSERT_EQ(Core::ERROR_NONE, createResources());
+    Core::Sink<NotificationHandler> notification;
+    ExpectedAppLifecycleEvent expectedEvent{};
+    expectedEvent.appId = APPMANAGER_APP_ID;
+    expectedEvent.appInstanceId = "";
+    expectedEvent.newState = Exchange::IAppManager::AppLifecycleState::APP_STATE_UNKNOWN;
+    expectedEvent.oldState = Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED;
+    expectedEvent.errorReason = Exchange::IAppManager::AppErrorReason::APP_ERROR_PACKAGE_LOCK;
+    notification.SetExpectedEvent(expectedEvent);
+    mAppManagerImpl->Register(&notification);
+
+    EXPECT_CALL(*mLifecycleManagerMock, IsAppLoaded(::testing::_, ::testing::_))
+        .WillRepeatedly([](const std::string&, bool& loaded) {
+            loaded = false;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillRepeatedly([&](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([&](const string&, const string&,
+            const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
+            string& unpackedPath, std::string& configMetadata,
+            Exchange::IPackageHandler::ILockIterator*& appMetadata) {
+            lockId = 1;
+            unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
+            configMetadata = GetParam();
+            appMetadata = nullptr;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID, APPMANAGER_APP_VERSION))
+        .WillOnce(::testing::Return(Core::ERROR_NONE));
+    EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(APPMANAGER_APP_ID, APPMANAGER_APP_INTENT, APPMANAGER_APP_LAUNCHARGS));
+    const uint32_t signalled = notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged);
+    EXPECT_TRUE(signalled & AppManager_onAppLifecycleStateChanged);
+
+    drainWorkerPool();
+    mAppManagerImpl->Unregister(&notification);
+    releaseResources();
+}
+
+INSTANTIATE_TEST_SUITE_P(InvalidAppPath, AppManagerInvalidAppPathTest,
+    ::testing::Values(
+        R"({"capabilities":"wan-lan"})",
+        R"({"appPath":"","capabilities":"wan-lan"})",
+        R"({"appPath":123,"capabilities":"wan-lan"})"));
+
 /*
  * Test Case for GetCustomValuesWithAipathFile
  * Setting up AppManager Plugin with full resources

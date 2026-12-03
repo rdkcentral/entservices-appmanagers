@@ -1504,6 +1504,32 @@ uint32_t Test_AM_CreateOrUpdatePackageInfoValidData()
     return fixture.tr.failures;
 }
 
+uint32_t Test_AM_CreateOrUpdatePackageInfoInvalidAppPath()
+{
+    AppManagerTestFixture fixture(true, true);
+    const char* configs[] = {
+        R"({"capabilities":"wan-lan"})",
+        R"({"appPath":"","capabilities":"wan-lan"})",
+        R"({"appPath":123,"capabilities":"wan-lan"})",
+    };
+
+    for (const char* config : configs)
+    {
+        WPEFramework::Plugin::AppManagerTypes::PackageInfo pkg;
+        pkg.version = "1.0.0";
+        pkg.unpackedPath = "/tmp/data.img";
+        pkg.configMetadata = config;
+
+        const bool result = fixture.impl->createOrUpdatePackageInfoByAppId("com.test.invalidpath", pkg);
+        L0Test::ExpectTrue(fixture.tr, !result, config);
+        L0Test::ExpectTrue(fixture.tr,
+            !WPEFramework::Plugin::AppInfoManager::getInstance().exists("com.test.invalidpath"),
+            "Invalid appPath does not create an app entry");
+    }
+
+    return fixture.tr.failures;
+}
+
 // createOrUpdatePackageInfoByAppId(): an app that declares storage needs an unpackedPath.
 uint32_t Test_AM_CreateOrUpdatePackageInfoStorageCapability()
 {
