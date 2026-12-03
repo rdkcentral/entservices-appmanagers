@@ -140,7 +140,7 @@ namespace WPEFramework
 
                 private:
                     void lifecycleWorker();
-                    void sendAppReadyIfNeeded(const string& appId);
+                    void sendAppReady(const string& appId);
                     void processAppLifecycleStateChanged(const string& appId, const string& appInstanceId, const Exchange::ILifecycleManager::LifecycleState oldState, const Exchange::ILifecycleManager::LifecycleState newState, const string& navigationIntent);
                     void processAppStateChanged(const string& appId, Exchange::ILifecycleManager::LifecycleState state, const string& errorReason);
                     Core::hresult launchRequestedPackage(const string& appId, const string& intent, const string& launchArgs,std::string& runtimeConfigPayload);

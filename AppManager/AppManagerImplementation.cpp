@@ -1244,31 +1244,6 @@ static bool capabilityListHasToken(const std::string& serializedCapabilities, co
     return matches(entry);
 }
 
-bool AppManagerImplementation::HasFireboltCapability(const string& appId)
-{
-    const PackageInfo packageInfo = AppInfoManager::getInstance().getPackageInfo(appId);
-    Json::Value runtimeConfig;
-    Json::Reader reader;
-    if (packageInfo.configMetadata.empty() || !reader.parse(packageInfo.configMetadata, runtimeConfig) ||
-        !runtimeConfig.isObject() || !runtimeConfig.isMember("capabilities"))
-    {
-        return false;
-    }
-
-    const Json::Value& capabilities = runtimeConfig["capabilities"];
-    if (capabilities.isString())
-        return capabilityListHasToken(capabilities.asString(), "firebolt");
-    if (capabilities.isArray())
-    {
-        for (Json::ArrayIndex index = 0; index < capabilities.size(); ++index)
-        {
-            if (capabilities[index].isString() && capabilityListHasToken(capabilities[index].asString(), "firebolt"))
-                return true;
-        }
-    }
-    return false;
-}
-
 bool AppManagerImplementation::SupportsHibernation(const string& appId)
 {
     const PackageInfo packageInfo = AppInfoManager::getInstance().getPackageInfo(appId);

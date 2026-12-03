@@ -1158,18 +1158,11 @@ End:
             }
         }
 
-        /* Apps with the firebolt capability report readiness themselves, every other app is marked ready as soon as it is initializing. */
-        void LifecycleInterfaceConnector::sendAppReadyIfNeeded(const string& appId)
+        /* Every app, firebolt or not, is marked ready as soon as it is initializing. */
+        void LifecycleInterfaceConnector::sendAppReady(const string& appId)
         {
-            AppManagerImplementation* appManagerImplInstance = AppManagerImplementation::getInstance();
-            if ((nullptr == appManagerImplInstance) || appId.empty())
+            if (appId.empty())
             {
-                return;
-            }
-
-            if (appManagerImplInstance->HasFireboltCapability(appId))
-            {
-                LOGINFO("appId=%s has the firebolt capability and reports its own readiness, not sending AppReady", appId.c_str());
                 return;
             }
 
@@ -1192,7 +1185,7 @@ End:
             const Core::hresult status = lifecycleManagerState->AppReady(appId);
             if (Core::ERROR_NONE == status)
             {
-                LOGINFO("Sent AppReady to LifecycleManager for appId=%s as it has no firebolt capability", appId.c_str());
+                LOGINFO("Sent AppReady to LifecycleManager for appId=%s", appId.c_str());
             }
             else
             {
@@ -1218,7 +1211,7 @@ End:
             if ((Exchange::ILifecycleManager::LifecycleState::LOADING == oldState) &&
                 (Exchange::ILifecycleManager::LifecycleState::INITIALIZING == newState))
             {
-                sendAppReadyIfNeeded(appId);
+                sendAppReady(appId);
             }
 
             if(nullptr != appManagerImplInstance)
