@@ -5394,6 +5394,37 @@ TEST_F(AppLaunchErrorTest, DisplayFailureUsesAppErrorReasonAndInteractiveType)
         Exchange::IAppManager::APP_ERROR_CREATE_DISPLAY);
 }
 
+TEST_F(AppLaunchErrorTest, RejectedReplacementLockUsesRequestContextWithoutResettingRunningApp)
+{
+    const time_t runningActionTime = 12345;
+    Seed(Exchange::IAppManager::APP_STATE_UNLOADED, "running-intent",
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    AppInfoManager::getInstance().update(APPMANAGER_APP_ID, [&](AppInfo& app) {
+        app.setAppNewState(Exchange::IAppManager::APP_STATE_SUSPENDED);
+        app.setLaunchReachedActive(true);
+        app.setCompletionReported(true);
+        app.setCurrentActionTime(runningActionTime);
+    });
+    AppInfo requestContext;
+    ASSERT_TRUE(AppInfoManager::getInstance().get(APPMANAGER_APP_ID, requestContext));
+    requestContext.setLaunchTelemetryContext(Exchange::IAppManager::APP_STATE_SUSPENDED,
+        "replacement-intent", APPMANAGER_APP_VERSION);
+
+    ExpectLaunchError("SUSPENDED", "INTERACTIVE_APP",
+        Exchange::IAppManager::APP_ERROR_PACKAGE_LOCK, "replacement-intent");
+    AppManagerTelemetryReporting::getInstance().reportTelemetryErrorData(APPMANAGER_APP_ID,
+        Plugin::AppManagerImplementation::APP_ACTION_LAUNCH,
+        Plugin::AppManagerImplementation::ERROR_PACKAGE_LOCK, &requestContext);
+
+    AppInfo running;
+    ASSERT_TRUE(AppInfoManager::getInstance().get(APPMANAGER_APP_ID, running));
+    EXPECT_TRUE(running.hasLaunchReachedActive());
+    EXPECT_TRUE(running.isCompletionReported());
+    EXPECT_EQ("running-intent", running.getLaunchTelemetryIntent());
+    EXPECT_EQ(Plugin::AppManagerImplementation::APP_ACTION_LAUNCH, running.getCurrentAction());
+    EXPECT_EQ(runningActionTime, running.getCurrentActionTime());
+}
+
 TEST_F(AppLaunchErrorTest, PreloadFailuresAreNotPublishedAsAppLaunchErrors)
 {
     EXPECT_CALL(*telemetry, Record(::testing::_, ::testing::_, ::testing::_)).Times(0);

@@ -37,8 +37,11 @@ class AppManagerTelemetryReporting : public Utils::TelemetryReportingBase
         void reportTelemetryData(const std::string& appId, AppManagerImplementation::CurrentAction currentAction);
         void recordLaunchTime(const std::string& appId, int launchTimeMs);
         void reportTelemetryDataOnStateChange(const string& appId, const Exchange::ILifecycleManager::LifecycleState newState, const string& appInstanceId = "", bool unexpectedTermination = false);
-        void reportTelemetryErrorData(const std::string& appId, AppManagerImplementation::CurrentAction currentAction, AppManagerImplementation::CurrentActionError errorCode);
+        // launchContext, when given, supplies AppLaunchError context for a request not yet installed in AppInfoManager.
+        void reportTelemetryErrorData(const std::string& appId, AppManagerImplementation::CurrentAction currentAction, AppManagerImplementation::CurrentActionError errorCode,
+            const AppInfo* launchContext = nullptr);
         void reportAppLaunchErrorTelemetry(const std::string& appId, Exchange::IAppManager::AppErrorReason errorCode);
+        void reportAppLaunchErrorTelemetry(const std::string& appId, Exchange::IAppManager::AppErrorReason errorCode, const AppInfo& launchContext);
         void reportAppLaunchCompleteTelemetry(const std::string& appId);
         void reportAppPreloadCompleteTelemetry(const std::string& appId);
         void reportAppCloseCompleteTelemetry(const std::string& appId, AppManagerImplementation::CurrentAction currentAction);
@@ -48,6 +51,7 @@ class AppManagerTelemetryReporting : public Utils::TelemetryReportingBase
         void deinitialize();
 
     private /*methods*/:
+        void publishAppLaunchError(const std::string& appId, Exchange::IAppManager::AppErrorReason errorCode, const AppInfo* context);
         void reportAppCloseErrorTelemetry(const std::string& appId, AppManagerImplementation::CurrentAction currentAction, AppManagerImplementation::CurrentActionError errorCode);
         void publishEventDirect(const std::string& appId, const JsonObject& jsonParam, const char* marker, bool verboseOnly);
         AppManagerTelemetryReporting();

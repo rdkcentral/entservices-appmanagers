@@ -323,7 +323,8 @@ namespace Plugin
         }
     }
 
-    void AppManagerTelemetryReporting::reportTelemetryErrorData(const std::string& appId, AppManagerImplementation::CurrentAction currentAction, AppManagerImplementation::CurrentActionError errorCode)
+    void AppManagerTelemetryReporting::reportTelemetryErrorData(const std::string& appId, AppManagerImplementation::CurrentAction currentAction, AppManagerImplementation::CurrentActionError errorCode,
+        const AppInfo* launchContext)
     {
         if (!Utils::isTelemetryMetricsEnabled()) {
             return;
@@ -333,7 +334,11 @@ namespace Plugin
 
         if ((AppManagerImplementation::APP_ACTION_LAUNCH == currentAction) ||
             (AppManagerImplementation::APP_ACTION_RESUME == currentAction)) {
-            reportAppLaunchErrorTelemetry(appId, mapLaunchError(errorCode));
+            if (nullptr != launchContext) {
+                reportAppLaunchErrorTelemetry(appId, mapLaunchError(errorCode), *launchContext);
+            } else {
+                reportAppLaunchErrorTelemetry(appId, mapLaunchError(errorCode));
+            }
             return;
         }
 
@@ -391,6 +396,28 @@ namespace Plugin
 
         AppInfo snapshot;
         const bool found = AppInfoManager::getInstance().get(appId, snapshot);
+        publishAppLaunchError(appId, errorCode, found ? &snapshot : nullptr);
+    }
+
+    void AppManagerTelemetryReporting::reportAppLaunchErrorTelemetry(
+        const std::string& appId, Exchange::IAppManager::AppErrorReason errorCode, const AppInfo& launchContext)
+    {
+        if (!Utils::isTelemetryMetricsEnabled()) {
+            return;
+        }
+        if (appId.empty()) {
+            LOGWARN("AppLaunchError telemetry skipped: appId is empty");
+            return;
+        }
+        publishAppLaunchError(appId, errorCode, &launchContext);
+    }
+
+    void AppManagerTelemetryReporting::publishAppLaunchError(
+        const std::string& appId, Exchange::IAppManager::AppErrorReason errorCode, const AppInfo* context)
+    {
+        const bool found = (nullptr != context);
+        const AppInfo emptyContext;
+        const AppInfo& snapshot = found ? *context : emptyContext;
         const AppManagerTypes::PackageInfo packageInfo = found
             ? snapshot.getPackageInfo() : AppManagerTypes::PackageInfo{};
         const std::string appVersion = found && !snapshot.getLaunchTelemetryVersion().empty()
