@@ -737,7 +737,7 @@ Json::Value translateRALFNWCfgObjToDobbyNWCfgObj(const Json::Value& ralfNWCfgObj
                 rule[ralf::PROTOCOL] = protocol;
                 appendIfUnique(containerToHost, rule);
             }
-            else // Container consumes from other containers.
+            else // Container consumes from other containers & may be from Host.
             {
                 Json::Value rule(Json::objectValue);
                 rule[DIRECTION] = DIRECTION_OUT;
@@ -745,6 +745,10 @@ Json::Value translateRALFNWCfgObjToDobbyNWCfgObj(const Json::Value& ralfNWCfgObj
                 rule[ralf::PROTOCOL] = protocol;
                 rule[LOCALHOST_MASQUERADE] = true;
                 appendIfUnique(interContainer, rule); // Dobby interContainer
+                Json::Value hostrule(Json::objectValue);
+                hostrule[ralf::PORT] = port;
+                hostrule[ralf::PROTOCOL] = protocol;
+                appendIfUnique(containerToHost, hostrule);
             }
         }
     };
