@@ -308,6 +308,12 @@ public:
         return WPEFramework::Core::ERROR_GENERAL;
     }
 
+    WPEFramework::Core::hresult HasRequiredRuntime(const string&, const string&, bool& runtimeInstalled) override
+    {
+        runtimeInstalled = true;
+        return WPEFramework::Core::ERROR_NONE;
+    }
+
     WPEFramework::Core::hresult Install(const string& packageId,
                                          const string& version,
                                          IKeyValueIterator* const& additionalMetadata,

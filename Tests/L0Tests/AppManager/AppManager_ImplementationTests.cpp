@@ -2567,6 +2567,44 @@ uint32_t Test_AM_LaunchAppNotInstalled()
     return tr.failures;
 }
 
+uint32_t Test_AM_LaunchAppMissingRuntime()
+{
+    L0Test::TestResult tr;
+    auto* installer = new L0Test::MockPackageInstaller();
+    WPEFramework::Exchange::IPackageInstaller::Package package;
+    package.packageId = "app.runtime.missing";
+    package.version = "1.0";
+    package.state = WPEFramework::Exchange::IPackageInstaller::InstallState::INSTALLED;
+    installer->installedPackages.push_back(package);
+    installer->runtimeHandler = [](const std::string& packageId, const std::string& version, bool& runtimeInstalled) {
+        runtimeInstalled = false;
+        return ("app.runtime.missing" == packageId && "1.0" == version)
+            ? WPEFramework::Core::ERROR_NONE
+            : WPEFramework::Core::ERROR_GENERAL;
+    };
+
+    L0Test::AppManagerServiceMock::Config cfg = CreateFullServiceConfig();
+    auto* packageHandler = static_cast<L0Test::MockPackageHandler*>(cfg.packageHandler);
+    delete static_cast<L0Test::MockPackageInstaller*>(cfg.installer);
+    cfg.installer = installer;
+    L0Test::AppManagerServiceMock service(cfg);
+
+    auto* impl = CreateImpl();
+    impl->Configure(&service);
+
+    const auto result = impl->LaunchApp("app.runtime.missing", "defaultIntent", "");
+    L0Test::ExpectEqU32(tr, result, WPEFramework::Core::ERROR_GENERAL,
+        "LaunchApp() returns ERROR_GENERAL when a required runtime is missing");
+    L0Test::ExpectEqU32(tr, installer->hasRequiredRuntimeCount, 1u,
+        "LaunchApp() checks the required runtime before enqueueing");
+    L0Test::ExpectEqU32(tr, packageHandler->lockCount, 0u,
+        "LaunchApp() does not queue a launch when the required runtime is missing");
+
+    impl->Release();
+    WPEFramework::Plugin::AppInfoManager::getInstance().clear();
+    return tr.failures;
+}
+
 uint32_t Test_AM_LaunchAppFetchFails()
 {
     L0Test::TestResult tr;

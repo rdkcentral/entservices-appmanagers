@@ -275,6 +275,7 @@ public:
     using Package = WPEFramework::Exchange::IPackageInstaller::Package;
     using ListHandler = std::function<WPEFramework::Core::hresult(IPackageIterator*&)>;
     using ConfigHandler = std::function<WPEFramework::Core::hresult(const string&, string&, string&, std::string&)>;
+    using RuntimeHandler = std::function<WPEFramework::Core::hresult(const string&, const string&, bool&)>;
 
     MockPackageInstaller()
         : _refCount(1)
@@ -337,6 +338,16 @@ public:
         return (nullptr != packages) ? WPEFramework::Core::ERROR_NONE : WPEFramework::Core::ERROR_GENERAL;
     }
 
+    WPEFramework::Core::hresult HasRequiredRuntime(const string& packageId, const string& version, bool& runtimeInstalled) override
+    {
+        hasRequiredRuntimeCount++;
+        if (runtimeHandler) {
+            return runtimeHandler(packageId, version, runtimeInstalled);
+        }
+        runtimeInstalled = true;
+        return WPEFramework::Core::ERROR_NONE;
+    }
+
     WPEFramework::Core::hresult Config(const string&, const string&, std::string&) override
     {
         return WPEFramework::Core::ERROR_NONE;
@@ -360,9 +371,11 @@ public:
     std::atomic<uint32_t> registerCount { 0 };
     std::atomic<uint32_t> unregisterCount { 0 };
     std::atomic<uint32_t> listPackagesCount { 0 };
+    std::atomic<uint32_t> hasRequiredRuntimeCount { 0 };
     std::atomic<uint32_t> getConfigCount { 0 };
     std::vector<Package> installedPackages;
     ListHandler listHandler;
+    RuntimeHandler runtimeHandler;
     ConfigHandler configHandler;
 };
 

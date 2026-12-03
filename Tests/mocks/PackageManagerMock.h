@@ -49,6 +49,7 @@ public:
     MOCK_METHOD(WPEFramework::Core::hresult, Install, (const string &packageId, const string &version, WPEFramework::Exchange::IPackageInstaller::IKeyValueIterator* const& additionalMetadata, const string &fileLocator, FailReason &failReason /* @out */), (override));
     MOCK_METHOD(WPEFramework::Core::hresult, Uninstall, (const string &packageId, string &errorReason), (override));
     MOCK_METHOD(WPEFramework::Core::hresult, ListPackages, (WPEFramework::Exchange::IPackageInstaller::IPackageIterator*& packages), (override));
+    MOCK_METHOD(WPEFramework::Core::hresult, HasRequiredRuntime, (const string &packageId, const string &version, bool &runtimeInstalled), (override));
     MOCK_METHOD(WPEFramework::Core::hresult, Config, (const string &packageId, const string &version, std::string &configMetadata), (override));
     MOCK_METHOD(WPEFramework::Core::hresult, PackageState, (const string &packageId, const string &version, WPEFramework::Exchange::IPackageInstaller::InstallState &state), (override));
     MOCK_METHOD(WPEFramework::Core::hresult, GetConfigForPackage, (const string &fileLocator, string& id, string &version, std::string &config), (override));
