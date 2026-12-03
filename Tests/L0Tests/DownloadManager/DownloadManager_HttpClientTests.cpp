@@ -38,7 +38,9 @@
 #include <iostream>
 #include <string>
 #include <unistd.h>
-
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <thread>
 #include <core/core.h>
 
 #include "DownloadManagerHttpClient.h"
@@ -267,5 +269,96 @@ uint32_t Test_HttpClient_RejectsFileUrlReturnsHttpError()
     L0Test::ExpectTrue(tr,
         status == DownloadManagerHttpClient::Status::HttpError,
         "downloadFile() rejects file:// source URL with HttpError");
+    return tr.failures;
+}
+
+uint32_t Test_HttpClient_WriteErrorCausesDiskError()
+{
+    L0Test::TestResult tr;
+
+    const int serverFd = socket(AF_INET, SOCK_STREAM, 0);
+    if (0 > serverFd)
+    {
+        L0Test::ExpectTrue(
+            tr, false, "Failed to create local HTTP server socket");
+        return tr.failures;
+    }
+
+    sockaddr_in serverAddress = {};
+    serverAddress.sin_family = AF_INET;
+    serverAddress.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    serverAddress.sin_port = htons(0);
+
+    if (0 != bind(
+            serverFd,
+            reinterpret_cast<sockaddr*>(&serverAddress),
+            sizeof(serverAddress)))
+    {
+        close(serverFd);
+        L0Test::ExpectTrue(
+            tr, false, "Failed to bind local HTTP server socket");
+        return tr.failures;
+    }
+
+    if (0 != listen(serverFd, 1))
+    {
+        close(serverFd);
+        L0Test::ExpectTrue(
+            tr, false, "Failed to listen on local HTTP server socket");
+        return tr.failures;
+    }
+
+    socklen_t addressLength = sizeof(serverAddress);
+    if (0 != getsockname(
+            serverFd,
+            reinterpret_cast<sockaddr*>(&serverAddress),
+            &addressLength))
+    {
+        close(serverFd);
+        L0Test::ExpectTrue(
+            tr, false, "Failed to retrieve local HTTP server port");
+        return tr.failures;
+    }
+
+    std::thread serverThread([serverFd]() {
+        const int connectionFd = accept(serverFd, nullptr, nullptr);
+
+        if (0 <= connectionFd)
+        {
+            char request[1024] = {};
+            (void)recv(connectionFd, request, sizeof(request), 0);
+
+            static const char response[] =
+                "HTTP/1.1 200 OK\r\n"
+                "Content-Length: 16\r\n"
+                "Connection: close\r\n"
+                "\r\n"
+                "0123456789ABCDEF";
+
+            (void)send(
+                connectionFd,
+                response,
+                sizeof(response) - 1u,
+                MSG_NOSIGNAL);
+
+            close(connectionFd);
+        }
+    });
+
+    const uint16_t port = ntohs(serverAddress.sin_port);
+    const std::string url =
+        "http://127.0.0.1:" + std::to_string(port) + "/write-error";
+
+    DownloadManagerHttpClient client;
+    const auto status = client.downloadFile(url, "/dev/full", 0u);
+
+    serverThread.join();
+    close(serverFd);
+
+    L0Test::ExpectTrue(
+        tr,
+        DownloadManagerHttpClient::Status::DiskError == status,
+        "downloadFile() maps CURLE_WRITE_ERROR to DiskError");
+
     return tr.failures;
 }

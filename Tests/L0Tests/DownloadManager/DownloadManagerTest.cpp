@@ -117,6 +117,7 @@ extern uint32_t Test_HttpClient_SetRateLimitDoesNotCrash();
 extern uint32_t Test_HttpClient_GetProgressReturnsZeroInitially();
 extern uint32_t Test_HttpClient_GetStatusCodeReturnsZeroInitially();
 extern uint32_t Test_HttpClient_RejectsFileUrlReturnsHttpError();
+extern uint32_t Test_HttpClient_WriteErrorCausesDiskError();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DownloadManager_TelemetryTests.cpp  (Telemetry tests)
@@ -252,6 +253,7 @@ int main()
     RUN_TEST(Test_HttpClient_GetProgressReturnsZeroInitially);
     RUN_TEST(Test_HttpClient_GetStatusCodeReturnsZeroInitially);
     RUN_TEST(Test_HttpClient_RejectsFileUrlReturnsHttpError);
+    RUN_TEST(Test_HttpClient_WriteErrorCausesDiskError);
 
     // ── Telemetry tests (DownloadManagerTelemetryReporting.cpp / .h) ────────
     std::cout << "\n-- Telemetry --" << std::endl;
