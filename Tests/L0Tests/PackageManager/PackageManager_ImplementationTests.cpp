@@ -250,62 +250,6 @@ uint32_t Test_PM_Impl_ListPackagesAndPackageStateForDummyData()
     return tr.failures;
 }
 
-uint32_t Test_PM_Impl_HasRequiredRuntime()
-{
-    L0Test::TestResult tr;
-    ImplFixture fx;
-    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
-
-    bool runtimeInstalled = false;
-    L0Test::ExpectEqU32(tr,
-        fx.impl->HasRequiredRuntime("YouTube", "100.1.24", runtimeInstalled),
-        ERROR_NONE,
-        "HasRequiredRuntime() succeeds for a package without a declared runtime");
-    L0Test::ExpectTrue(tr, runtimeInstalled,
-        "HasRequiredRuntime() accepts packages without a runtime requirement");
-
-    WPEFramework::Exchange::IPackageInstaller::FailReason failReason =
-        WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
-    L0Test::ExpectEqU32(tr,
-        fx.impl->Install("CobaltApp", "1.0", nullptr, "/tmp/cobalt-app.pkg", failReason),
-        ERROR_NONE,
-        "Cobalt app installs");
-
-    runtimeInstalled = true;
-    L0Test::ExpectEqU32(tr,
-        fx.impl->HasRequiredRuntime("CobaltApp", "1.0", runtimeInstalled),
-        ERROR_NONE,
-        "HasRequiredRuntime() evaluates an app with a Cobalt runtime requirement");
-    L0Test::ExpectTrue(tr, !runtimeInstalled,
-        "HasRequiredRuntime() reports a missing runtime");
-
-    L0Test::ExpectEqU32(tr,
-        fx.impl->Install("CobaltRuntime", "2.0", nullptr, "/tmp/cobalt-runtime.pkg", failReason),
-        ERROR_NONE,
-        "Cobalt runtime installs");
-    runtimeInstalled = false;
-    L0Test::ExpectEqU32(tr,
-        fx.impl->HasRequiredRuntime("CobaltApp", "1.0", runtimeInstalled),
-        ERROR_NONE,
-        "HasRequiredRuntime() rechecks after runtime installation");
-    L0Test::ExpectTrue(tr, runtimeInstalled,
-        "HasRequiredRuntime() reports the installed matching runtime");
-
-    L0Test::ExpectEqU32(tr,
-        fx.impl->Install("LunaApp", "1.0", nullptr, "/tmp/luna-app.pkg", failReason),
-        ERROR_NONE,
-        "Luna app installs");
-    runtimeInstalled = true;
-    L0Test::ExpectEqU32(tr,
-        fx.impl->HasRequiredRuntime("LunaApp", "1.0", runtimeInstalled),
-        ERROR_NONE,
-        "HasRequiredRuntime() evaluates a different runtime requirement");
-    L0Test::ExpectTrue(tr, !runtimeInstalled,
-        "HasRequiredRuntime() does not mistake a different runtime for the required one");
-
-    return tr.failures;
-}
-
 uint32_t Test_PM_Impl_SystemApplicationClassification()
 {
     L0Test::TestResult tr;

@@ -147,13 +147,6 @@ namespace packagemanager
             configMetadata.runtimeType = "";
             configMetadata.mimeType = "application/vnd.rdk-app.dac.native";
                 configMetadata.md5Hash = "dummy-md5-" + packageId + "-" + version;
-            if ("CobaltApp" == packageId) {
-                configMetadata.mimeType = "application/cobalt";
-            } else if ("CobaltRuntime" == packageId) {
-                configMetadata.mimeType = "runtime/cobalt";
-            } else if ("LunaApp" == packageId) {
-                configMetadata.mimeType = "application/luna";
-            }
             return SUCCESS;
         }
         virtual Result Uninstall(const std::string &packageId) { return SUCCESS; }

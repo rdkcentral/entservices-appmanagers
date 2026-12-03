@@ -222,8 +222,6 @@ Core::hresult Install(const string& packageId, const string& version,
                       const string& fileLocator, FailReason& failReason);
 Core::hresult Uninstall(const string& packageId, string& errorReason);
 Core::hresult ListPackages(IPackageIterator*& packages);
-Core::hresult HasRequiredRuntime(const string& packageId, const string& version,
-                                 bool& runtimeInstalled);
 Core::hresult Config(const string& packageId, const string& version,
                      string& runtimeConfigPayload);
 Core::hresult PackageState(const string& packageId, const string& version,
@@ -319,8 +317,6 @@ interface IPackageInstaller {
                     FailReason& failReason);
     hresult Uninstall(const string& packageId, string& errorReason);
     hresult ListPackages(IPackageIterator*& packages);
-    hresult HasRequiredRuntime(const string& packageId, const string& version,
-                               bool& runtimeInstalled);
     hresult Config(const string& packageId, const string& version,
                    string& runtimeConfigPayload);
     hresult PackageState(const string& packageId, const string& version,

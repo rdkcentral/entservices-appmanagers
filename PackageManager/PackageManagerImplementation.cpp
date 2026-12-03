@@ -707,75 +707,6 @@ namespace Plugin {
         return result;
     }
 
-    Core::hresult PackageManagerImplementation::HasRequiredRuntime(
-        const string& packageId, const string& version, bool& runtimeInstalled)
-    {
-        runtimeInstalled = false;
-        CHECK_CACHE()
-
-        if (packageId.empty() || version.empty()) {
-            LOGERR("HasRequiredRuntime called with an empty package id or version");
-            return Core::ERROR_INVALID_PARAMETER;
-        }
-
-        std::lock_guard<std::recursive_mutex> lock(mtxState);
-        const auto appIt = mState.find({ packageId, version });
-        if (appIt == mState.end() ||
-            (appIt->second.installState != InstallState::INSTALLED &&
-             appIt->second.installState != InstallState::UNINSTALL_BLOCKED)) {
-            LOGERR("Package %s:%s is not available for runtime dependency checking",
-                packageId.c_str(), version.c_str());
-            return Core::ERROR_GENERAL;
-        }
-
-        const State& appState = appIt->second;
-        if ("runtime" == appState.packageType || "system" == appState.packageType ||
-            "application/system" == appState.mimeType || "application/html" == appState.mimeType) {
-            runtimeInstalled = true;
-            return Core::ERROR_NONE;
-        }
-
-        string runtimeType = appState.runtimeType;
-        if (runtimeType.empty() && (0 == appState.mimeType.compare(0, 12, "application/"))) {
-            runtimeType = appState.mimeType.substr(12);
-        } else if (0 == runtimeType.compare(0, 12, "application/")) {
-            runtimeType.erase(0, 12);
-        } else if (0 == runtimeType.compare(0, 8, "runtime/")) {
-            runtimeType.erase(0, 8);
-        }
-
-        const bool validRuntimeType = !runtimeType.empty() &&
-            std::all_of(runtimeType.begin(), runtimeType.end(), [](const char character) {
-                return ('a' <= character) && (character <= 'z');
-            });
-        if (!validRuntimeType) {
-            runtimeInstalled = true;
-            return Core::ERROR_NONE;
-        }
-
-        if ("html" == runtimeType) {
-            runtimeInstalled = true;
-            return Core::ERROR_NONE;
-        }
-
-        const string requiredMimeType = "runtime/" + runtimeType;
-        for (const auto& [key, state] : mState) {
-            const bool installed = (state.installState == InstallState::INSTALLED) ||
-                (state.installState == InstallState::UNINSTALL_BLOCKED);
-            if (installed && ("runtime" == state.packageType) &&
-                ((requiredMimeType == state.mimeType) || (runtimeType == state.runtimeType))) {
-                runtimeInstalled = true;
-                break;
-            }
-        }
-
-        if (!runtimeInstalled) {
-            LOGWARN("Required runtime %s for package %s:%s is not installed",
-                requiredMimeType.c_str(), packageId.c_str(), version.c_str());
-        }
-        return Core::ERROR_NONE;
-    }
-
     Core::hresult PackageManagerImplementation::Config(const string &packageId, const string &version, string& runtimeConfigPayload)
     {
         CHECK_CACHE()
@@ -1348,7 +1279,6 @@ namespace Plugin {
             state.digest = config.md5Hash;
             state.installState = InstallState::INSTALLED;
             state.runtimeType = config.runtimeType;
-            state.mimeType = config.mimeType;
             if (config.mimeType.find("runtime") == 0)
             {
                 state.packageType = "runtime";
@@ -1518,7 +1448,6 @@ namespace Plugin {
                 }
                 state.digest = config.md5Hash;
                 state.runtimeType = config.runtimeType;
-                state.mimeType = config.mimeType;
                 if (config.mimeType.find("runtime") == 0)
                 {
                     state.packageType = "runtime";

@@ -74,7 +74,6 @@ class PackageManagerImplementation
             string digest;
             string gatewayMetadataPath;
             string unpackedPath;
-            string mimeType;
             FailReason failReason = Exchange::IPackageInstaller::FailReason::NONE;
             std::list<Exchange::IPackageHandler::AdditionalLock> additionalLocks;
             string runtimeType;                             // blank for runtime package
@@ -179,7 +178,6 @@ class PackageManagerImplementation
         Core::hresult Install(const string &packageId, const string &version, IPackageInstaller::IKeyValueIterator* const& additionalMetadata, const string &fileLocator, Exchange::IPackageInstaller::FailReason &failReason) override;
         Core::hresult Uninstall(const string &packageId, string &errorReason ) override;
         Core::hresult ListPackages(Exchange::IPackageInstaller::IPackageIterator*& packages);
-        Core::hresult HasRequiredRuntime(const string& packageId, const string& version, bool& runtimeInstalled) override;
         Core::hresult Config(const string &packageId, const string &version, string& configMetadata) override;
         Core::hresult PackageState(const string &packageId, const string &version, Exchange::IPackageInstaller::InstallState &state) override;
         Core::hresult GetConfigForPackage(const string &fileLocator, string& id, string &version, string& config) override;

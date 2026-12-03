@@ -1597,8 +1597,6 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
     time_t launchStartTime = appManagerTelemetryReporting.getCurrentTimestampMs();
     LOGINFO("appId=%s intentSize=%zu launchArgsSize=%zu", appId.c_str(), intent.size(), launchArgs.size());
     bool installed = false;
-    bool runtimeInstalled = false;
-    Core::hresult runtimeStatus = Core::ERROR_NONE;
     PackageInfo packageData;
     mAdminLock.Lock();
     if (appId.empty())
@@ -1617,9 +1615,6 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
         if (result == Core::ERROR_NONE)
         {
             checkInstallDetails(appId, installed, packageData.version, packageList);
-            if (installed && !packageData.version.empty() && (nullptr != mPackageManagerInstallerObject)) {
-                runtimeStatus = mPackageManagerInstallerObject->HasRequiredRuntime(appId, packageData.version, runtimeInstalled);
-            }
         }
     }
 
@@ -1639,14 +1634,6 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
     }
     else if (packageData.version.empty()) {
         LOGERR("Installed package version is empty for app %s.", appId.c_str());
-        status = Core::ERROR_GENERAL;
-    }
-    else if (Core::ERROR_NONE != runtimeStatus) {
-        LOGERR("Failed to check the required runtime for app %s: status=%d", appId.c_str(), runtimeStatus);
-        status = Core::ERROR_GENERAL;
-    }
-    else if (!runtimeInstalled) {
-        LOGERR("A required runtime is not installed for app %s.", appId.c_str());
         status = Core::ERROR_GENERAL;
     }
     else if (nullptr != mLifecycleInterfaceConnector) {
