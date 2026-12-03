@@ -123,6 +123,17 @@ uint32_t Test_NetworkConfigurationHelper_UpdateNetworkConfigurationNode_MapsAndD
                             "Imported maps to direction out");
     }
 
+    const Json::Value& importedContainerToHost = networkingData[PORT_FORWARDING][CONTAINER_TO_HOST];
+    L0Test::ExpectTrue(tr, importedContainerToHost.isArray() && 1u == importedContainerToHost.size(),
+                       "Imported also maps to one containerToHost rule");
+    if (importedContainerToHost.isArray() && 1u == importedContainerToHost.size())
+    {
+        L0Test::ExpectEqU32(tr, importedContainerToHost[0][ralf::PORT].asUInt(), 5002u,
+                            "Imported containerToHost rule port is preserved");
+        L0Test::ExpectEqStr(tr, importedContainerToHost[0][ralf::PROTOCOL].asString(), "tcp",
+                            "Imported containerToHost rule protocol is preserved");
+    }
+
     return tr.failures;
 }
 
@@ -911,15 +922,17 @@ uint32_t Test_NetworkConfigurationHelper_UpdateNetworkConfigurationNode_Imported
     const Json::Value& networkingData = ociConfigRootNode[ralf::RDKPLUGINS][ralf::NETWORKING][ralf::DATA];
 
     const Json::Value& containerToHost = networkingData[PORT_FORWARDING][CONTAINER_TO_HOST];
-    L0Test::ExpectTrue(tr, containerToHost.isArray() && 1u == containerToHost.size(),
-                       "Only host-marked imported endpoint is translated to containerToHost");
-    if (containerToHost.isArray() && 1u == containerToHost.size())
+    L0Test::ExpectTrue(tr, containerToHost.isArray() && 2u == containerToHost.size(),
+                       "Plain imported and host-marked imported both translate to containerToHost");
+    if (containerToHost.isArray() && 2u == containerToHost.size())
     {
-        L0Test::ExpectEqU32(tr, containerToHost[0][ralf::PORT].asUInt(), 9998u,
+        L0Test::ExpectEqU32(tr, containerToHost[0][ralf::PORT].asUInt(), 5002u,
+                            "Plain imported endpoint port is also routed to containerToHost");
+        L0Test::ExpectEqU32(tr, containerToHost[1][ralf::PORT].asUInt(), 9998u,
                             "Host-marked imported endpoint port is routed to containerToHost");
-        L0Test::ExpectEqStr(tr, containerToHost[0][ralf::PROTOCOL].asString(), "tcp",
+        L0Test::ExpectEqStr(tr, containerToHost[1][ralf::PROTOCOL].asString(), "tcp",
                             "Host-marked imported endpoint protocol is preserved");
-        L0Test::ExpectTrue(tr, !containerToHost[0].isMember(HOST_ENDPOINT_MARKER),
+        L0Test::ExpectTrue(tr, !containerToHost[1].isMember(HOST_ENDPOINT_MARKER),
                            "Internal host endpoint marker is not emitted in Dobby output rules");
     }
 
