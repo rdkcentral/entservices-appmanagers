@@ -1,6 +1,6 @@
 ## 1. Discovery
 
-- [ ] 1.1 Confirm how RALF metadata exposes dependencies, constraints and package types; resolve design open questions.
+- [x] 1.1 Confirm how RALF metadata exposes dependencies, constraints and package types; resolve design open questions.
 - [ ] 1.2 Implement transitive, deduplicated discovery with cycle detection in `libpackage-sky/RALF/PackageImpl.cpp`; acceptance: root excluded, no partial results on failure. Depends on 1.1.
 - [ ] 1.3 Resolve version constraints to concrete installed versions using RALF lock rules. Depends on 1.2.
 
