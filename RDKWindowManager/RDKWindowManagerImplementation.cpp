@@ -94,7 +94,7 @@ static std::thread shellThread;
 static std::deque<std::shared_ptr<CreateDisplayRequest>> gCreateDisplayRequests;
 static bool gNeedsScreenshot = false;
 static uint8_t* gScreenshotData = nullptr;
-static uint32_t gScreenshotSize = 0;
+static uint64_t gScreenshotSize = 0;
 static std::string gScreenshotImageData;
 
 CreateDisplayRequest::CreateDisplayRequest(std::string client, std::string displayName, uint32_t displayWidth, uint32_t displayHeight, bool virtualDisplayEnabled,
@@ -2322,7 +2322,7 @@ void RDKWindowManagerImplementation::notifyScreenshotComplete(bool success)
     std::string imageData;
     {
         std::lock_guard<std::mutex> lock(gRdkWindowManagerMutex);
-        imageData = gScreenshotImageData;
+        imageData.swap(gScreenshotImageData);
     }
 
     LOGINFO("Screenshot capture %s, imageData size: %zu bytes", success ? "succeeded" : "failed", imageData.length());
@@ -2331,6 +2331,8 @@ void RDKWindowManagerImplementation::notifyScreenshotComplete(bool success)
     {
         notification->OnScreenshotComplete(success, imageData);
     }
+
+    std::string().swap(imageData);
 }
 
 /**
