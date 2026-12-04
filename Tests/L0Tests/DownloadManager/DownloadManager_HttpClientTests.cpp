@@ -324,7 +324,7 @@ uint32_t Test_HttpClient_WriteErrorCausesDiskError()
         return tr.failures;
     }
 
-    std::thread serverThread( {
+    std::thread serverThread([serverFd] {
         const int connectionFd = accept(serverFd, nullptr, nullptr);
 
         if (0 <= connectionFd)
@@ -341,7 +341,7 @@ uint32_t Test_HttpClient_WriteErrorCausesDiskError()
             static const char responseBody[64u * 1024u] = {};
 
             const auto sendAll =
-                const char* data, const size_t size {
+                [connectionFd](const char* data, const size_t size) {
                     size_t totalSent = 0u;
 
                     while (totalSent < size)
