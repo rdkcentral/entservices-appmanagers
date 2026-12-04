@@ -1,31 +1,25 @@
 ## Why
 
-`validate-widget-package-dependencies` made `LaunchApp` verify that an app's package dependencies are installed, but only for widget packages. The RALF provider in libpackage-sky currently logs a warning and returns an empty dependency list, so RALF launches get no preflight validation.
+`validate-widget-package-dependencies` made `LaunchApp` verify that an app's required runtime is installed, but RALF package metadata is rejected by the PackageDatabase-backed libpackage provider before the existing runtime lookup. As a result, RALF launches do not get the same runtime-availability preflight.
 
 ## What Changes
 
-- Implement `IPackageImpl::PackagesRequired` in the RALF provider (`libpackage-sky/RALF/PackageImpl.cpp`) by reading dependencies from RALF package metadata.
-- Resolve transitive dependencies, deduplicate them, and detect cycles.
-- Add version-constraint matching so a dependency is satisfied by an installed version within its declared range, not only an exact version.
-- Map RALF package types (layers, runtimes) to the dependency model used by the PackageManager wrapper.
-- Define behavior when widget and RALF backends are both present.
-- Add RALF cases to `IPackageImplDummy`, PackageManager L0 tests and AppManager L0 tests.
+- Let RALF application metadata use the existing `PackageDatabase::findRuntime` lookup.
+- Return the exact installed runtime package ID/version, or fail when a required runtime is unavailable.
+- Preserve existing no-runtime cases for runtime packages, system applications, and built-in runtimes.
+- Keep preflight read-only; do not invoke package locking or mounting.
 
 ## Capabilities
 
 ### New Capabilities
-- `ralf-package-dependencies`: dependency discovery and constraint validation for RALF packages during `LaunchApp` preflight.
-
-### Modified Capabilities
-- `widget-package-dependencies`: the wrapper and `LaunchApp` loop change from exact-version matching to constraint-aware matching and support multiple dependencies.
+- `ralf-package-dependencies`: runtime availability validation for RALF packages during `LaunchApp` preflight.
 
 ## Impact
 
-- libpackage-sky `RALF/PackageImpl.*`.
-- `PackageManager/PackageManagerImplementation.cpp` wrapper and `AppManager/AppManagerImplementation.cpp` preflight.
-- L0 mocks and tests.
-- Possible interface change if constraints must be returned to callers; this would require a coordinated ABI rebuild.
+- `libpackage-sky/PackageImpl.cpp` runtime lookup.
+- libpackage-sky README and this change's specification.
+- Existing PackageManager wrapper and AppManager `LaunchApp` preflight; no interface changes are needed.
 
 ## Out of Scope
 
-Package installation, `PreloadApp` behavior, and replacing lock-time validation.
+Transitive RALF manifest-layer discovery and constraint resolution during preflight, package installation, `PreloadApp` behavior, and changes to lock-time validation.
