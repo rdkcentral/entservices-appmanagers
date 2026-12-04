@@ -1295,16 +1295,16 @@ static bool hasStorageCapability(const std::string& capabilities)
             token += capabilities[i];
             escaped = false;
         }
-        else if (!atEnd && capabilities[i] == '\\')
+        else if (!atEnd && '\\' == capabilities[i])
         {
             escaped = true;
         }
-        else if (atEnd || capabilities[i] == ',')
+        else if (atEnd || ',' == capabilities[i])
         {
             std::string name = token.substr(0, token.find('='));
             std::transform(name.begin(), name.end(), name.begin(),
                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (name == "storage" || name == "private-storage")
+            if ("storage" == name || "private-storage" == name)
             {
                 return true;
             }
