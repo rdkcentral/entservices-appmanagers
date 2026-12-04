@@ -1,17 +1,17 @@
 ## 1. Discovery
 
-- [x] 1.1 Confirm how RALF metadata exposes dependencies, constraints and package types; resolve design open questions.
-- [ ] 1.2 Implement transitive, deduplicated discovery with cycle detection in `libpackage-sky/RALF/PackageImpl.cpp`; acceptance: root excluded, no partial results on failure. Depends on 1.1.
-- [ ] 1.3 Resolve version constraints to concrete installed versions using RALF lock rules. Depends on 1.2.
+- [x] 1.1 Confirm how RALF metadata exposes runtime types and how `PackageDatabase` resolves installed runtimes.
+- [x] 1.2 Route RALF app metadata through the existing runtime lookup and return the exact installed runtime ID/version; missing required runtime returns `FAILED`.
+- [x] 1.3 Preserve existing no-runtime behavior for runtime packages, system apps, and built-in runtimes.
 
 ## 2. Integration
 
-- [ ] 2.1 Decide and implement backend selection when widget and RALF are both present. Depends on 1.1.
-- [ ] 2.2 Verify the PackageManager wrapper and `LaunchApp` loop handle multiple dependencies and RALF package types. Depends on 1.3.
+- [x] 2.1 Use the registered runtime metadata to resolve the required runtime independently of whether the app package is RALF or widget.
+- [x] 2.2 Confirm the PackageManager wrapper checks the exact runtime state and `LaunchApp` rejects failures before queuing the launch.
 
 ## 3. Tests and docs
 
-- [ ] 3.1 Add RALF cases to `IPackageImplDummy` and PackageManager L0 tests: transitive, constraint hit/miss, cycle, missing dependency. Depends on 1.3.
-- [ ] 3.2 Add AppManager L0 launch-rejection cases for RALF dependencies. Depends on 2.2.
-- [ ] 3.3 Replace the "RALF returns empty list" notes in module docs, specs and libpackage-sky README. Depends on 1.3.
-- [ ] 3.4 Build and run L0/L1 in a Linux/Thunder environment with `RALF_PACKAGE_SUPPORT` and `USE_LIBPACKAGE_RALF` enabled. Depends on 3.1, 3.2.
+- [ ] 3.1 Add focused PackageManager L0 cases for a RALF runtime present and missing.
+- [ ] 3.2 Add an AppManager L0 launch-rejection case for a missing RALF runtime. Depends on 2.2.
+- [x] 3.3 Document runtime-only preflight and retain transitive RALF manifest dependency handling in the lock path.
+- [ ] 3.4 Build and validate in a Linux/Thunder environment with `ENABLE_RALF_PACKAGE_SUPPORT` and `RALF_PACKAGE_SUPPORT` enabled; keep `USE_LIBPACKAGE_RALF` disabled for the PackageDatabase-backed implementation. Depends on 3.1, 3.2.
