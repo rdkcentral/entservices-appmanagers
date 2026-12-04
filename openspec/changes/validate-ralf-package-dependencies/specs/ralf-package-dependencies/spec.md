@@ -1,29 +1,19 @@
 ## ADDED Requirements
 
-### Requirement: RALF dependency discovery
-The RALF backend SHALL return the deduplicated transitive set of packages required by an installed RALF package, excluding the package itself, as concrete `{id, version}` pairs.
+### Requirement: RALF runtime preflight
+The PackageDatabase-backed provider SHALL resolve a RALF application's required runtime from its registered runtime metadata and return the exact installed runtime `{id, version}` pair.
 
-#### Scenario: Package has transitive dependencies
-- **WHEN** `PackagesRequired` is called for a RALF package whose dependencies have their own dependencies
-- **THEN** every direct and transitive dependency is returned exactly once
+#### Scenario: Required runtime is installed
+- **WHEN** `PackagesRequired` is called for a RALF application and its runtime package is installed
+- **THEN** the exact runtime package ID and version are returned
 
-#### Scenario: Package has no dependencies
-- **WHEN** the package declares no dependencies
+#### Scenario: Required runtime is missing
+- **WHEN** a RALF application's required runtime is not installed
+- **THEN** `PackagesRequired` fails with an empty result and `LaunchApp` is rejected before launch work is queued
+
+#### Scenario: No package runtime is required
+- **WHEN** the RALF package is itself a runtime, is `application/system`, or uses a built-in runtime
 - **THEN** the backend returns success with an empty list
 
-### Requirement: Version constraint resolution
-The backend SHALL resolve each declared version constraint against installed versions using the same rules as RALF lock, and return the resolved version.
-
-#### Scenario: Constraint satisfied by an installed version
-- **WHEN** an installed version satisfies the declared range
-- **THEN** that version is returned
-
-#### Scenario: No installed version satisfies the constraint
-- **WHEN** no installed version is within the range
-- **THEN** the backend returns failure and `LaunchApp` is rejected
-
-### Requirement: Cycles and unresolved dependencies
-The backend SHALL return failure, with no partial results, for cyclic or unresolvable dependency graphs.
-
-### Requirement: Launch preflight
-`LaunchApp` SHALL reject a RALF app when any returned dependency is not `INSTALLED`, before queuing launch work.
+### Requirement: Read-only preflight
+`PackagesRequired` SHALL NOT call `PackageLock`, mount packages, or traverse RALF manifest-layer dependencies. The existing lock path remains responsible for those operations.
