@@ -2155,7 +2155,7 @@ Core::hresult AppManagerImplementation::fetchAppPackageList(std::vector<WPEFrame
 
         if (mPackageManagerInstallerObject->ListPackages(packages) != Core::ERROR_NONE || packages == nullptr)
         {
-            LOGERR("ListPackage is returning Error or Packages is nullptr");
+            LOGTRACE("ListPackage is returning Error or Packages is nullptr");
             goto End;
         }
 

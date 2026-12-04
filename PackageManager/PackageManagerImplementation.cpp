@@ -74,7 +74,7 @@ namespace Plugin {
     SERVICE_REGISTRATION(PackageManagerImplementation, 1, 0);
 
     #define CHECK_CACHE() { if ((!cacheInitialized) || (packageImpl.get() == nullptr)) { \
-        LOGERR("Cache is not initialized!"); \
+        LOGTRACE("Cache is not initialized!"); \
         return Core::ERROR_UNAVAILABLE; \
     }}
 
