@@ -20,9 +20,11 @@ set(PLUGIN_NAME AppPackageManager)
 set(MODULE_NAME ${NAMESPACE}${PLUGIN_NAME})
 message("Setup ${MODULE_NAME}")
 
-option(USE_LIBPACKAGE_RALF "USE_LIBPACKAGE_RALF" OFF)
+# Enables legacy generic-libPackage runtime companion locking semantics. This is
+# not the RALF format-support switch; Sky's RALF-capable libPackage resolves its
+# runtime dependency itself, so keep this OFF for that backend.
+option(USE_LIBPACKAGE_RALF "Enable generic libPackage RALF runtime-lock behavior" OFF)
 option(ENABLE_UNIT_TESTS "Enable unit tests" OFF)
-option(ENABLE_INSTALL_WHILE_LOCKED "Allow package install while app version is locked" OFF)
 option(DEFER_CACHE_INIT "Defer package cache initialization to runtime (use StartCacheInitialization())" OFF)
 
 # XXX: ../cmake/FindCurl.cmake is bad
@@ -32,6 +34,11 @@ message("CMAKE_MODULE_PATH=${CMAKE_MODULE_PATH}")
 if (USE_LIBPACKAGE_RALF)
     message("USE_LIBPACKAGE_RALF=${USE_LIBPACKAGE_RALF}")
     add_definitions(-DUSE_LIBPACKAGE_RALF)
+endif()
+
+set (ENABLE_PKG_SPECIFIER_SUPPORT 0)
+if (PKG_SPECIFIER_SUPPORT)
+    set (ENABLE_PKG_SPECIFIER_SUPPORT 1)
 endif()
 
 set(USE_LIBPACKAGE_MOCK OFF)
@@ -69,11 +76,6 @@ endif()
 if(AIMANAGERS_TELEMETRY_METRICS_SUPPORT)
     message(STATUS "TELEMETRY_METRICS_SUPPORT is enabled")
 endif(AIMANAGERS_TELEMETRY_METRICS_SUPPORT)
-
-if(ENABLE_INSTALL_WHILE_LOCKED)
-    message(STATUS "ENABLE_INSTALL_WHILE_LOCKED is enabled")
-    target_compile_definitions(${MODULE_NAME} PRIVATE ENABLE_INSTALL_WHILE_LOCKED)
-endif()
 
 if(DEFER_CACHE_INIT)
     message(STATUS "DEFER_CACHE_INIT is enabled")

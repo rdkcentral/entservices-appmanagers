@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <json/json.h>
 #include <vector>
 #include <string>
 #include <list>
@@ -33,6 +34,19 @@ namespace Plugin
     class AIConfiguration
     {
         public:
+            class VendorMount
+            {
+                public:
+                    VendorMount(const std::string& path, unsigned long flags)
+                        : mPath(path), mMountFlags(flags) {}
+                    const std::string& getPath() const { return mPath; }
+                    unsigned long getMountFlags() const { return mMountFlags; }
+
+                private:
+                    std::string mPath;
+                    unsigned long mMountFlags;
+            };
+
             AIConfiguration();
             virtual ~AIConfiguration();
             void initialize(const std::string& runtimeConfigFile = "");
@@ -60,8 +74,16 @@ namespace Plugin
             // system configuration
             std::list<std::string> getPreloads() const;
             std::list<std::string> getEnvs() const;
+            const std::vector<VendorMount>& getVendorMounts() const;
+#ifdef ENTOS_RALF_SUPPORT
+            bool getRalfGpuConfig(Json::Value& config) const;
+#endif
 
             int getRialtoOverride() const;
+            bool getHibernationEnabled() const;
+            const std::string& getHibernateCompression() const;
+            const std::string& getHibernateFlashStoragePath() const;
+            void overrideHibernationSettings(bool enabled, const std::string& compression);
 
         private:
             void readFromCustomData();
@@ -92,9 +114,16 @@ namespace Plugin
             // system configuration
             std::list<std::string> mPreloads;
             std::list<std::string> mEnvVariables;
+            std::vector<VendorMount> mExtraMounts;
+            Json::Value mRalfGpuConfig;
+            bool mRalfGpuConfigValid;
             std::list<std::string> mSvpFiles;
             std::list<std::string> mDefaultAllowedLogLevels;
             int mRialtoOverride;
+            bool mHibernationEnabled;
+            std::string mHibernateCompression;
+            std::string mHibernateFlashStoragePath;
     };
 } /* namespace Plugin */
 } /* namespace WPEFramework */
+

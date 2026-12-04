@@ -14,7 +14,7 @@ The **PackageManager** plugin provides comprehensive package management capabili
 - **Package Installation**: Install packages with signature verification and metadata extraction
 - **Package Locking**: Lock packages during app execution to prevent modification
 - **Package State Management**: Track installation state for all packages
-- **Runtime Configuration**: Provide runtime configuration metadata to callers
+- **Runtime Configuration**: Create and return a flat, opaque JSON payload for the launch pipeline; array-valued metadata remains JSON arrays and unknown properties are preserved by later enrichers
 
 ### Interacting Subsystems
 
@@ -29,6 +29,65 @@ The **PackageManager** plugin provides comprehensive package management capabili
 - Does not manage application lifecycle (handled by LifecycleManager)
 - Does not run containers (handled by RuntimeManager)
 - Does not manage application-specific data (handled by AppStorageManager)
+
+### RALF package boundary
+
+The plugin delegates package verification, persistence, and package-content
+mounting to its linked `libPackage` implementation. A RALF-capable provider
+uses the same persistent repository slot as widgets, `<packages.storageDir>/<appId>/package.wgt`;
+the filename does not imply ZIP content. The provider detects the format from
+package bytes and returns its RALF package-root manifest in the
+`ralfPkgPath` property of the JSON runtime-config payload when the package is locked.
+
+RALF packages are registered in the same `PackageDatabase` as widgets after
+their signed metadata has been read. This makes installed identity, version,
+runtime discovery, metadata, digest, and DIAL membership use the shared package
+lookup. For a RALF lock, the provider resolves dependency IDs across that
+database and checks each declared version constraint before locking. A RALF
+dependency uses libralf's verified mount/extraction path; a ZIP dependency uses
+the existing verified widget extraction cache and remains pinned until the
+last RALF lock is released. Both become ordered rootfs layers in the same
+runtime manifest. ZIP dependencies receive a role/executable layer config
+derived from their verified widget metadata. RALF layers use their signed RDK
+auxiliary config, with missing package role, entry point, arguments, and
+permissions filled from signed RALF metadata. Cyclic and unresolvable
+dependencies fail the whole lock and release prior layers.
+App secrets and credentials-manager material are kept out of the generic
+`envVariables` array in the JSON runtime-config payload; the package provider writes them into a
+restricted per-lock metadata file for RuntimeManager to consume.
+
+The shared persistent filename is a single active slot, not two independent
+installations. Both ZIP-to-RALF and RALF-to-ZIP upgrades verify and stage the
+new bytes before committing an atomic rename, then replace the shared database
+record without deleting the package directory or its settings and data.
+Installed-package lookups then use only the new format. A previously locked
+RALF image keeps its old mount; a locked ZIP app/runtime keeps its verified
+extraction pinned until final unlock. RALF locks also pin ZIP dependency
+layers independently of the active package record. As in legacy appserviced, a verified replacement with the same
+ID **and version** is also allowed without comparing old and new formats.
+Existing locks retain their original mounted or extracted content until unlock;
+later locks after release use the newly installed format. Update detection for
+running apps compares version strings only: a same-version replacement does
+not itself trigger a restart, even if the package format or bytes changed.
+Widget-only launch still follows the original database and Dobby-spec path;
+this mixed-layer bridge does not convert a widget into a RALF application.
+The provider combines ZIP and RALF DIAL descriptors from `PackageDatabase`
+for both the `dial` and unfiltered installed-configuration views. RALF package
+MD5 values are calculated from the committed `package.wgt` artifact and flow
+through the existing `ListPackages` digest field.
+
+`PackageManagerImplementation` forwards that field without changing the
+existing lock/unlock API. An empty `ralfPkgPath` continues to identify the
+legacy widget path; a non-empty value is consumed by a RuntimeManager built
+with `RALF_PACKAGE_SUPPORT=ON`. RuntimeManager cleans up only its per-instance
+overlay, while package-root mount lifetime remains owned by the normal
+PackageManager lock/unlock lifecycle. Thus enabling RALF launch support does
+not change widget storage names or lock semantics.
+
+`USE_LIBPACKAGE_RALF` is not the RALF format-support switch. It enables the
+generic `libPackage` backend's extra runtime-companion lock behavior. Keep it
+disabled for the Sky `libPackage` backend, which resolves that dependency as
+part of its own lock operation.
 
 ---
 
@@ -63,7 +122,9 @@ graph TB
     Impl --> FS
 ```
 
-### Package Lifecycle
+### High-Level Package Workflow
+
+The following diagram combines download and installation phases for orientation. `DOWNLOADING` and `DOWNLOADED` are download workflow labels, not values from the `IPackageInstaller::InstallState` enum documented below.
 
 ```mermaid
 stateDiagram-v2
@@ -72,18 +133,20 @@ stateDiagram-v2
     DOWNLOADING --> DOWNLOADED: Download Complete
     DOWNLOADED --> INSTALLING: Install()
     INSTALLING --> INSTALLED: Install Complete
+    INSTALLING --> INSTALL_FAILURE: Install Failed
     INSTALLED --> LOCKED: Lock()
     LOCKED --> INSTALLED: Unlock()
     INSTALLED --> UNINSTALLING: Uninstall()
     UNINSTALLING --> UNINSTALLED: Uninstall Complete
-    
+    UNINSTALLING --> UNINSTALL_BLOCKED: Uninstall Blocked
+    UNINSTALLING --> UNINSTALL_FAILURE: Uninstall Failed
+
     DOWNLOADING --> UNINSTALLED: Download Failed
-    INSTALLING --> UNINSTALLED: Install Failed
 ```
 
 ---
 
-## 3. Code Organization
+## 3. Code Organization (Folder & File-Level)
 
 ### Directory Structure
 
@@ -123,7 +186,7 @@ PackageManager/
 |-------|------|-------------|
 | `installState` | `InstallState` | Current package installation state |
 | `mLockCount` | `uint32_t` | Number of active locks |
-| `runtimeConfig` | `Exchange::RuntimeConfig` | Runtime metadata used by launch/runtime flows |
+| `runtimeConfigPayload` | `string` | Flat opaque JSON payload created from package runtime metadata |
 | `gatewayMetadataPath` | `string` | Path to gateway metadata |
 | `unpackedPath` | `string` | Path to unpacked package contents |
 | `failReason` | `FailReason` | Last failure reason |
@@ -160,18 +223,18 @@ Core::hresult Install(const string& packageId, const string& version,
 Core::hresult Uninstall(const string& packageId, string& errorReason);
 Core::hresult ListPackages(IPackageIterator*& packages);
 Core::hresult Config(const string& packageId, const string& version,
-                     RuntimeConfig& configMetadata);
+                     string& runtimeConfigPayload);
 Core::hresult PackageState(const string& packageId, const string& version,
                            InstallState& state);
 
 // IPackageHandler
 Core::hresult Lock(const string& packageId, const string& version,
                    LockReason lockReason, uint32_t& lockId,
-                   string& unpackedPath, RuntimeConfig& configMetadata,
+                   string& unpackedPath, string& runtimeConfigPayload,
                    ILockIterator*& appMetadata);
 Core::hresult Unlock(const string& packageId, const string& version);
 Core::hresult GetLockedInfo(const string& packageId, const string& version,
-                            string& unpackedPath, RuntimeConfig& configMetadata,
+                            string& unpackedPath, string& runtimeConfigPayload,
                             string& gatewayMetadataPath, bool& locked);
 ```
 
@@ -226,9 +289,12 @@ interface IPackageInstaller {
     enum InstallState {
         UNINSTALLED = 0,
         INSTALLING,
+        INSTALLATION_BLOCKED,
+        INSTALL_FAILURE,
         INSTALLED,
         UNINSTALLING,
-        FAILED
+        UNINSTALL_FAILURE,
+        UNINSTALL_BLOCKED
     };
 
     enum FailReason {
@@ -252,7 +318,7 @@ interface IPackageInstaller {
     hresult Uninstall(const string& packageId, string& errorReason);
     hresult ListPackages(IPackageIterator*& packages);
     hresult Config(const string& packageId, const string& version,
-                   RuntimeConfig& config);
+                   string& runtimeConfigPayload);
     hresult PackageState(const string& packageId, const string& version,
                          InstallState& state);
     hresult Register(INotification* notification);
@@ -288,11 +354,11 @@ interface IPackageHandler {
 
     hresult Lock(const string& packageId, const string& version,
                  LockReason reason, uint32_t& lockId,
-                 string& unpackedPath, RuntimeConfig& config,
+                 string& unpackedPath, string& runtimeConfigPayload,
                  ILockIterator*& metadata);
     hresult Unlock(const string& packageId, const string& version);
     hresult GetLockedInfo(const string& packageId, const string& version,
-                          string& unpackedPath, RuntimeConfig& config,
+                          string& unpackedPath, string& runtimeConfigPayload,
                           string& gatewayMetadataPath, bool& locked);
 };
 ```
@@ -316,7 +382,7 @@ classDiagram
     class State {
         +InstallState installState
         +uint32_t lockCount
-        +RuntimeConfig runtimeConfig
+        +string runtimeConfigPayload
         +string unpackedPath
     }
 
@@ -352,14 +418,7 @@ classDiagram
 
 ### Configuration Parameters
 
-```json
-{
-    "downloadDir": "/tmp/packages",
-    "maxConcurrentDownloads": 2,
-    "defaultRetries": 3,
-    "defaultRateLimit": 0
-}
-```
+The implementation defines `downloadDir` as its package-download configuration key. No checked-in `PackageManager.config` exists in this workspace, and the source does not define `maxConcurrentDownloads`, `defaultRetries`, or `defaultRateLimit` as PackageManager configuration parameters.
 
 ---
 
@@ -399,7 +458,7 @@ sequenceDiagram
     State-->>PKG: state
     PKG->>PKG: Increment lockCount
     PKG->>PKG: Generate lockId
-    PKG-->>AM: lockId, unpackedPath, config
+    PKG-->>AM: lockId, unpackedPath, opaque JSON payload
 ```
 
 ### Download Queue Processing
@@ -435,10 +494,12 @@ stateDiagram-v2
     [*] --> UNINSTALLED
     UNINSTALLED --> INSTALLING: Install()
     INSTALLING --> INSTALLED: Success
-    INSTALLING --> FAILED: Error
+    INSTALLING --> INSTALL_FAILURE: Error
     INSTALLED --> UNINSTALLING: Uninstall()
     UNINSTALLING --> UNINSTALLED: Success
-    FAILED --> UNINSTALLED: Cleanup
+    UNINSTALLING --> UNINSTALL_FAILURE: Error
+    UNINSTALLING --> UNINSTALL_BLOCKED: Blocked
+    INSTALL_FAILURE --> UNINSTALLED: Cleanup
     INSTALLED --> INSTALLED: Lock/Unlock
 ```
 
@@ -494,3 +555,9 @@ Located in `Tests/L1Tests/tests/test_PackageManager.cpp`:
 4. **Lock Contention**: Multiple lock requests
 
 ---
+
+## 9. Beginner-to-Expert Teaching Mode
+
+**Must know first:** package state includes versions, locks, runtime metadata, and storage paths, not only installed/uninstalled status.
+
+**Advanced path:** trace download-to-install state transitions, inspect lock accounting and blocked operations, then compare RALF and non-RALF builds and cache initialization modes.

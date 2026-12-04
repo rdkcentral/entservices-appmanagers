@@ -7,6 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(PLUGIN_RUNTIME_MANAGER    "Build RuntimeManager L0 test target"    ON)
+option(RUNTIMEMANAGER_ENABLE_DIALCONFIG "Enable RuntimeManager DIAL configuration" ON)
+option(ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG "Enable RuntimeManager YAML configuration tests" OFF)
 option(PLUGIN_LIFECYCLE_MANAGER  "Build LifecycleManager L0 test target"  ON)
 option(PLUGIN_RDK_WINDOW_MANAGER "Build RDKWindowManager L0 test target"  ON)
 option(PLUGIN_DOWNLOAD_MANAGER   "Build DownloadManager L0 test target"   ON)
@@ -16,6 +18,7 @@ option(PLUGIN_PREINSTALL_MANAGER "Build PreinstallManager L0 test target" ON)
 option(PLUGIN_APP_MANAGER        "Build AppManager L0 test target"        ON)
 option(PLUGIN_VICTIM_SELECTOR    "Build VictimSelector L0 test target"    ON)
 
+option(ENTOS_RALF_SUPPORT "Build RuntimeManager L0 tests for EntOS RALF support" OFF)
 option(APPMGR_ENABLE_COVERAGE  "Enable coverage flags for runtimemanager_l0test"    ON)
 option(APPLCM_ENABLE_COVERAGE  "Enable coverage flags for lifecyclemanager_l0test"  ON)
 option(APPWM_ENABLE_COVERAGE   "Enable coverage flags for rdkwindowmanager_l0test"  ON)
@@ -59,6 +62,7 @@ set(RUNTIME_MANAGER_L0_SOURCES
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/Module.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/RuntimeManager.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/RuntimeManagerImplementation.cpp
+    ${CMAKE_SOURCE_DIR}/../../RuntimeManager/RuntimeConfiguration.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/RuntimeManagerTelemetryReporting.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/DobbySpecGenerator.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/WindowManagerConnector.cpp
@@ -67,10 +71,12 @@ set(RUNTIME_MANAGER_L0_SOURCES
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/UserIdManager.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/GStreamerRegistry.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/AIConfiguration.cpp
+    ${CMAKE_SOURCE_DIR}/../../helpers/RuntimeConfigPayload.cpp
     ${CMAKE_SOURCE_DIR}/../../helpers/Telemetry/TelemetryReportingBase.cpp
     ${CMAKE_SOURCE_DIR}/../../helpers/Telemetry/UtilsTelemetryMetrics.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/ralf/RalfSupport.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/ralf/RalfPackageBuilder.cpp
+    ${CMAKE_SOURCE_DIR}/../../RuntimeManager/ralf/RalfVendorLayer.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/ralf/NetworkConfigurationHelper.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/ralf/RalfOCIConfigGenerator.cpp
     ${CMAKE_SOURCE_DIR}/../../RuntimeManager/Gateway/WebInspector.cpp
@@ -105,6 +111,7 @@ set(LIFECYCLE_MANAGER_L0_SOURCES
     ${CMAKE_SOURCE_DIR}/../../LifecycleManager/StateTransitionHandler.cpp
     ${CMAKE_SOURCE_DIR}/../../LifecycleManager/RuntimeManagerHandler.cpp
     ${CMAKE_SOURCE_DIR}/../../LifecycleManager/WindowManagerHandler.cpp
+    ${CMAKE_SOURCE_DIR}/../../helpers/RuntimeConfigPayload.cpp
     ${CMAKE_SOURCE_DIR}/../../helpers/Telemetry/TelemetryReportingBase.cpp
     ${CMAKE_SOURCE_DIR}/../../helpers/Telemetry/UtilsTelemetryMetrics.cpp
     # Test sources
@@ -181,6 +188,7 @@ set(APPMANAGER_L0_SOURCES
     ${CMAKE_SOURCE_DIR}/../../AppManager/AppInfo.cpp
     ${CMAKE_SOURCE_DIR}/../../AppManager/AppInfoManager.cpp
     ${CMAKE_SOURCE_DIR}/../../AppManager/LifecycleInterfaceConnector.cpp
+    ${CMAKE_SOURCE_DIR}/../../helpers/RuntimeConfigPayload.cpp
     ${CMAKE_SOURCE_DIR}/../../helpers/Telemetry/TelemetryReportingBase.cpp
     # Use the test mock so isTelemetryMetricsEnabled() returns true and all
     # telemetry reporting branches in AppManagerTelemetryReporting.cpp are covered.
@@ -208,6 +216,7 @@ set(PACKAGE_MANAGER_L0_SOURCES
     ${CMAKE_SOURCE_DIR}/../../PackageManager/PackageManagerImplementation.cpp
     ${CMAKE_SOURCE_DIR}/../../PackageManager/PackageManagerTelemetryReporting.cpp
     ${CMAKE_SOURCE_DIR}/../../PackageManager/HttpClient.cpp
+    ${CMAKE_SOURCE_DIR}/../../helpers/RuntimeConfigPayload.cpp
     ${CMAKE_SOURCE_DIR}/../../helpers/Telemetry/TelemetryReportingBase.cpp
     ${CMAKE_SOURCE_DIR}/../../helpers/Telemetry/UtilsTelemetryMetrics.cpp
     PackageManager/PackageManagerTest.cpp
@@ -326,6 +335,25 @@ if(PLUGIN_RUNTIME_MANAGER)
         PLUGIN_RUNTIME_MANAGER_IMPLEMENTATION_NAME="RuntimeManagerImplementation"
         RALF_PACKAGE_SUPPORT_ENABLED=1
     )
+    if(RUNTIMEMANAGER_ENABLE_DIALCONFIG)
+        target_compile_definitions(runtimemanager_l0test PRIVATE RUNTIMEMANAGER_ENABLE_DIALCONFIG)
+    endif()
+    if(ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG)
+        find_package(yaml-cpp REQUIRED)
+        target_compile_definitions(runtimemanager_l0test PRIVATE ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG)
+        target_link_libraries(runtimemanager_l0test PRIVATE yaml-cpp)
+    endif()
+    if(ENTOS_RALF_SUPPORT)
+        find_package(yaml-cpp REQUIRED)
+        find_package(LibXml2 REQUIRED)
+        target_include_directories(runtimemanager_l0test PRIVATE ${LIBXML2_INCLUDE_DIRS})
+        target_link_libraries(runtimemanager_l0test PRIVATE LibXml2::LibXml2 yaml-cpp)
+        target_compile_definitions(runtimemanager_l0test PRIVATE
+            ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG
+            ENTOS_RALF_SUPPORT
+            ENTOS_RALF_BUNDLE_ROOT=\"/tmp/ralf_l0test_bundle_root/\"
+        )
+    endif()
 
     # Force include L0TestConfig.h in all source files
     target_compile_options(runtimemanager_l0test PRIVATE

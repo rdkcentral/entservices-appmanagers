@@ -29,6 +29,8 @@
 #include <climits>
 #include <cinttypes>
 #include <cctype>
+#include <algorithm>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <yaml-cpp/yaml.h>
 #endif
@@ -60,10 +62,20 @@ namespace Plugin
         , mIonHeapQuotas()
         , mPreloads()
         , mEnvVariables()
+        , mExtraMounts()
+        , mRalfGpuConfig(Json::objectValue)
+        , mRalfGpuConfigValid(true)
         , mDefaultAllowedLogLevels({"fatal", "error", "warning", "milestone", "info", "debug"})
         , mRialtoOverride(-1)
+        , mHibernationEnabled(false)
+        , mHibernateCompression("lz4")
+        , mHibernateFlashStoragePath("/media/apps/memcr")
     {
-        // All members initialized in initialization list above
+        Json::Value vendorGpuSupport(Json::objectValue);
+        vendorGpuSupport["devNodes"] = Json::Value(Json::arrayValue);
+        vendorGpuSupport["groupIds"] = Json::Value(Json::arrayValue);
+        vendorGpuSupport["files"] = Json::Value(Json::arrayValue);
+        mRalfGpuConfig["vendorGpuSupport"] = vendorGpuSupport;
     }
 
 
@@ -73,6 +85,11 @@ namespace Plugin
 
     void AIConfiguration::initialize(const std::string& runtimeConfigFile)
     {
+        mExtraMounts.clear();
+        mRalfGpuConfigValid = true;
+        mRalfGpuConfig["vendorGpuSupport"]["devNodes"] = Json::Value(Json::arrayValue);
+        mRalfGpuConfig["vendorGpuSupport"]["groupIds"] = Json::Value(Json::arrayValue);
+        mRalfGpuConfig["vendorGpuSupport"]["files"] = Json::Value(Json::arrayValue);
         readFromConfigFile();
 #ifdef ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG
         readFromYamlConfigFile(runtimeConfigFile);
@@ -172,6 +189,11 @@ namespace Plugin
     std::list<std::string> AIConfiguration::getEnvs() const
     {
         return mEnvVariables;
+    }
+
+    const std::vector<AIConfiguration::VendorMount>& AIConfiguration::getVendorMounts() const
+    {
+        return mExtraMounts;
     }
 
     std::map<std::string, size_t> AIConfiguration::getIonHeapQuotas() const
@@ -419,13 +441,81 @@ namespace Plugin
         }
         LOGINFO("AIConfiguration reading from YAML at %s", configPath);
 
+    #ifdef ENTOS_RALF_SUPPORT
+        bool ralfGpuConfigRead = false;
+    #endif
         try {
             YAML::Node root = YAML::LoadFile(configPath);
 
             if (!root || !root.IsMap()) {
                 LOGWARN("Invalid YAML format: root must be a mapping");
+#ifdef ENTOS_RALF_SUPPORT
+                mRalfGpuConfigValid = false;
+#endif
                 return;
             }
+
+#ifdef ENTOS_RALF_SUPPORT
+            const YAML::Node gpuConfig = root["gpuConfig"];
+            if (gpuConfig && !gpuConfig.IsMap()) {
+                LOGERR("gpuConfig in runtime YAML is not a map");
+                mRalfGpuConfigValid = false;
+            } else if (gpuConfig) {
+                Json::Value& vendorGpuSupport = mRalfGpuConfig["vendorGpuSupport"];
+                const char* sequenceKeys[] = {"devNodes", "groupIds"};
+                for (const char* key : sequenceKeys) {
+                    const YAML::Node values = gpuConfig[key];
+                    if (!values) {
+                        continue;
+                    }
+                    if (!values.IsSequence()) {
+                        LOGERR("gpuConfig.%s in runtime YAML is not a sequence", key);
+                        mRalfGpuConfigValid = false;
+                        continue;
+                    }
+                    for (const YAML::Node& value : values) {
+                        if (!value.IsScalar()) {
+                            LOGERR("gpuConfig.%s contains a non-scalar value", key);
+                            mRalfGpuConfigValid = false;
+                            continue;
+                        }
+                        vendorGpuSupport[key].append(value.as<std::string>());
+                    }
+                }
+
+                const YAML::Node files = gpuConfig["files"];
+                if (files && !files.IsSequence()) {
+                    LOGERR("gpuConfig.files in runtime YAML is not a sequence");
+                    mRalfGpuConfigValid = false;
+                } else if (files) {
+                    for (const YAML::Node& file : files) {
+                        if (!file.IsMap()) {
+                            LOGERR("gpuConfig.files contains a non-map entry");
+                            mRalfGpuConfigValid = false;
+                            continue;
+                        }
+                        Json::Value fileConfig(Json::objectValue);
+                        bool validEntry = true;
+                        for (auto field = file.begin(); field != file.end(); ++field) {
+                            if (!field->first.IsScalar() || !field->second.IsScalar()) {
+                                LOGERR("gpuConfig.files contains a non-scalar key or value");
+                                validEntry = false;
+                                break;
+                            }
+                            fileConfig[field->first.as<std::string>()] = field->second.as<std::string>();
+                        }
+                        if (validEntry) {
+                            vendorGpuSupport["files"].append(fileConfig);
+                        } else {
+                            mRalfGpuConfigValid = false;
+                        }
+                    }
+                }
+            }
+#endif
+#ifdef ENTOS_RALF_SUPPORT
+            ralfGpuConfigRead = true;
+#endif
 
             const YAML::Node preloads = root["preloads"];
             if (preloads.IsDefined() && preloads.IsSequence()) {
@@ -532,17 +622,102 @@ namespace Plugin
                 }
             }
 
+            const YAML::Node mountsNode = root["mounts"];
+            if (mountsNode.IsDefined() && !mountsNode.IsSequence()) {
+                LOGWARN("Invalid mounts in YAML: expected a sequence");
+            } else if (mountsNode.IsSequence()) {
+                const std::map<std::string, unsigned long> supportedFlags = {
+                    {"MS_BIND", MS_BIND}, {"MS_REC", MS_REC},
+                    {"MS_RDONLY", MS_RDONLY}, {"MS_NOSUID", MS_NOSUID},
+                    {"MS_NODEV", MS_NODEV}, {"MS_NOEXEC", MS_NOEXEC},
+                    {"MS_SILENT", MS_SILENT}, {"MS_SYNCHRONOUS", MS_SYNCHRONOUS},
+                    {"MS_DIRSYNC", MS_DIRSYNC}, {"MS_NODIRATIME", MS_NODIRATIME},
+                    {"MS_RELATIME", MS_RELATIME}, {"MS_NOATIME", MS_NOATIME},
+                    {"MS_STRICTATIME", MS_STRICTATIME}
+                };
+                const auto trim = [](const std::string& value) {
+                    const auto first = std::find_if_not(value.begin(), value.end(),
+                        [](unsigned char ch) { return std::isspace(ch); });
+                    const auto last = std::find_if_not(value.rbegin(), value.rend(),
+                        [](unsigned char ch) { return std::isspace(ch); }).base();
+                    return first < last ? std::string(first, last) : std::string();
+                };
+                std::set<std::string> mountPaths;
+                for (const auto& entry : mountsNode) {
+                    if (!entry.IsScalar()) {
+                        LOGWARN("Invalid vendor mount in YAML: expected a string");
+                        continue;
+                    }
+                    const std::string value = entry.as<std::string>();
+                    const auto separator = value.find(',');
+                    if (std::string::npos == separator ||
+                        std::string::npos != value.find(',', separator + 1)) {
+                        LOGWARN("Invalid vendor mount '%s': expected path,flags", value.c_str());
+                        continue;
+                    }
+                    const std::string path = trim(value.substr(0, separator));
+                    if (path.empty() || '/' != path.front()) {
+                        LOGWARN("Invalid vendor mount '%s': expected an absolute path", value.c_str());
+                        continue;
+                    }
+                    std::istringstream flagsStream(value.substr(separator + 1));
+                    std::string flagName;
+                    unsigned long mountFlags = 0;
+                    bool validFlags = '|' != value.back();
+                    while (std::getline(flagsStream, flagName, '|')) {
+                        const auto flag = supportedFlags.find(trim(flagName));
+                        if (flag == supportedFlags.end()) {
+                            validFlags = false;
+                            break;
+                        }
+                        mountFlags |= flag->second;
+                    }
+                    if (!validFlags || 0 == (mountFlags & MS_BIND)) {
+                        LOGWARN("Invalid vendor mount '%s': unsupported flags or missing MS_BIND", value.c_str());
+                        continue;
+                    }
+                    if (mountPaths.insert(path).second) {
+                        mExtraMounts.emplace_back(path, mountFlags);
+                        LOGINFO("Configured vendor mount: %s", path.c_str());
+                    }
+                }
+            }
+
             //printAIConfiguration();
 
         } catch (const std::exception& ex) {
             LOGWARN("Error parsing YAML: %s", ex.what());
+#ifdef ENTOS_RALF_SUPPORT
+            if (!ralfGpuConfigRead) {
+                mRalfGpuConfigValid = false;
+            }
+#endif
         }
 #endif
     }
 
+#ifdef ENTOS_RALF_SUPPORT
+    bool AIConfiguration::getRalfGpuConfig(Json::Value& config) const
+    {
+        config = mRalfGpuConfig;
+        return mRalfGpuConfigValid;
+    }
+#endif
+
     int AIConfiguration::getRialtoOverride() const
     {
         return mRialtoOverride;
+    }
+
+    bool AIConfiguration::getHibernationEnabled() const { return mHibernationEnabled; }
+    const std::string& AIConfiguration::getHibernateCompression() const { return mHibernateCompression; }
+    const std::string& AIConfiguration::getHibernateFlashStoragePath() const { return mHibernateFlashStoragePath; }
+
+    void AIConfiguration::overrideHibernationSettings(bool enabled, const std::string& compression)
+    {
+        mHibernationEnabled = enabled;
+        if (compression.empty() || compression == "lz4" || compression == "zstd")
+            mHibernateCompression = compression;
     }
 
     void AIConfiguration::readFromConfigFile()
@@ -582,6 +757,7 @@ namespace Plugin
         const Json::Value& svp     = getObj(apps,  "svp");
         const Json::Value& dial    = getObj(root,  "dial");
         const Json::Value& dialSrv = getObj(dial,  "server");
+        const Json::Value& hibernate = getObj(apps, "hibernate");
 
         // ---- memory limits -----------------------------------------------
         if (mem["defaultLimitBytes"].isInt64() || mem["defaultLimitBytes"].isInt() || mem["defaultLimitBytes"].isUInt())
@@ -622,6 +798,23 @@ namespace Plugin
             mResourceManagerClientEnabled = getObj(getObj(apps, "essosResourceManager"), "enableClient").asBool();
         if (getObj(getObj(apps, "gstreamer"), "registryEnabled").isBool())
             mGstreamerRegistryEnabled = getObj(getObj(apps, "gstreamer"), "registryEnabled").asBool();
+
+        // ---- hibernation -------------------------------------------------
+        if (hibernate.isObject())
+        {
+            if (hibernate["enable"].isBool())
+                mHibernationEnabled = hibernate["enable"].asBool();
+            if (hibernate["defaultCompression"].isString())
+            {
+                const std::string compression = hibernate["defaultCompression"].asString();
+                if (compression == "lz4" || compression == "zstd")
+                    mHibernateCompression = compression;
+                else
+                    LOGWARN("Unsupported hibernate.defaultCompression='%s'; using %s", compression.c_str(), mHibernateCompression.c_str());
+            }
+            if (hibernate["flashStoragePath"].isString())
+                mHibernateFlashStoragePath = hibernate["flashStoragePath"].asString();
+        }
 
         // ---- SVP files ---------------------------------------------------
         if (svp["files"].isArray())
@@ -684,3 +877,4 @@ namespace Plugin
     }
 } /* namespace Plugin */
 } /* namespace WPEFramework */
+

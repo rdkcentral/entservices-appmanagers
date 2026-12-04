@@ -23,6 +23,8 @@
 #include "UtilsLogging.h"
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <cerrno>
+#include <cstdlib>
 #include <fcntl.h>
 #include <unistd.h>
 #include <iostream>
@@ -210,7 +212,7 @@ void DobbySpecGenerator::setGstreamerRegistryPath(const std::string& registryPat
     }
 }
 
-Json::Value DobbySpecGenerator::getWorkingDir(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig) const
+Json::Value DobbySpecGenerator::getWorkingDir(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig) const
 {
     // default to the package directory
     std::string workingDir(mPackageMountPoint);
@@ -227,7 +229,7 @@ Json::Value DobbySpecGenerator::getWorkingDir(const ApplicationConfiguration& co
     return Json::Value(workingDir);
 }
 
-bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig, string& resultSpec)
+bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig, std::string& resultSpec)
 {
     LOGINFO("DobbySpecGenerator::generate()");
     resultSpec = "";
@@ -263,6 +265,10 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
     }
     command.append(runtimeConfig.command);
     args.append(command);
+    for (const std::string& argument : runtimeConfig.commandArgs)
+    {
+        args.append(argument);
+    }
     spec["args"] = std::move(args);
     spec["cwd"] = getWorkingDir(config, runtimeConfig);
     if (shouldEnableGpu(config))
@@ -409,40 +415,115 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
 
     resultSpec = writer.write(spec);
 #ifdef RDK_APPMANAGERS_DEBUG
-    LOGINFO("spec: '%s'\n", resultSpec.c_str());
+    Json::Value debugSpec = spec;
+    Json::Value &debugEnvironment = debugSpec["env"];
+    if (debugEnvironment.isArray())
+    {
+        for (Json::Value &entry : debugEnvironment)
+        {
+            if (entry.isString() && 0 == entry.asString().find("APPLICATION_SECRET="))
+            {
+                entry = "APPLICATION_SECRET=<redacted>";
+            }
+        }
+    }
+    Json::Value &debugCredentials = debugSpec["rdkPlugins"]["credentialsmanager"]["data"];
+    if (debugCredentials.isObject())
+    {
+        if (debugCredentials.isMember("certificate"))
+        {
+            debugCredentials["certificate"] = "<redacted>";
+        }
+        if (debugCredentials.isMember("privateKey"))
+        {
+            debugCredentials["privateKey"] = "<redacted>";
+        }
+    }
 
-    std::ofstream generatedSpecFile;
-    generatedSpecFile.open("/tmp/generatedSpec.json");
-    generatedSpecFile << resultSpec.c_str();
-    generatedSpecFile.close();
+    const std::string debugSpecJson = writer.write(debugSpec);
+    LOGINFO("Generated Dobby spec: '%s'", debugSpecJson.c_str());
+    const std::string debugSpecPath = "/tmp/generatedSpec.json";
+    const int debugFd = ::open(debugSpecPath.c_str(),
+                               O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (0 <= debugFd)
+    {
+        bool writeSucceeded = (0 == ::fchmod(debugFd, 0600));
+        if (!writeSucceeded)
+        {
+            LOGWARN("Failed to set permissions on redacted Dobby spec %s: %s",
+                    debugSpecPath.c_str(), strerror(errno));
+        }
+        size_t written = 0;
+        while (writeSucceeded && written < debugSpecJson.size())
+        {
+            const ssize_t count = ::write(debugFd, debugSpecJson.data() + written,
+                                          debugSpecJson.size() - written);
+            if (count < 0 && EINTR == errno)
+                continue;
+            if (count <= 0)
+                break;
+            written += static_cast<size_t>(count);
+        }
+        writeSucceeded = writeSucceeded && written == debugSpecJson.size();
+        const bool closeSucceeded = 0 == ::close(debugFd);
+        if (!writeSucceeded || !closeSucceeded)
+        {
+            LOGWARN("Failed to write redacted Dobby spec to %s", debugSpecPath.c_str());
+            ::unlink(debugSpecPath.c_str());
+        }
+    }
+    else
+    {
+        LOGWARN("Failed to securely create Dobby spec dump: %s", strerror(errno));
+    }
 #endif
 
     return true;
 }
 
 Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& config,
-                                              const WPEFramework::Exchange::RuntimeConfig& runtimeConfig,
+                                              const RuntimeConfiguration& runtimeConfig,
                                               const std::vector<std::pair<std::string, std::string>>& capabilities) const
 {
     Json::Value env(Json::arrayValue);
     env.append(std::string("APPLICATION_NAME=") + config.mAppId);
+    const bool useRalfStoragePath = !runtimeConfig.ralfPkgPath.empty() && !config.mAppStorageInfo.path.empty();
     
      //TODO YET TO ANALYZE SUPPORT APPLICATION_LAUNCH_PARAMETERS
      //TODO YET TO ANALYZE SUPPORT APPLICATION_LAUNCH_METHOD
      //TODO YET TO ANALYZE SUPPORT APPLICATION_TOKEN
 
-   JsonArray envInputArray;
-   envInputArray.FromString(runtimeConfig.envVariables);
-   for (unsigned int i = 0; i < envInputArray.Length(); ++i)
+   for (const std::string& envInputItem : runtimeConfig.envVariables)
    {
-       std::string envInputItem = envInputArray[i].String();
-       env.append(envInputArray[i].String());
+       if (useRalfStoragePath && 0 == envInputItem.rfind("PERSIST_STORAGE_PATH=", 0))
+       {
+           continue;
+       }
+       if (!runtimeConfig.applicationSecret.empty() &&
+           0 == envInputItem.rfind("APPLICATION_SECRET=", 0))
+       {
+           continue;
+       }
+       env.append(envInputItem);
    }
 
    std::list<std::string> configEnvs = mAIConfiguration->getEnvs();
    for (auto it = configEnvs.begin(); it != configEnvs.end(); ++it)
    {
+       if (useRalfStoragePath && 0 == it->rfind("PERSIST_STORAGE_PATH=", 0))
+       {
+           continue;
+       }
+       if (!runtimeConfig.applicationSecret.empty() &&
+           0 == it->rfind("APPLICATION_SECRET=", 0))
+       {
+           continue;
+       }
        env.append(*it);
+   }
+   if (useRalfStoragePath)
+   {
+       env.append("PERSIST_STORAGE_PATH=/data");
    }
 
    if (!config.mWesterosSocketPath.empty())
@@ -465,7 +546,7 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
            env.append("WESTEROS_SINK_USE_ESSRMGR=1");
        }
    }	     
-
+#ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG
    const bool dialEnabled = runtimeConfig.dial || hasCapability(capabilities, "dial-app");
    if (dialEnabled)
    {
@@ -486,7 +567,7 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
        env.append(std::string("ADDITIONAL_DATA_URL=") + dataUrl);
        env.append(std::string("DIAL_USN=") + mAIConfiguration->getDialUsn());
    }
-
+#endif
    #ifdef ENABLE_RIALTO
    if (!config.mRialtoSocketPath.empty())
    {
@@ -503,18 +584,23 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
    }
 
    //TODO SUPPORT WATCHDOG
-
+#ifdef RDK_APPMANAGERS_DEBUG
    const bool webRuntime = hasCapability(capabilities, "runtime-html");
 
-   if (webRuntime)
+   if (runtimeConfig.enableDebugger && webRuntime)
    {
        env.append("WEBKIT_LEGACY_INSPECTOR_SERVER=0.0.0.0:22222");
    }
+#endif
 
+    if (!runtimeConfig.applicationSecret.empty())
+    {
+         env.append("APPLICATION_SECRET=" + runtimeConfig.applicationSecret);
+    }
    return env;
 }
 
-Json::Value DobbySpecGenerator::createMounts(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig) const
+Json::Value DobbySpecGenerator::createMounts(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig) const
 {
     Json::Value mounts(Json::arrayValue);
 
@@ -531,7 +617,15 @@ Json::Value DobbySpecGenerator::createMounts(const ApplicationConfiguration& con
     mounts.append(createBindMount("/etc/ssl/certs", "/etc/ssl/certs",
                                (MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV)));
 
-    mounts.append(createPrivateDataMount(runtimeConfig));
+    if (!runtimeConfig.ralfPkgPath.empty() && !config.mAppStorageInfo.path.empty())
+    {
+        mounts.append(createBindMount(config.mAppStorageInfo.path, "/data", MS_BIND | MS_REC));
+    }
+
+    if (!runtimeConfig.unpackedPath.empty())
+    {
+        mounts.append(createPrivateDataMount(runtimeConfig));
+    }
     
     createFkpsMounts(config, runtimeConfig, mounts);
 
@@ -576,11 +670,25 @@ Json::Value DobbySpecGenerator::createMounts(const ApplicationConfiguration& con
 
     //TODO SUPPORT Netflix specific mounts
     //TODO SUPPORT SVP file mounts
-    //TODO SUPPORT Platform specific mounts
     //TODO SUPPORT Airplay specific mounts
     //TODO SUPPORT TSB Storage
     //TODO SUPPORT USB Mass storage
     //TODO SUPPORT PerfettoSocketPath not mounted
+
+    for (const auto& vendorMount : mAIConfiguration->getVendorMounts())
+    {
+        if (0 == access(vendorMount.getPath().c_str(), F_OK))
+        {
+            LOGINFO("Applying vendor mount source=%s destination=%s for appId=%s",
+                vendorMount.getPath().c_str(), vendorMount.getPath().c_str(), config.mAppId.c_str());
+            mounts.append(createBindMount(vendorMount.getPath(), vendorMount.getPath(), vendorMount.getMountFlags()));
+        }
+        else
+        {
+            LOGWARN("Vendor mount source '%s' unavailable for appId=%s (errno=%d)",
+                    vendorMount.getPath().c_str(), config.mAppId.c_str(), errno);
+        }
+    }
 
     std::vector<ExtraBindMount> extraMountEntries;
     if (true == getExtraMountEntries(runtimeConfig.capabilities, extraMountEntries))
@@ -669,8 +777,8 @@ bool DobbySpecGenerator::shouldEnableGpu(const ApplicationConfiguration& config)
 // Non-overwriting deep merge: adds keys from 'defaults' that are absent in
 // 'base'. Existing keys in 'base' (including those set by additionalconfig)
 // are never replaced. Sub-objects are recursed into.
-// Exception: 'env' and 'mounts' arrays are always appended — items from
-// 'defaults' are added to the end of the existing arrays.
+// Environment defaults are added only for missing variable names.
+// Mount and plugin arrays are appended without replacing existing entries.
 void DobbySpecGenerator::fillMissingJson(Json::Value& base, const Json::Value& defaults)
 {
     if (!defaults.isObject() || !base.isObject())
@@ -690,7 +798,34 @@ void DobbySpecGenerator::fillMissingJson(Json::Value& base, const Json::Value& d
         {
             // Append items from defaults array to existing base array.
             for (const auto& item : defaults[key])
+            {
+                // Preserve explicit runtime values: a preload's Suspend launch method
+                // must not be followed by the sysconfig default Local value.
+                if (key == "env" && item.isString())
+                {
+                    const std::string value = item.asString();
+                    const auto separator = value.find('=');
+                    if (std::string::npos != separator)
+                    {
+                        // Match NAME= exactly, distinguishing NAME from NAME_EXTRA and preserving empty values.
+                        const std::string prefix = value.substr(0, separator + 1);
+                        bool alreadyDefined = false;
+                        for (const auto& existing : base[key])
+                        {
+                            if (existing.isString() && 0 == existing.asString().compare(0, prefix.size(), prefix))
+                            {
+                                alreadyDefined = true;
+                                break;
+                            }
+                        }
+                        if (alreadyDefined)
+                        {
+                            continue;
+                        }
+                    }
+                }
                 base[key].append(item);
+            }
         }
         else if (base[key].isObject() && defaults[key].isObject())
         {
@@ -777,7 +912,7 @@ std::string DobbySpecGenerator::getCapabilityValue(const std::vector<std::pair<s
     return "";
 }
 
-ssize_t DobbySpecGenerator::getSysMemoryLimit(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig) const
+ssize_t DobbySpecGenerator::getSysMemoryLimit(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig) const
 {
     ssize_t memoryLimit = runtimeConfig.systemMemoryLimit;
     if (memoryLimit <= 0)
@@ -791,7 +926,7 @@ ssize_t DobbySpecGenerator::getSysMemoryLimit(const ApplicationConfiguration& co
     return memoryLimit;
 }
 
-ssize_t DobbySpecGenerator::getGPUMemoryLimit(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig) const
+ssize_t DobbySpecGenerator::getGPUMemoryLimit(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig) const
 {
     ssize_t gpuMemoryLimit = runtimeConfig.gpuMemoryLimit;
     if (gpuMemoryLimit <= 0)
@@ -805,7 +940,7 @@ ssize_t DobbySpecGenerator::getGPUMemoryLimit(const ApplicationConfiguration& co
     return gpuMemoryLimit;
 }
 
-bool DobbySpecGenerator::getVpuEnabled(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig, std::vector<std::pair<std::string, std::string>>& capabilities) const
+bool DobbySpecGenerator::getVpuEnabled(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig, std::vector<std::pair<std::string, std::string>>& capabilities) const
 {
 #ifdef ENABLE_RIALTO
     if (!config.mRialtoSocketPath.empty())
@@ -860,12 +995,22 @@ std::string DobbySpecGenerator::getCpuCores()
 }
 
 Json::Value DobbySpecGenerator::createRdkPlugins(const ApplicationConfiguration& config,
-                                                 const WPEFramework::Exchange::RuntimeConfig& runtimeConfig,
+                                                 const RuntimeConfiguration& runtimeConfig,
                                                  const std::vector<std::pair<std::string, std::string>>& capabilities) const
 {
     Json::Value rdkPluginsObj(Json::objectValue);
     rdkPluginsObj["ionmemory"] = createIonMemoryPlugin();
     rdkPluginsObj["minidump"] = createMinidumpPlugin();
+    if (!runtimeConfig.ralfPkgPath.empty())
+    {
+        rdkPluginsObj["networking"] = createNetworkPlugin(config, runtimeConfig, capabilities);
+        rdkPluginsObj["appservicesrdk"] = createAppServiceSDKPlugin(config, runtimeConfig, capabilities);
+    }
+    if (!runtimeConfig.credentialsCertificate.empty() && !runtimeConfig.credentialsPrivateKey.empty())
+    {
+        rdkPluginsObj["credentialsmanager"]["data"]["certificate"] = runtimeConfig.credentialsCertificate;
+        rdkPluginsObj["credentialsmanager"]["data"]["privateKey"] = runtimeConfig.credentialsPrivateKey;
+    }
 //MADANA
 /*
     const bool appServicesRequested =
@@ -932,7 +1077,7 @@ Json::Value DobbySpecGenerator::createMinidumpPlugin() const
 
 //TODO SUPPORT airplay2 ports in appsservice plugin
 Json::Value DobbySpecGenerator::createAppServiceSDKPlugin(const ApplicationConfiguration& config,
-                                                          const WPEFramework::Exchange::RuntimeConfig& runtimeConfig,
+                                                          const RuntimeConfiguration& runtimeConfig,
                                                           const std::vector<std::pair<std::string, std::string>>& capabilities) const
 {
     Json::Value pluginObj(Json::objectValue);
@@ -990,7 +1135,7 @@ Json::Value DobbySpecGenerator::createAppServiceSDKPlugin(const ApplicationConfi
 }
 
 Json::Value DobbySpecGenerator::createNetworkPlugin(const ApplicationConfiguration& config,
-                                                    const WPEFramework::Exchange::RuntimeConfig& runtimeConfig,
+                                                    const RuntimeConfiguration& runtimeConfig,
                                                     const std::vector<std::pair<std::string, std::string>>& capabilities) const
 {
     Json::Value pluginObj(Json::objectValue);
@@ -1018,7 +1163,7 @@ Json::Value DobbySpecGenerator::createNetworkPlugin(const ApplicationConfigurati
     return pluginObj;
 }
 
-void DobbySpecGenerator::populateClassicPlugins(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig, Json::Value& spec)
+void DobbySpecGenerator::populateClassicPlugins(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig, Json::Value& spec)
 {
     Json::Value pluginsArray(Json::arrayValue);
     // enable the logging plugin
@@ -1079,7 +1224,7 @@ void DobbySpecGenerator::populateClassicPlugins(const ApplicationConfiguration& 
     spec["plugins"] = std::move(pluginsArray);
 }
 
-Json::Value DobbySpecGenerator::createEthanLogPlugin(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig) const
+Json::Value DobbySpecGenerator::createEthanLogPlugin(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig) const
 {
     Json::Value plugin(Json::objectValue);
     static const Json::StaticString name("name");
@@ -1095,12 +1240,9 @@ Json::Value DobbySpecGenerator::createEthanLogPlugin(const ApplicationConfigurat
     static const Json::StaticString debug("debug");
 
     Json::Value levels(Json::arrayValue);
-    if (!runtimeConfig.logLevels.empty())
+    for (const std::string& level : runtimeConfig.logLevels)
     {
-        Json::Reader reader;
-        Json::Value parsed;
-        if (reader.parse(runtimeConfig.logLevels, parsed) && parsed.isArray())
-            levels = parsed;
+        levels.append(level);
     }
     if (levels.empty())
     {
@@ -1121,7 +1263,7 @@ Json::Value DobbySpecGenerator::createEthanLogPlugin(const ApplicationConfigurat
 }
 
 
-Json::Value DobbySpecGenerator::createMulticastSocketPlugin(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig) const
+Json::Value DobbySpecGenerator::createMulticastSocketPlugin(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig) const
 {
     //TODO SUPPORT multicast socket plugin
     /*
@@ -1191,7 +1333,7 @@ Json::Value DobbySpecGenerator::createThunderPlugin(const ApplicationConfigurati
     return plugin;
 }
 
-Json::Value DobbySpecGenerator::createOpenCDMPlugin(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig) const
+Json::Value DobbySpecGenerator::createOpenCDMPlugin(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig) const
 {
     static const Json::StaticString name("name");
     static const Json::StaticString data("data");
@@ -1234,7 +1376,7 @@ void DobbySpecGenerator::initialiseIonHeapsJson()
     mIonMemoryPluginData["heaps"] = std::move(heapsArray);
 }
 
-Json::Value DobbySpecGenerator::createPrivateDataMount(const WPEFramework::Exchange::RuntimeConfig& runtimeConfig) const
+Json::Value DobbySpecGenerator::createPrivateDataMount(const RuntimeConfiguration& runtimeConfig) const
 {
     static const Json::StaticString source("source");
     static const Json::StaticString destination("destination");
@@ -1269,23 +1411,15 @@ Json::Value DobbySpecGenerator::createPrivateDataMount(const WPEFramework::Excha
     return mount;
 }
 
-void DobbySpecGenerator::createFkpsMounts(const ApplicationConfiguration& config, const WPEFramework::Exchange::RuntimeConfig& runtimeConfig, Json::Value& spec) const
+void DobbySpecGenerator::createFkpsMounts(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig, Json::Value& spec) const
 {
-    std::list<std::string> fkpsFiles;
-    JsonArray fkpsFilesArray;
-    fkpsFilesArray.FromString(runtimeConfig.fkpsFiles);
-    for (unsigned int i = 0; i < fkpsFilesArray.Length(); ++i)
-    {
-        fkpsFiles.push_back(fkpsFilesArray[i].String());
-    }
-    if (fkpsFiles.empty())
+    if (runtimeConfig.fkpsFiles.empty())
         return;
 
     // iterate through the files and make sure they're accessible
     const std::string fkpsPathPrefix("/opt/drm/");
-    for (std::list<std::string>::iterator it=fkpsFiles.begin(); it!=fkpsFiles.end(); ++it)
+    for (const std::string& fkpsFile : runtimeConfig.fkpsFiles)
     {
-	std::string fkpsFile = *it;
         const std::string fkpsFilePath = fkpsPathPrefix + fkpsFile;
 
         int fd = open(fkpsFilePath.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);

@@ -1,7 +1,9 @@
 #include <cstdint>
 #include <iostream>
 
+#include "WindowManagerCapabilities.h"
 #include "common/L0Bootstrap.hpp"
+#include "common/L0Expect.hpp"
 #include "common/L0TestTypes.hpp"
 
 // ── RuntimeManager_LifecycleTests.cpp ────────────────────────────────────────
@@ -38,6 +40,9 @@ extern uint32_t Test_Impl_GetInfoEmptyAppInstanceId();
 extern uint32_t Test_Impl_GetInfoNoOCIPlugin();
 extern uint32_t Test_Impl_RunEmptyAppInstanceId();
 extern uint32_t Test_Impl_RunNoWindowManagerConnector();
+#ifdef RALF_PACKAGE_SUPPORT_ENABLED
+extern uint32_t Test_Impl_RunRejectsDisabledRalf();
+#endif
 extern uint32_t Test_Impl_MountReturnsSuccess();
 extern uint32_t Test_Impl_UnmountReturnsSuccess();
 extern uint32_t Test_Impl_GetInstanceReturnsSelf();
@@ -81,6 +86,11 @@ extern uint32_t Test_AIConfig_ResourceManagerClientDisabledByDefault();
 extern uint32_t Test_AIConfig_SvpDisabledByDefault();
 extern uint32_t Test_AIConfig_IPv6DisabledByDefault();
 extern uint32_t Test_AIConfig_PrintAIConfigurationDoesNotCrash();
+#ifdef ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG
+extern uint32_t Test_AIConfig_VendorMounts();
+extern uint32_t Test_AIConfig_InvalidVendorMounts();
+extern uint32_t Test_DobbySpecGenerator_VendorMounts();
+#endif
 extern uint32_t Test_DobbyEventListener_ConstructionAndDestruction();
 extern uint32_t Test_DobbyEventListener_InitializeWithNullOCIPlugin();
 extern uint32_t Test_DobbyEventListener_DeinitializeWithoutInitialize();
@@ -146,7 +156,8 @@ extern uint32_t Test_Ralf_JsonFromFile_EmptyFileReturnsFalse();
 extern uint32_t Test_Ralf_ParseRalPkgInfo_NonExistentFileReturnsFalse();
 extern uint32_t Test_Ralf_ParseRalPkgInfo_MissingPackagesFieldReturnsFalse();
 extern uint32_t Test_Ralf_ParseRalPkgInfo_ValidPackagesFileReturnsTrue();
-extern uint32_t Test_Ralf_ParseRalPkgInfo_EmptyPackagesArraySucceeds();
+extern uint32_t Test_Ralf_ParseRalPkgInfo_EmptyPackagesArrayReturnsFalse();
+extern uint32_t Test_Ralf_ParseRalPkgInfo_InvalidEntryDoesNotPartiallyAppend();
 extern uint32_t Test_Ralf_GetDevNodeMajorMinor_NonExistentNodeReturnsFalse();
 extern uint32_t Test_Ralf_GetDevNodeMajorMinor_DevNullReturnsTrue();
 extern uint32_t Test_Ralf_GetGroupId_UnknownGroupReturnsFalse();
@@ -158,6 +169,7 @@ extern uint32_t Test_Ralf_UnmountOverlayfs_NonMountedPathReturnsFalse();
 extern uint32_t Test_Ralf_GenerateOCIRootfs_FailsDueToNoMountSupport();
 extern uint32_t Test_Ralf_PrepareMergedRootfsMountTargets_DnsmasqFalseCreatesResolvConf();
 extern uint32_t Test_Ralf_PrepareMergedRootfsMountTargets_DnsmasqTrueSkipsResolvConf();
+extern uint32_t Test_Ralf_PrepareMergedRootfsMountTargets_CreatesStandardAndNonBindMountDirectories();
 extern uint32_t Test_Ralf_PrepareMergedRootfsMountTargets_CreatesBindDestinationFileAndDirectory();
 extern uint32_t Test_Ralf_PrepareMergedRootfsMountTargets_SkipsNestedBindUnderTmpfsAncestor();
 
@@ -185,12 +197,21 @@ extern uint32_t Test_NetworkConfigurationHelper_UpdatePermissionBasedNetworkConf
 extern uint32_t Test_NetworkConfigurationHelper_UpdatePermissionBasedNetworkConfiguration_PreservesDnsmasqFalseWithoutInternetPermission();
 extern uint32_t Test_NetworkConfigurationHelper_UpdatePermissionBasedNetworkConfiguration_UsesContainerToHostForLoopbackEndpoints();
 extern uint32_t Test_NetworkConfigurationHelper_UpdateNetworkConfigurationNode_ImportedHostEndpointRoutesToContainerToHost();
+extern uint32_t Test_NetworkConfigurationHelper_UpdateNetworkConfigurationNode_HandlesDialConfig();
+extern uint32_t Test_NetworkConfigurationHelper_UpdateNetworkConfigurationNode_HandlesDialConfig_WhenExistingRuleAndMasqueradeEnabled();
+extern uint32_t Test_NetworkConfigurationHelper_UpdateNetworkConfigurationNode_HandlesDialConfig_WhenExistingRuleAndMasqueradeDisabled();
 
 // ── ralf/RalfPackageBuilder tests ─────────────────────────────────────────────
 extern uint32_t Test_RalfPackageBuilder_ConstructionAndDestruction();
+extern uint32_t Test_RalfVendorLayer_CreatesConfiguredFilesSymlinksAndMountTargets();
+#ifdef ENTOS_RALF_SUPPORT
+extern uint32_t Test_AIConfiguration_LoadsGpuConfigFromRuntimeYaml();
+#endif
 extern uint32_t Test_RalfPackageBuilder_UnmountOverlayfsIfExists_NonExistentPathReturnsFalse();
 extern uint32_t Test_RalfPackageBuilder_UnmountOverlayfsIfExists_EmptyAppInstanceId();
 extern uint32_t Test_RalfPackageBuilder_GenerateRalfDobbySpec_EmptyRalfPkgPathReturnsFalse();
+extern uint32_t Test_RuntimeManager_IsRalfPackage_DispatchesOnRalfPkgPath();
+extern uint32_t Test_RuntimeManager_CleanupRalfInstance_SkipsWidgetInstances();
 extern uint32_t Test_RalfPackageBuilder_GenerateRalfDobbySpec_NonExistentPkgFileReturnsFalse();
 extern uint32_t Test_RalfPackageBuilder_GenerateRalfDobbySpec_MalformedPkgFileReturnsFalse();
 extern uint32_t Test_RalfPackageBuilder_GenerateRalfDobbySpec_PkgFileMissingPackagesFieldReturnsFalse();
@@ -203,16 +224,26 @@ extern uint32_t Test_RalfOCIConfigGenerator_ConstructionAndDestruction();
 extern uint32_t Test_RalfOCIConfigGenerator_ConstructionWithEmptyPackages();
 extern uint32_t Test_RalfOCIConfigGenerator_ConstructionWithMultiplePackages();
 extern uint32_t Test_RalfOCIConfigGenerator_GenerateFailsWhenBaseSpecFileMissing();
-extern uint32_t Test_RalfOCIConfigGenerator_GenerateFailsWhenGraphicsConfigMissing();
 extern uint32_t Test_RalfOCIConfigGenerator_GenerateWithMockBaseSpec();
 extern uint32_t Test_RalfOCIConfigGenerator_MultipleGenerateCallsDoNotCrash();
 extern uint32_t Test_RalfOCIConfigGenerator_GenerateWithDifferentAppInstances();
 extern uint32_t Test_RalfOCIConfigGenerator_LogPathSetCorrectlyInOCIConfig();
+extern uint32_t Test_RalfOCIConfigGenerator_UsesConfiguredRialtoSocketPath();
+extern uint32_t Test_RalfOCIConfigGenerator_LegacyProcessArgsFollowBaseRuntimeAppOrder();
+extern uint32_t Test_RalfOCIConfigGenerator_LegacyProcessArgsRejectMissingBase();
+extern uint32_t Test_RalfOCIConfigGenerator_LegacyProcessArgsAllowAppWithoutEntryPoint();
+extern uint32_t Test_RalfOCIConfigGenerator_NullEntryArgsIsOptional();
+#ifdef ENTOS_RALF_SUPPORT
+extern uint32_t Test_Ralf_GetClassicRalfLaunchInfo();
+#endif
 extern uint32_t Test_RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_MissingPackageTypeReturnsTrue();
 extern uint32_t Test_RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_ValidFireboltPermissionAddsEndpoint();
 extern uint32_t Test_RalfOCIConfigGenerator_ApplyConfigurationToOCIConfig_PermissionsOnlySkipsPermissionNetworkUpdates();
 extern uint32_t Test_RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_FireboltEmptyEnvReturnsFalse();
 extern uint32_t Test_RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_ThunderAddsThunderAccess();
+extern uint32_t Test_RalfOCIConfigGenerator_AppliesRuntimeEnvironmentAndSecrets();
+extern uint32_t Test_RalfOCIConfigGenerator_PrivateDataUsesResolvedImagePath();
+extern uint32_t Test_DobbySpecGenerator_GenerateClassicRalfArgsAndSecrets();
 
 // ── Gateway/ContainerUtils tests ─────────────────────────────────────────────
 extern uint32_t Test_ContainerUtils_GetContainerIpAddress_UnknownContainerReturnsZero();
@@ -275,19 +306,55 @@ extern uint32_t Test_DobbySpecGenerator_GenerateWithEmptyWesterosSocket();
 extern uint32_t Test_DobbySpecGenerator_GenerateSysMemLimitZeroFallsBack();
 extern uint32_t Test_DobbySpecGenerator_GenerateWithNonEmptyAppPorts();
 extern uint32_t Test_DobbySpecGenerator_GetVpuEnabledReturnsFalseForSystemApp();
-extern uint32_t Test_DobbySpecGenerator_GenerateWithEnvVariablesInRuntimeConfig();
+extern uint32_t Test_DobbySpecGenerator_GenerateWithEnvVariablesInRuntimeConfiguration();
+extern uint32_t Test_DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled();
+extern uint32_t Test_DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled();
 extern uint32_t Test_DobbySpecGenerator_GenerateThunderPluginFromCapabilities();
 extern uint32_t Test_DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue();
 extern uint32_t Test_DobbySpecGenerator_GenerateWithEmptyCapabilitiesString();
 extern uint32_t Test_DobbySpecGenerator_GenerateIgnoresRuntimeLogLevelsForEthanLog();
 extern uint32_t Test_DobbySpecGenerator_GstRegistryInjectedWhenRialtoInactive();
 extern uint32_t Test_DobbySpecGenerator_GstRegistryMountedWhenRialtoInactive();
+extern uint32_t Test_RuntimeConfigurationDecoder_FullValidPayload();
+extern uint32_t Test_RuntimeConfigurationDecoder_OptionalDefaults();
+extern uint32_t Test_RuntimeConfigurationDecoder_RejectsMalformedAndNonObjectJson();
+extern uint32_t Test_RuntimeConfigurationDecoder_RejectsWrongScalarTypes();
+extern uint32_t Test_RuntimeConfigurationDecoder_RejectsWrongArrayTypes();
+extern uint32_t Test_RuntimeConfigurationDecoder_RequiresCommandAndUserId();
+extern uint32_t Test_RuntimeConfigurationDecoder_ToleratesUnknownProperties();
 #ifdef ENABLE_RIALTO
 extern uint32_t Test_DobbySpecGenerator_RialtoSocketEnvInjectedWhenRialtoActive();
 extern uint32_t Test_DobbySpecGenerator_GstRegistryEnvAbsentWhenRialtoActive();
 extern uint32_t Test_DobbySpecGenerator_GstRegistryMountAbsentWhenRialtoActive();
 extern uint32_t Test_DobbySpecGenerator_RialtoPrefixedSocketPathUsedInSpec();
 #endif
+
+namespace WPEFramework {
+namespace Plugin {
+
+uint32_t Test_WindowManagerCapabilities_CompositorAccess()
+{
+    L0Test::TestResult result;
+    L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("home-app"),
+                        "privilegedclient", "home app retains SkyApps access");
+    L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("compositor-app"),
+                        "privilegedclient", "compositor app receives SkyApps access");
+    L0Test::ExpectEqStr(result,
+                        buildWindowManagerCapabilities("refresh-rate-60hz,compositor-app,suspend-mode"),
+                        "60hz,privilegedclient,suspendable", "Monarch keeps display hints and SkyApps access");
+    L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("storage,thunder,firebolt"),
+                        "", "ordinary apps do not receive compositor privileges");
+    L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("not-compositor-app,compositor-app-extra"),
+                        "", "only exact compositor capability names grant access");
+    L0Test::ExpectEqStr(result,
+                        buildWindowManagerCapabilities("issue-notifications,suspend-mode,refresh-rate-60hz,mediarite-underlay,game-controller"),
+                        "overlayenabled,suspendable,60hz,mediarite,gamecontrollersupport",
+                        "unrelated display capabilities remain unchanged");
+    return result.failures;
+}
+
+} // namespace Plugin
+} // namespace WPEFramework
 
 int main()
 {
@@ -333,6 +400,9 @@ int main()
         { "Impl_GetInfoNoOCIPlugin",                                                 Test_Impl_GetInfoNoOCIPlugin },
         { "Impl_RunEmptyAppInstanceId",                                              Test_Impl_RunEmptyAppInstanceId },
         { "Impl_RunNoWindowManagerConnector",                                        Test_Impl_RunNoWindowManagerConnector },
+#ifdef RALF_PACKAGE_SUPPORT_ENABLED
+        { "Impl_RunRejectsDisabledRalf",                                             Test_Impl_RunRejectsDisabledRalf },
+#endif
         { "Impl_MountReturnsSuccess",                                                Test_Impl_MountReturnsSuccess },
         { "Impl_UnmountReturnsSuccess",                                              Test_Impl_UnmountReturnsSuccess },
         { "Impl_GetInstanceReturnsSelf",                                             Test_Impl_GetInstanceReturnsSelf },
@@ -376,10 +446,16 @@ int main()
         { "AIConfig_SvpDisabledByDefault",                                           Test_AIConfig_SvpDisabledByDefault },
         { "AIConfig_IPv6DisabledByDefault",                                          Test_AIConfig_IPv6DisabledByDefault },
         { "AIConfig_PrintAIConfigurationDoesNotCrash",                               Test_AIConfig_PrintAIConfigurationDoesNotCrash },
+    #ifdef ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG
+        { "AIConfig_VendorMounts",                                                  Test_AIConfig_VendorMounts },
+        { "AIConfig_InvalidVendorMounts",                                           Test_AIConfig_InvalidVendorMounts },
+        { "DobbySpecGenerator_VendorMounts",                                         Test_DobbySpecGenerator_VendorMounts },
+    #endif
         { "DobbyEventListener_ConstructionAndDestruction",                           Test_DobbyEventListener_ConstructionAndDestruction },
         { "DobbyEventListener_InitializeWithNullOCIPlugin",                          Test_DobbyEventListener_InitializeWithNullOCIPlugin },
         { "DobbyEventListener_DeinitializeWithoutInitialize",                        Test_DobbyEventListener_DeinitializeWithoutInitialize },
         { "DobbyEventListener_DoubleDeinitialize",                                   Test_DobbyEventListener_DoubleDeinitialize },
+        { "WindowManagerCapabilities_CompositorAccess",                             WPEFramework::Plugin::Test_WindowManagerCapabilities_CompositorAccess },
         { "WindowManagerConnector_ConstructionAndDestruction",                       Test_WindowManagerConnector_ConstructionAndDestruction },
         { "WindowManagerConnector_IsPluginInitializedReturnsFalseInitially",         Test_WindowManagerConnector_IsPluginInitializedReturnsFalseInitially },
         { "WindowManagerConnector_InitializeWithNullServiceReturnsFalse",            Test_WindowManagerConnector_InitializeWithNullServiceReturnsFalse },
@@ -438,13 +514,22 @@ int main()
         { "DobbySpecGenerator_GenerateSysMemLimitZeroFallsBack",                     Test_DobbySpecGenerator_GenerateSysMemLimitZeroFallsBack },
         { "DobbySpecGenerator_GenerateWithNonEmptyAppPorts",                         Test_DobbySpecGenerator_GenerateWithNonEmptyAppPorts },
         { "DobbySpecGenerator_GetVpuEnabledReturnsFalseForSystemApp",                Test_DobbySpecGenerator_GetVpuEnabledReturnsFalseForSystemApp },
-        { "DobbySpecGenerator_GenerateWithEnvVariablesInRuntimeConfig",              Test_DobbySpecGenerator_GenerateWithEnvVariablesInRuntimeConfig },
+        { "DobbySpecGenerator_GenerateWithEnvVariablesInRuntimeConfiguration",       Test_DobbySpecGenerator_GenerateWithEnvVariablesInRuntimeConfiguration },
+        { "DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled",    Test_DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled },
+        { "DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled",     Test_DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled },
         { "DobbySpecGenerator_GenerateThunderPluginFromCapabilities",                Test_DobbySpecGenerator_GenerateThunderPluginFromCapabilities },
         { "DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue",            Test_DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue },
         { "DobbySpecGenerator_GenerateWithEmptyCapabilitiesString",                  Test_DobbySpecGenerator_GenerateWithEmptyCapabilitiesString },
         { "DobbySpecGenerator_GenerateIgnoresRuntimeLogLevelsForEthanLog",           Test_DobbySpecGenerator_GenerateIgnoresRuntimeLogLevelsForEthanLog },
         { "DobbySpecGenerator_GstRegistryInjectedWhenRialtoInactive",                Test_DobbySpecGenerator_GstRegistryInjectedWhenRialtoInactive },
         { "DobbySpecGenerator_GstRegistryMountedWhenRialtoInactive",                 Test_DobbySpecGenerator_GstRegistryMountedWhenRialtoInactive },
+        { "RuntimeConfigurationDecoder_FullValidPayload",                            Test_RuntimeConfigurationDecoder_FullValidPayload },
+        { "RuntimeConfigurationDecoder_OptionalDefaults",                            Test_RuntimeConfigurationDecoder_OptionalDefaults },
+        { "RuntimeConfigurationDecoder_RejectsMalformedAndNonObjectJson",             Test_RuntimeConfigurationDecoder_RejectsMalformedAndNonObjectJson },
+        { "RuntimeConfigurationDecoder_RejectsWrongScalarTypes",                     Test_RuntimeConfigurationDecoder_RejectsWrongScalarTypes },
+        { "RuntimeConfigurationDecoder_RejectsWrongArrayTypes",                      Test_RuntimeConfigurationDecoder_RejectsWrongArrayTypes },
+        { "RuntimeConfigurationDecoder_RequiresCommandAndUserId",                    Test_RuntimeConfigurationDecoder_RequiresCommandAndUserId },
+        { "RuntimeConfigurationDecoder_ToleratesUnknownProperties",                  Test_RuntimeConfigurationDecoder_ToleratesUnknownProperties },
 #ifdef ENABLE_RIALTO
         { "DobbySpecGenerator_RialtoSocketEnvInjectedWhenRialtoActive",              Test_DobbySpecGenerator_RialtoSocketEnvInjectedWhenRialtoActive },
         { "DobbySpecGenerator_GstRegistryEnvAbsentWhenRialtoActive",                 Test_DobbySpecGenerator_GstRegistryEnvAbsentWhenRialtoActive },
@@ -483,7 +568,8 @@ int main()
         { "Ralf_ParseRalPkgInfo_NonExistentFileReturnsFalse",                        Test_Ralf_ParseRalPkgInfo_NonExistentFileReturnsFalse },
         { "Ralf_ParseRalPkgInfo_MissingPackagesFieldReturnsFalse",                   Test_Ralf_ParseRalPkgInfo_MissingPackagesFieldReturnsFalse },
         { "Ralf_ParseRalPkgInfo_ValidPackagesFileReturnsTrue",                       Test_Ralf_ParseRalPkgInfo_ValidPackagesFileReturnsTrue },
-        { "Ralf_ParseRalPkgInfo_EmptyPackagesArraySucceeds",                         Test_Ralf_ParseRalPkgInfo_EmptyPackagesArraySucceeds },
+        { "Ralf_ParseRalPkgInfo_EmptyPackagesArrayReturnsFalse",                     Test_Ralf_ParseRalPkgInfo_EmptyPackagesArrayReturnsFalse },
+        { "Ralf_ParseRalPkgInfo_InvalidEntryDoesNotPartiallyAppend",                 Test_Ralf_ParseRalPkgInfo_InvalidEntryDoesNotPartiallyAppend },
         { "Ralf_GetDevNodeMajorMinor_NonExistentNodeReturnsFalse",                   Test_Ralf_GetDevNodeMajorMinor_NonExistentNodeReturnsFalse },
         { "Ralf_GetDevNodeMajorMinor_DevNullReturnsTrue",                            Test_Ralf_GetDevNodeMajorMinor_DevNullReturnsTrue },
         { "Ralf_GetGroupId_UnknownGroupReturnsFalse",                                Test_Ralf_GetGroupId_UnknownGroupReturnsFalse },
@@ -495,6 +581,7 @@ int main()
         { "Ralf_GenerateOCIRootfs_FailsDueToNoMountSupport",                         Test_Ralf_GenerateOCIRootfs_FailsDueToNoMountSupport },
         { "Ralf_PrepareMergedRootfsMountTargets_DnsmasqFalseCreatesResolvConf",      Test_Ralf_PrepareMergedRootfsMountTargets_DnsmasqFalseCreatesResolvConf },
         { "Ralf_PrepareMergedRootfsMountTargets_DnsmasqTrueSkipsResolvConf",         Test_Ralf_PrepareMergedRootfsMountTargets_DnsmasqTrueSkipsResolvConf },
+        { "Ralf_PrepareMergedRootfsMountTargets_CreatesStandardAndNonBindMountDirectories", Test_Ralf_PrepareMergedRootfsMountTargets_CreatesStandardAndNonBindMountDirectories },
         { "Ralf_PrepareMergedRootfsMountTargets_CreatesBindDestinationFileAndDirectory", Test_Ralf_PrepareMergedRootfsMountTargets_CreatesBindDestinationFileAndDirectory },
         { "Ralf_PrepareMergedRootfsMountTargets_SkipsNestedBindUnderTmpfsAncestor",  Test_Ralf_PrepareMergedRootfsMountTargets_SkipsNestedBindUnderTmpfsAncestor },
 
@@ -522,12 +609,21 @@ int main()
         { "NetworkConfigurationHelper_UpdatePermissionBasedNetworkConfiguration_PreservesDnsmasqFalseWithoutInternetPermission", Test_NetworkConfigurationHelper_UpdatePermissionBasedNetworkConfiguration_PreservesDnsmasqFalseWithoutInternetPermission },
         { "NetworkConfigurationHelper_UpdatePermissionBasedNetworkConfiguration_UsesContainerToHostForLoopbackEndpoints", Test_NetworkConfigurationHelper_UpdatePermissionBasedNetworkConfiguration_UsesContainerToHostForLoopbackEndpoints },
         { "NetworkConfigurationHelper_UpdateNetworkConfigurationNode_ImportedHostEndpointRoutesToContainerToHost", Test_NetworkConfigurationHelper_UpdateNetworkConfigurationNode_ImportedHostEndpointRoutesToContainerToHost },
+        { "NetworkConfigurationHelper_UpdateNetworkConfigurationNode_HandlesDialConfig", Test_NetworkConfigurationHelper_UpdateNetworkConfigurationNode_HandlesDialConfig },
+        { "NetworkConfigurationHelper_UpdateNetworkConfigurationNode_HandlesDialConfig_WhenExistingRuleAndMasqueradeEnabled", Test_NetworkConfigurationHelper_UpdateNetworkConfigurationNode_HandlesDialConfig_WhenExistingRuleAndMasqueradeEnabled },
+        { "NetworkConfigurationHelper_UpdateNetworkConfigurationNode_HandlesDialConfig_WhenExistingRuleAndMasqueradeDisabled", Test_NetworkConfigurationHelper_UpdateNetworkConfigurationNode_HandlesDialConfig_WhenExistingRuleAndMasqueradeDisabled },
 
         // ── ralf/RalfPackageBuilder tests ────────────────────────────────────
         { "RalfPackageBuilder_ConstructionAndDestruction",                           Test_RalfPackageBuilder_ConstructionAndDestruction },
+        { "RalfVendorLayer_CreatesConfiguredFilesSymlinksAndMountTargets",          Test_RalfVendorLayer_CreatesConfiguredFilesSymlinksAndMountTargets },
+    #ifdef ENTOS_RALF_SUPPORT
+        { "AIConfiguration_LoadsGpuConfigFromRuntimeYaml",                          Test_AIConfiguration_LoadsGpuConfigFromRuntimeYaml },
+    #endif
         { "RalfPackageBuilder_UnmountOverlayfsIfExists_NonExistentPathReturnsFalse", Test_RalfPackageBuilder_UnmountOverlayfsIfExists_NonExistentPathReturnsFalse },
         { "RalfPackageBuilder_UnmountOverlayfsIfExists_EmptyAppInstanceId",          Test_RalfPackageBuilder_UnmountOverlayfsIfExists_EmptyAppInstanceId },
         { "RalfPackageBuilder_GenerateRalfDobbySpec_EmptyRalfPkgPathReturnsFalse",   Test_RalfPackageBuilder_GenerateRalfDobbySpec_EmptyRalfPkgPathReturnsFalse },
+        { "RuntimeManager_IsRalfPackage_DispatchesOnRalfPkgPath",                    Test_RuntimeManager_IsRalfPackage_DispatchesOnRalfPkgPath },
+        { "RuntimeManager_CleanupRalfInstance_SkipsWidgetInstances",                 Test_RuntimeManager_CleanupRalfInstance_SkipsWidgetInstances },
         { "RalfPackageBuilder_GenerateRalfDobbySpec_NonExistentPkgFileReturnsFalse", Test_RalfPackageBuilder_GenerateRalfDobbySpec_NonExistentPkgFileReturnsFalse },
         { "RalfPackageBuilder_GenerateRalfDobbySpec_MalformedPkgFileReturnsFalse",   Test_RalfPackageBuilder_GenerateRalfDobbySpec_MalformedPkgFileReturnsFalse },
         { "RalfPackageBuilder_GenerateRalfDobbySpec_PkgFileMissingPackagesField",    Test_RalfPackageBuilder_GenerateRalfDobbySpec_PkgFileMissingPackagesFieldReturnsFalse },
@@ -540,16 +636,26 @@ int main()
         { "RalfOCIConfigGenerator_ConstructionWithEmptyPackages",                    Test_RalfOCIConfigGenerator_ConstructionWithEmptyPackages },
         { "RalfOCIConfigGenerator_ConstructionWithMultiplePackages",                 Test_RalfOCIConfigGenerator_ConstructionWithMultiplePackages },
         { "RalfOCIConfigGenerator_GenerateFailsWhenBaseSpecFileMissing",             Test_RalfOCIConfigGenerator_GenerateFailsWhenBaseSpecFileMissing },
-        { "RalfOCIConfigGenerator_GenerateFailsWhenGraphicsConfigMissing",           Test_RalfOCIConfigGenerator_GenerateFailsWhenGraphicsConfigMissing },
         { "RalfOCIConfigGenerator_GenerateWithMockBaseSpec",                         Test_RalfOCIConfigGenerator_GenerateWithMockBaseSpec },
         { "RalfOCIConfigGenerator_MultipleGenerateCallsDoNotCrash",                  Test_RalfOCIConfigGenerator_MultipleGenerateCallsDoNotCrash },
         { "RalfOCIConfigGenerator_GenerateWithDifferentAppInstances",                Test_RalfOCIConfigGenerator_GenerateWithDifferentAppInstances },
         { "RalfOCIConfigGenerator_LogPathSetCorrectlyInOCIConfig",                   Test_RalfOCIConfigGenerator_LogPathSetCorrectlyInOCIConfig },
+        { "RalfOCIConfigGenerator_UsesConfiguredRialtoSocketPath",                   Test_RalfOCIConfigGenerator_UsesConfiguredRialtoSocketPath },
+        { "RalfOCIConfigGenerator_LegacyProcessArgsFollowBaseRuntimeAppOrder",        Test_RalfOCIConfigGenerator_LegacyProcessArgsFollowBaseRuntimeAppOrder },
+        { "RalfOCIConfigGenerator_LegacyProcessArgsRejectMissingBase",                Test_RalfOCIConfigGenerator_LegacyProcessArgsRejectMissingBase },
+        { "RalfOCIConfigGenerator_LegacyProcessArgsAllowAppWithoutEntryPoint",        Test_RalfOCIConfigGenerator_LegacyProcessArgsAllowAppWithoutEntryPoint },
+        { "RalfOCIConfigGenerator_NullEntryArgsIsOptional",                            Test_RalfOCIConfigGenerator_NullEntryArgsIsOptional },
+    #ifdef ENTOS_RALF_SUPPORT
+        { "Ralf_GetClassicRalfLaunchInfo",                                          Test_Ralf_GetClassicRalfLaunchInfo },
+    #endif
         { "RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_MissingPackageTypeReturnsTrue", Test_RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_MissingPackageTypeReturnsTrue },
         { "RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_ValidFireboltPermissionAddsEndpoint", Test_RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_ValidFireboltPermissionAddsEndpoint },
         { "RalfOCIConfigGenerator_ApplyConfigurationToOCIConfig_PermissionsOnlySkipsPermissionNetworkUpdates", Test_RalfOCIConfigGenerator_ApplyConfigurationToOCIConfig_PermissionsOnlySkipsPermissionNetworkUpdates },
         { "RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_FireboltEmptyEnvReturnsFalse", Test_RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_FireboltEmptyEnvReturnsFalse },
         { "RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_ThunderAddsThunderAccess", Test_RalfOCIConfigGenerator_ApplyPermissionsToOCIConfig_ThunderAddsThunderAccess },
+        { "RalfOCIConfigGenerator_AppliesRuntimeEnvironmentAndSecrets", Test_RalfOCIConfigGenerator_AppliesRuntimeEnvironmentAndSecrets },
+        { "RalfOCIConfigGenerator_PrivateDataUsesResolvedImagePath", Test_RalfOCIConfigGenerator_PrivateDataUsesResolvedImagePath },
+        { "DobbySpecGenerator_GenerateClassicRalfArgsAndSecrets", Test_DobbySpecGenerator_GenerateClassicRalfArgsAndSecrets },
 
         // ── Gateway/ContainerUtils tests ─────────────────────────────────────
         { "ContainerUtils_GetContainerIpAddress_UnknownContainerReturnsZero",        Test_ContainerUtils_GetContainerIpAddress_UnknownContainerReturnsZero },
