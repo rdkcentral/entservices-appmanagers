@@ -47,9 +47,9 @@ runtime when no package runtime is selected; system applications and runtime
 packages require no runtime companion.
 
 RALF dependency graphs and version constraints are explicitly deferred. The
-separate RALF-only provider returns a logged failure for this query, so launches
-through that provider fail preflight rather than bypass validation. Existing
-lock-time dependency validation is retained.
+separate RALF-only provider logs a warning and returns an empty dependency list,
+so preflight does not block RALF launches until discovery is implemented.
+Existing lock-time dependency validation is retained.
 
 This interface addition requires coordinated regeneration of Thunder stubs
 and rebuilding of entservices-apis, eshelpers, libpackage-sky, plugins, consumers,

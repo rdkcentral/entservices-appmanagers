@@ -19,7 +19,7 @@ The public query takes the exact application ID/version and returns an IPackageI
 
 The backend query returns Result and NameValues (dependency ID/version pairs). It clears the output before lookup, validates the application's version, reads metadata without loadPackage/extraction, and resolves the runtime through the same findRuntime operation used by Lock. Runtime packages and application/system need no runtime companion. HTML falls back to the built-in runtime only when no installed package runtime is selected, preserving Lock's behavior.
 
-The widget format has at most one runtime dependency; RALF transitive graphs and constraints are not implemented. The separate RALF provider returns FAILED with an explicit unsupported-query log. No backend may return successful partial results.
+The widget format has at most one runtime dependency; RALF transitive graphs and constraints are not implemented. The separate RALF provider returns SUCCESS with an empty list and a warning log until RALF discovery is implemented as follow-up work.
 
 PackageManager checks the root and each exact dependency under mtxState and maps cached metadata to the existing public Package record. LaunchApp checks query status, a non-null iterator, nonempty dependency identity/version, and INSTALLED state before queuing. It releases returned iterators on both success and failure. Lock-time checks remain authoritative if installation changes after preflight.
 

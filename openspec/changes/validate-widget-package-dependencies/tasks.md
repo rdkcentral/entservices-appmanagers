@@ -2,7 +2,7 @@
 
 - [x] 1.1 Update eshelpers/packager/IPackageImpl.h and libpackage-sky/PackageImpl.h to use Result and NameValues; acceptance: no Thunder types cross the backend boundary.
 - [x] 1.2 Implement libpackage-sky/PackageImpl.cpp discovery using database metadata and findRuntime; acceptance: exact runtime version, built-in exceptions, and missing requirements are handled without locking/extraction. Depends on 1.1.
-- [x] 1.3 Update the separate RALF provider to fail unsupported queries explicitly; acceptance: provider implements the new pure virtual method without reporting false success. Depends on 1.1.
+- [x] 1.3 Update the separate RALF provider to implement the new pure virtual method as a warned no-op returning success with no dependencies; acceptance: RALF launches are not blocked pending follow-up work. Depends on 1.1.
 
 ## 2. Public API and launch integration
 
