@@ -24,6 +24,8 @@
 #include <vector>
 #include <cstdio>
 #include <mutex>
+#include <chrono>
+#include <thread>
 
 #include "AppManager.h"
 #include "AppManagerImplementation.h"
@@ -3951,6 +3953,73 @@ TEST_F(AppManagerTest, LaunchAppLockFailureLockReturnError)
 }
 
 /*
+ * Test Case for LaunchAppInvalidEnvKeepsLoadedAppTelemetryContext
+ * A loaded PAUSED app receives a launch whose launchArgs.env fails validation.
+ * The rejected request must not install its launch action/context on the live app,
+ * otherwise a later crash would be reported as an AppLaunchError.
+ */
+TEST_F(AppManagerTest, LaunchAppInvalidEnvKeepsLoadedAppTelemetryContext)
+{
+    Core::hresult status = createResources();
+    EXPECT_EQ(Core::ERROR_NONE, status);
+
+    const time_t runningActionTime = 12345;
+    PrimeLoadedAppPackageCache(APPMANAGER_APP_ID);
+    AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [&](Plugin::AppInfo& a) {
+        a.setAppInstanceId(APPMANAGER_APP_INSTANCE);
+        a.setAppNewState(Exchange::IAppManager::AppLifecycleState::APP_STATE_PAUSED);
+        a.setLaunchTelemetryContext(Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED,
+            "running-intent", APPMANAGER_APP_VERSION);
+        a.setLaunchReachedActive(true);
+        a.setCompletionReported(true);
+        a.setCurrentAction(Plugin::AppManagerImplementation::APP_ACTION_NONE);
+        a.setCurrentActionTime(runningActionTime);
+    });
+
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillRepeatedly([&](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mLifecycleManagerMock, IsAppLoaded(::testing::_, ::testing::_))
+        .WillRepeatedly([&](const std::string& appId, bool& loaded) {
+            loaded = true;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+    EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+    EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(APPMANAGER_APP_ID, "replacement-intent", R"({"env":"invalid"})"));
+
+    /* The worker records the requested version just before validating launchArgs.env. */
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(JOB_DRAIN_TIMEOUT);
+    while ((AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID) != APPMANAGER_APP_VERSION) &&
+           (std::chrono::steady_clock::now() < deadline))
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(APPMANAGER_APP_VERSION, AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID));
+    std::this_thread::sleep_for(std::chrono::milliseconds(DRAIN_TIMEOUT));
+
+    Plugin::AppInfo running;
+    ASSERT_TRUE(AppInfoManager::getInstance().get(APPMANAGER_APP_ID, running));
+    EXPECT_EQ(AppManagerTypes::APP_ACTION_NONE, running.getCurrentAction());
+    EXPECT_EQ(runningActionTime, running.getCurrentActionTime());
+    EXPECT_TRUE(running.hasLaunchReachedActive());
+    EXPECT_TRUE(running.isCompletionReported());
+    EXPECT_EQ("running-intent", running.getLaunchTelemetryIntent());
+
+    if (status == Core::ERROR_NONE)
+    {
+        releaseResources();
+    }
+}
+
+/*
  * Test Case for GetCustomValuesWithAipathFile
  * Setting up AppManager Plugin with full resources
  * Mocking fopen() to return a non-null FILE pointer simulating /tmp/aipath file exists
@@ -5421,7 +5490,7 @@ TEST_F(AppLaunchErrorTest, RejectedReplacementLockUsesRequestContextWithoutReset
     EXPECT_TRUE(running.hasLaunchReachedActive());
     EXPECT_TRUE(running.isCompletionReported());
     EXPECT_EQ("running-intent", running.getLaunchTelemetryIntent());
-    EXPECT_EQ(Plugin::AppManagerImplementation::APP_ACTION_LAUNCH, running.getCurrentAction());
+    EXPECT_EQ(AppManagerTypes::APP_ACTION_LAUNCH, running.getCurrentAction());
     EXPECT_EQ(runningActionTime, running.getCurrentActionTime());
 }
 

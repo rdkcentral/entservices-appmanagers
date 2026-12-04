@@ -292,26 +292,21 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                         const bool deferredReplacementLockAcquired = (deferredReplacementLockCandidate && (Core::ERROR_NONE == status) && (false == packageLockAcquired));
                         if (status == Core::ERROR_NONE)
                         {
-                            // Update timestamp after packageLock succeeds (app entry now exists in mAppInfo)
-                            if ((APP_ACTION_LAUNCH == action) || (APP_ACTION_PRELOAD == action))
                             {
                                 // packageLock may have swapped in the running package, so report that version.
                                 const std::string acceptedVersion = packageData.version.empty() ?
                                     launchContext.getLaunchTelemetryVersion() : packageData.version;
-                                AppInfoManager::getInstance().upsert(appId, [&](AppInfo& appInfo) {
-                                    appInfo.setLaunchTelemetryContext(launchContext.getLaunchInitialState(),
-                                        launchContext.getLaunchTelemetryIntent(), acceptedVersion);
-                                });
-                                updateCurrentAction(appId, action);
+                                const std::string requestIntent = launchContext.getLaunchTelemetryIntent();
+                                launchContext.setLaunchTelemetryContext(launchContext.getLaunchInitialState(),
+                                    requestIntent, acceptedVersion);
                             }
-                            updateCurrentActionTime(appId, actualStartTime, action);
                             std::string runtimeConfigPayload = packageData.configMetadata;
                             std::string payloadError;
                             Utils::RuntimeConfigPayload runtimeConfig;
                             if (!runtimeConfig.Parse(runtimeConfigPayload, payloadError))
                             {
                                 LOGERR("Invalid runtime configuration payload for appId=%s: %s", appId.c_str(), payloadError.c_str());
-                                appManagerTelemetryReporting.reportTelemetryErrorData(appId, action, AppManagerImplementation::ERROR_PACKAGE_INVALID);
+                                appManagerTelemetryReporting.reportTelemetryErrorData(appId, action, AppManagerImplementation::ERROR_PACKAGE_INVALID, &launchContext);
                                 status = Core::ERROR_INVALID_PARAMETER;
                             }
                             else
@@ -397,6 +392,14 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
 
                                 if (status == Core::ERROR_NONE)
                                 {
+                                    // Install the request's telemetry context only after all pre-launch validation has
+                                    // passed, so a rejected request cannot leave a loaded app looking like a pending launch.
+                                    AppInfoManager::getInstance().upsert(appId, [&](AppInfo& appInfo) {
+                                        appInfo.setLaunchTelemetryContext(launchContext.getLaunchInitialState(),
+                                            launchContext.getLaunchTelemetryIntent(), launchContext.getLaunchTelemetryVersion());
+                                    });
+                                    updateCurrentAction(appId, action);
+                                    updateCurrentActionTime(appId, actualStartTime, action);
                                     mAdminLock.Lock();
                                     if (nullptr == mLifecycleInterfaceConnector)
                                     {
