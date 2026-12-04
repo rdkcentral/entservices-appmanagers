@@ -3970,10 +3970,11 @@ TEST_F(AppManagerTest, LaunchAppInvalidEnvKeepsLoadedAppTelemetryContext)
         a.setAppNewState(Exchange::IAppManager::AppLifecycleState::APP_STATE_PAUSED);
         a.setLaunchTelemetryContext(Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED,
             "running-intent", APPMANAGER_APP_VERSION);
-        a.setLaunchReachedActive(true);
-        a.setCompletionReported(true);
         a.setCurrentAction(Plugin::AppManagerImplementation::APP_ACTION_NONE);
         a.setCurrentActionTime(runningActionTime);
+        a.setLaunchReachedActive(true);
+        // setCurrentAction() clears the completion flag, so set it last.
+        a.setCompletionReported(true);
     });
 
     EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
@@ -5177,6 +5178,8 @@ protected:
         if (!Plugin::Utils::isTelemetryMetricsEnabled()) {
             GTEST_SKIP() << "Build with AIMANAGERS_TELEMETRY_METRICS_SUPPORT=ON";
         }
+        // The TelemetryMetrics client is process-wide; drop any instance cached by an earlier test.
+        Plugin::Utils::TelemetryMetricsClient().reset();
         ASSERT_EQ(Core::ERROR_NONE, createResources());
         telemetry = Core::Service<AppCrashTelemetryMock>::Create<AppCrashTelemetryMock>();
         EXPECT_CALL(*mServiceMock, QueryInterfaceByCallsign(Exchange::ITelemetryMetrics::ID, "org.rdk.TelemetryMetrics"))
@@ -5191,6 +5194,8 @@ protected:
     {
         if (nullptr != telemetry) {
             releaseResources();
+            // Release the cached client's reference so this mock is destroyed and verified here.
+            Plugin::Utils::TelemetryMetricsClient().reset();
             telemetry->Release();
         }
     }
