@@ -145,10 +145,9 @@ namespace ralf
          * @param ociConfigRootNode The root node of the OCI config JSON.
          * @param configNode The config node containing the memory configuration.
          * @param packageType The type of the Ralf package (e.g., "application" or "runtime").
-         * @return true if the memory configuration was added from package, false if default value is added.
          */
 
-        bool addMemoryConfigToOCIConfig(Json::Value &ociConfigRootNode, const Json::Value &configNode, const std::string &packageType);
+        void addMemoryConfigToOCIConfig(Json::Value &ociConfigRootNode, const Json::Value &configNode, const std::string &packageType);
         /**
          * Adds a key-value pair to the environment section of the OCI config JSON.
          * @param ociConfigRootNode The root node of the OCI config JSON.
