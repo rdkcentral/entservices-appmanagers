@@ -26,4 +26,4 @@ Affected repositories: entservices-apis, entservices-appmanagers, eshelpers, lib
 
 ## Non-goals
 
-RALF dependency graphs, version constraints, package installation, changes to preload behavior, and replacing lock-time validation are explicitly deferred. The RALF-only provider must fail explicitly rather than claim an empty dependency list.
+RALF dependency graphs, version constraints, package installation, changes to preload behavior, and replacing lock-time validation are explicitly deferred. The RALF-only provider temporarily returns an empty dependency list with a warning so RALF launches are not blocked.

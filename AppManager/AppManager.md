@@ -46,8 +46,8 @@ A valid empty iterator permits applications without package dependencies.
 
 The widget backend resolves its runtime package using the same database lookup
 as package locking; built-in runtimes retain their existing exceptions. General
-RALF dependency discovery is deferred, and the RALF-only provider fails this
-query explicitly. `PreloadApp` is unchanged. Normal package locking still runs
+RALF dependency discovery is deferred, and the RALF-only provider reports no
+dependencies (with a warning), so RALF launches are not blocked by this check. `PreloadApp` is unchanged. Normal package locking still runs
 when queued launch work executes, because preflight does not pin packages or
 prevent installations from changing after the query.
 

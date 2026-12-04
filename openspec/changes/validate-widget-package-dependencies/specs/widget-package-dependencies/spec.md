@@ -46,7 +46,7 @@ Regenerate Thunder stubs and API documentation, then rebuild all interface consu
 
 ## Constraints
 
-RALF dependency discovery, transitive graphs, and version constraints are deferred. The separate RALF backend SHALL fail the query explicitly.
+RALF dependency discovery, transitive graphs, and version constraints are deferred. The separate RALF backend SHALL log a warning and return success with no dependencies, so RALF launches are not blocked until follow-up work.
 
 ## Testing
 
