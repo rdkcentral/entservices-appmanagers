@@ -390,6 +390,16 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                                     status = Core::ERROR_GENERAL;
                                 }
 
+                                if (Core::ERROR_NONE != status)
+                                {
+                                    appManagerTelemetryReporting.reportTelemetryErrorData(
+                                        appId, action,
+                                        (Core::ERROR_INVALID_PARAMETER == status)
+                                            ? AppManagerImplementation::ERROR_INVALID_PARAMS
+                                            : AppManagerImplementation::ERROR_INTERNAL,
+                                        &launchContext);
+                                }
+
                                 if (status == Core::ERROR_NONE)
                                 {
                                     // Install the request's telemetry context only after all pre-launch validation has

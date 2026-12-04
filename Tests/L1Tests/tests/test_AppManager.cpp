@@ -5278,10 +5278,13 @@ TEST_P(AppCrashedCompletionTest, UnexpectedCrashCapturesVersionBeforeCleanupAndP
         APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::ACTIVE,
         Exchange::ILifecycleManager::UNLOADED, "unexpectedTermination");
     EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppUnloaded) & AppManager_onAppUnloaded);
+    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged) &
+        AppManager_onAppLifecycleStateChanged);
     mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
         APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::ACTIVE,
         Exchange::ILifecycleManager::UNLOADED, "unexpectedTermination");
-    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppUnloaded) & AppManager_onAppUnloaded);
+    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged) &
+        AppManager_onAppLifecycleStateChanged);
     mAppManagerImpl->Unregister(&notification);
 }
 
@@ -5407,7 +5410,14 @@ TEST_P(AppCrashedSuppressionTest, IntentionalUnloadOrStaleInstanceDoesNotPublish
     mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
         APPMANAGER_APP_ID, instance, Exchange::ILifecycleManager::ACTIVE,
         Exchange::ILifecycleManager::UNLOADED, staleInstance ? "unexpectedTermination" : "");
-    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppUnloaded) & AppManager_onAppUnloaded);
+    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged) &
+        AppManager_onAppLifecycleStateChanged);
+    if (staleInstance) {
+        /* Unload cleanup is skipped for a stale instance, so let the state-change telemetry path drain. */
+        std::this_thread::sleep_for(std::chrono::milliseconds(DRAIN_TIMEOUT));
+    } else {
+        EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppUnloaded) & AppManager_onAppUnloaded);
+    }
     mAppManagerImpl->Unregister(&notification);
 }
 
@@ -5445,6 +5455,58 @@ protected:
             });
     }
 };
+
+TEST_F(AppLaunchErrorTest, InvalidLaunchEnvPublishesLaunchErrorWithRequestContext)
+{
+    PrimeLoadedAppPackageCache(APPMANAGER_APP_ID);
+    AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [&](AppInfo& app) {
+        app.setAppInstanceId(APPMANAGER_APP_INSTANCE);
+        app.setAppNewState(Exchange::IAppManager::APP_STATE_PAUSED);
+        app.setLaunchTelemetryContext(Exchange::IAppManager::APP_STATE_UNLOADED,
+            "running-intent", APPMANAGER_APP_VERSION);
+        app.setCurrentAction(AppManagerTypes::APP_ACTION_NONE);
+        app.setLaunchReachedActive(true);
+        app.setCompletionReported(true);
+    });
+
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillRepeatedly([&](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mLifecycleManagerMock, IsAppLoaded(::testing::_, ::testing::_))
+        .WillRepeatedly([&](const std::string&, bool& loaded) {
+            loaded = true;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+    EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+    EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+
+    ExpectLaunchError("PAUSED", "INTERACTIVE_APP",
+        Exchange::IAppManager::APP_ERROR_INVALID_PARAM, "replacement-intent");
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(
+        APPMANAGER_APP_ID, "replacement-intent", R"({"env":"invalid"})"));
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(JOB_DRAIN_TIMEOUT);
+    while ((AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID) != APPMANAGER_APP_VERSION) &&
+           (std::chrono::steady_clock::now() < deadline))
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(APPMANAGER_APP_VERSION, AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID));
+    std::this_thread::sleep_for(std::chrono::milliseconds(DRAIN_TIMEOUT));
+
+    AppInfo running;
+    ASSERT_TRUE(AppInfoManager::getInstance().get(APPMANAGER_APP_ID, running));
+    EXPECT_EQ(AppManagerTypes::APP_ACTION_NONE, running.getCurrentAction());
+    EXPECT_TRUE(running.hasLaunchReachedActive());
+    EXPECT_TRUE(running.isCompletionReported());
+    EXPECT_EQ("running-intent", running.getLaunchTelemetryIntent());
+}
 
 TEST_F(AppLaunchErrorTest, PackageLockFailurePublishesFullHomeAppPayloadByDefault)
 {
