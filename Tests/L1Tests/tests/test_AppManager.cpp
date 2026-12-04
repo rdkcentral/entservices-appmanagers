@@ -26,6 +26,7 @@
 #include <mutex>
 #include <chrono>
 #include <thread>
+#include <future>
 
 #include "AppManager.h"
 #include "AppManagerImplementation.h"
@@ -5506,6 +5507,46 @@ TEST_F(AppLaunchErrorTest, InvalidLaunchEnvPublishesLaunchErrorWithRequestContex
     EXPECT_TRUE(running.hasLaunchReachedActive());
     EXPECT_TRUE(running.isCompletionReported());
     EXPECT_EQ("running-intent", running.getLaunchTelemetryIntent());
+}
+
+TEST_F(AppLaunchErrorTest, ColdInvalidLaunchEnvPublishesLockedPackageType)
+{
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillRepeatedly([&](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mLifecycleManagerMock, IsAppLoaded(::testing::_, ::testing::_))
+        .WillRepeatedly([&](const std::string&, bool& loaded) {
+            loaded = false;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([&](const string&, const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
+            string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
+            lockId = 1;
+            unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
+            configMetadata = R"({"appType":"INTERACTIVE"})";
+            return Core::ERROR_NONE;
+        });
+    std::promise<void> unlocked;
+    auto unlockedFuture = unlocked.get_future();
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_, ::testing::_))
+        .WillOnce([&](const string&, const string&) {
+            unlocked.set_value();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+
+    ExpectLaunchError("COLD", "INTERACTIVE_APP",
+        Exchange::IAppManager::APP_ERROR_INVALID_PARAM, "cold-intent");
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(
+        APPMANAGER_APP_ID, "cold-intent", R"({"env":"invalid"})"));
+
+    ASSERT_EQ(std::future_status::ready,
+        unlockedFuture.wait_for(std::chrono::milliseconds(JOB_DRAIN_TIMEOUT)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(DRAIN_TIMEOUT));
 }
 
 TEST_F(AppLaunchErrorTest, PackageLockFailurePublishesFullHomeAppPayloadByDefault)

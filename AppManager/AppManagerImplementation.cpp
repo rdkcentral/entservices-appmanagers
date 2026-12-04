@@ -299,6 +299,12 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                                 const std::string requestIntent = launchContext.getLaunchTelemetryIntent();
                                 launchContext.setLaunchTelemetryContext(launchContext.getLaunchInitialState(),
                                     requestIntent, acceptedVersion);
+                                if (packageLockAcquired)
+                                {
+                                    // A cold lock populated the stored package metadata (including the derived type) after
+                                    // launchContext was copied, so refresh it for any later validation-failure report.
+                                    launchContext.setPackageInfo(AppInfoManager::getInstance().getPackageInfo(appId));
+                                }
                             }
                             std::string runtimeConfigPayload = packageData.configMetadata;
                             std::string payloadError;
