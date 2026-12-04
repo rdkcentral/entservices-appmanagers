@@ -245,6 +245,7 @@ public:
         }
         lockId = 1;
         unpackedPath = "/tmp/app";
+        configMetadata = R"({"appPath":"/tmp/app"})";
         appMetadata = nullptr;
         return WPEFramework::Core::ERROR_NONE;
     }
