@@ -711,6 +711,17 @@ namespace WPEFramework
                 gid = groupId;
             }
 
+            // Validate caller-supplied userId and groupId to prevent privilege escalation
+            // Reject uid 0 (root) and gid 0 (root group) - these are the most dangerous
+            // Allow other system accounts (< 1000) as platform apps may legitimately use them
+            if (!isUnprivilegedIdentity(uid, gid))
+            {
+                LOGERR("Rejected privileged user or group identity from caller");
+                status = Core::ERROR_UNAUTHENTICATED;
+                errorReason = "Privileged user or group identity not allowed";
+                return status;
+            }
+
             const bool ralfInstance = isRalfPackage(runtimeConfigObject);
             LOGDBG("[ralf-debug] Run selected %s container flow for appId='%s'", ralfInstance ? "RALF" : "legacy",
                 appId.c_str());
@@ -728,17 +739,6 @@ namespace WPEFramework
                     LOGINFO("Base-free RALF launch: launching %s from %s using classic Dobby spec",
                             launchConfig.command.c_str(), launchConfig.runtimePath.c_str());
                 }
-            }
-#else
-            // Validate caller-supplied userId and groupId to prevent privilege escalation
-            // Reject uid 0 (root) and gid 0 (root group) - these are the most dangerous
-            // Allow other system accounts (< 1000) as platform apps may legitimately use them
-            if (!isUnprivilegedIdentity(uid, gid))
-            {
-                LOGERR("Rejected privileged user or group identity from caller");
-                status = Core::ERROR_UNAUTHENTICATED;
-                errorReason = "Privileged user or group identity not allowed";
-                return status;
             }
 #endif // RALF_PACKAGE_SUPPORT_ENABLED
 

@@ -144,8 +144,6 @@ protected:
         TEST_LOG("In releaseAppManagerImpl!");
         AppInfoManager::getInstance().clear();
         drainWorkerPool();
-        for (int i = 0; i < 200 && Plugin::AppManagerImplementation::getInstance() != nullptr; ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         plugin->Deinitialize(mServiceMock);
         delete mServiceMock;
         mAppManagerImpl = nullptr;
@@ -313,9 +311,6 @@ protected:
 
         AppInfoManager::getInstance().clear();
         drainWorkerPool();
-
-        for (int i = 0; i < 200 && Plugin::AppManagerImplementation::getInstance() != nullptr; ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
 
         plugin->Deinitialize(mServiceMock);
 

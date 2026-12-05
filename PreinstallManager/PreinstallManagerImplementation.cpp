@@ -177,9 +177,7 @@ namespace WPEFramework
      */
     void PreinstallManagerImplementation::sendOnPreinstallationCompleteEvent()
     {
-        mAdminLock.Lock();
         const bool hasNotifications = !mPreinstallManagerNotifications.empty();
-        mAdminLock.Unlock();
         if (hasNotifications)
         {
             LOGINFO("Dispatching OnPreinstallationComplete event");
