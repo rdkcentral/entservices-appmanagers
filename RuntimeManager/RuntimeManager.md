@@ -552,6 +552,29 @@ end()
 ans(configuration)
 ```
 
+RuntimeManager accepts optional `enable` and `defaultCompression` overrides in
+its plugin JSON configuration:
+
+```json
+{
+  "hibernate": {
+    "enable": true,
+    "defaultCompression": "lz4",
+    "flashStoragePath": "/media/apps/memcr"
+  }
+}
+```
+
+`defaultCompression` supports `lz4` and `zstd`. When an override is omitted,
+the value loaded from `/etc/rdk/rdkappmanagers.json` is retained. The optional
+`flashStoragePath` override is useful for test or deployment-specific plugin
+configuration; otherwise the path is loaded from the shared configuration.
+RuntimeManager has no built-in compression or flash-destination fallback. If
+hibernation is enabled but `apps.hibernate.flashStoragePath` is missing or
+empty, the Hibernate request is rejected. The flash destination is shared
+with AppManager's flash-space check when it is loaded from the shared
+configuration.
+
 ### CMake Build Options
 
 | Option | Description | Default |
@@ -827,3 +850,4 @@ TEST(RuntimeManagerTest, ContainerFailureRecovery) {
 2. Implement custom container isolation features
 3. Optimize container startup time
 4. Add new runtime states for advanced lifecycle management
+

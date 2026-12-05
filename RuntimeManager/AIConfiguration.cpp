@@ -67,9 +67,6 @@ namespace Plugin
         , mRalfGpuConfigValid(true)
         , mDefaultAllowedLogLevels({"fatal", "error", "warning", "milestone", "info", "debug"})
         , mRialtoOverride(-1)
-        , mHibernationEnabled(false)
-        , mHibernateCompression("lz4")
-        , mHibernateFlashStoragePath("/media/apps/memcr")
     {
         Json::Value vendorGpuSupport(Json::objectValue);
         vendorGpuSupport["devNodes"] = Json::Value(Json::arrayValue);
@@ -713,11 +710,14 @@ namespace Plugin
     const std::string& AIConfiguration::getHibernateCompression() const { return mHibernateCompression; }
     const std::string& AIConfiguration::getHibernateFlashStoragePath() const { return mHibernateFlashStoragePath; }
 
-    void AIConfiguration::overrideHibernationSettings(bool enabled, const std::string& compression)
+    void AIConfiguration::overrideHibernationSettings(bool enabled, const std::string& compression,
+                                                       const std::string& flashStoragePath)
     {
         mHibernationEnabled = enabled;
         if (compression.empty() || compression == "lz4" || compression == "zstd")
             mHibernateCompression = compression;
+        if (!flashStoragePath.empty())
+            mHibernateFlashStoragePath = flashStoragePath;
     }
 
     void AIConfiguration::readFromConfigFile()
@@ -810,7 +810,7 @@ namespace Plugin
                 if (compression == "lz4" || compression == "zstd")
                     mHibernateCompression = compression;
                 else
-                    LOGWARN("Unsupported hibernate.defaultCompression='%s'; using %s", compression.c_str(), mHibernateCompression.c_str());
+                    LOGWARN("Unsupported hibernate.defaultCompression='%s'; compression will be omitted", compression.c_str());
             }
             if (hibernate["flashStoragePath"].isString())
                 mHibernateFlashStoragePath = hibernate["flashStoragePath"].asString();
@@ -877,4 +877,5 @@ namespace Plugin
     }
 } /* namespace Plugin */
 } /* namespace WPEFramework */
+
 
