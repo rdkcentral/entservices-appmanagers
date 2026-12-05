@@ -456,6 +456,33 @@ namespace WPEFramework
             }
             if (context->mPendingStateTransition)
             {
+                const bool promotePendingPreload =
+                    targetLifecycleState == Exchange::ILifecycleManager::LifecycleState::ACTIVE &&
+                    context->getTargetLifecycleState() ==
+                        Exchange::ILifecycleManager::LifecycleState::PAUSED;
+                if (promotePendingPreload)
+                {
+                    if (context->mPendingStates.empty() ||
+                        context->mPendingStates.back() !=
+                            Exchange::ILifecycleManager::LifecycleState::PAUSED)
+                    {
+                        mAdminLock.Unlock();
+                        status = Core::ERROR_GENERAL;
+                        return status;
+                    }
+                    context->setTargetLifecycleState(targetLifecycleState);
+                    context->mPendingStates.push_back(targetLifecycleState);
+                    context->setRequestTime(requestTime);
+                    context->setRequestType(REQUEST_TYPE_RESUME);
+                    if (!launchIntent.empty())
+                    {
+                        context->setMostRecentIntent(launchIntent);
+                    }
+                    LOGINFO("Retargeting pending preload to ACTIVE appInstanceId=%s",
+                        appInstanceId.c_str());
+                    mAdminLock.Unlock();
+                    return Core::ERROR_NONE;
+                }
                 mAdminLock.Unlock();
                 status = Core::ERROR_GENERAL;
                 return status;
