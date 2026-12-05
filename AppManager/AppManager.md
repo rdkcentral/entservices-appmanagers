@@ -36,6 +36,24 @@ The **AppManager** plugin serves as the primary entry point for application mana
 - Does not handle package downloads (delegated to PackageManager/DownloadManager)
 - Does not manage display/window creation (delegated to RDKWindowManager)
 
+### Launch dependency preflight
+
+`LaunchApp` first selects an `INSTALLED` application version from `ListPackages`,
+then calls `IPackageInstaller::PackagesRequired` for that exact version before
+queuing launch work. A failed query, null iterator, invalid dependency identity,
+or dependency state other than `INSTALLED` causes a synchronous failure.
+A valid empty iterator permits applications without package dependencies.
+
+The widget backend resolves its runtime package using the same database lookup
+as package locking; built-in runtimes retain their existing exceptions. General
+RALF dependency discovery is deferred, and the RALF-only provider reports no
+dependencies (with a warning), so RALF launches are not blocked by this check. `PreloadApp` is unchanged. Normal package locking still runs
+when queued launch work executes, because preflight does not pin packages or
+prevent installations from changing after the query.
+
+The added virtual methods require coordinated rebuilding of entservices-apis
+and its generated stubs, eshelpers, libpackage-sky, plugins, and interface mocks.
+
 ---
 
 ## 2. Architectural Overview

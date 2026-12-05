@@ -30,6 +30,31 @@ The **PackageManager** plugin provides comprehensive package management capabili
 - Does not run containers (handled by RuntimeManager)
 - Does not manage application-specific data (handled by AppStorageManager)
 
+### Required package query
+
+`IPackageInstaller::PackagesRequired(packageId, version, packages)` returns
+the resolved dependency packages for an exact installed package version.
+The widget backend currently declares only a runtime companion, resolved using
+libpackage-sky's existing database runtime selection. The query does not mount,
+extract, or lock packages. Its results exclude the requested application.
+
+AppPackageManager checks the root and each exact dependency ID/version against
+its cache and requires `INSTALLED`. Success returns a valid iterator, including
+an empty iterator when no package dependencies are needed. Missing requirements,
+backend failures, invalid dependency metadata, or non-installed dependencies
+fail without returning a partial iterator. HTML can use the device's built-in
+runtime when no package runtime is selected; system applications and runtime
+packages require no runtime companion.
+
+RALF dependency graphs and version constraints are explicitly deferred. The
+separate RALF-only provider logs a warning and returns an empty dependency list,
+so preflight does not block RALF launches until discovery is implemented.
+Existing lock-time dependency validation is retained.
+
+This interface addition requires coordinated regeneration of Thunder stubs
+and rebuilding of entservices-apis, eshelpers, libpackage-sky, plugins, consumers,
+and mocks. No new CMake option or runtime library dependency is introduced.
+
 ### RALF package boundary
 
 The plugin delegates package verification, persistence, and package-content
@@ -259,6 +284,8 @@ Core::hresult Install(const string& packageId, const string& version,
                       const string& fileLocator, FailReason& failReason);
 Core::hresult Uninstall(const string& packageId, string& errorReason);
 Core::hresult ListPackages(IPackageIterator*& packages);
+Core::hresult PackagesRequired(const string& packageId, const string& version,
+                               IPackageIterator*& packages);
 Core::hresult Config(const string& packageId, const string& version,
                      string& runtimeConfigPayload);
 Core::hresult PackageState(const string& packageId, const string& version,
