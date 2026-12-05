@@ -706,6 +706,65 @@ uint32_t Test_AM_LifecycleConnectorTerminateApp()
     return tr.failures;
 }
 
+uint32_t Test_AM_LifecycleConnectorStoresCloseRequestTimeBeforeCall()
+{
+    L0Test::TestResult tr;
+
+    L0Test::MockLifecycleManager lifecycle;
+    L0Test::MockLifecycleManagerState lifecycleState;
+    L0Test::AppManagerServiceMock::Config cfg;
+    cfg.lifecycleManager = &lifecycle;
+    cfg.lifecycleManagerState = &lifecycleState;
+    L0Test::AppManagerServiceMock service(cfg);
+
+    auto* impl = WPEFramework::Core::Service<WPEFramework::Plugin::AppManagerImplementation>::Create<WPEFramework::Plugin::AppManagerImplementation>();
+
+    WPEFramework::Plugin::AppInfoManager::getInstance().clear();
+    WPEFramework::Plugin::AppInfo app;
+    app.setAppInstanceId("inst-time");
+    app.setAppNewState(WPEFramework::Exchange::IAppManager::AppLifecycleState::APP_STATE_ACTIVE);
+    WPEFramework::Plugin::AppInfoManager::getInstance().upsert("com.app.time",
+        [&](WPEFramework::Plugin::AppInfo& a) { a = app; });
+
+    // A completion can arrive before the lifecycle call returns, so the request time
+    // must already be stored when the call is made.
+    time_t seenTime = 0;
+    auto capture = [&](const std::string&, std::string&, bool&) -> WPEFramework::Core::hresult {
+        WPEFramework::Plugin::AppInfo snap;
+        if (WPEFramework::Plugin::AppInfoManager::getInstance().get("com.app.time", snap)) {
+            seenTime = snap.getCurrentActionTime();
+        }
+        return WPEFramework::Core::ERROR_NONE;
+    };
+    lifecycle.unloadAppHandler = capture;
+    lifecycle.killAppHandler = [&](const std::string& i, std::string& e, bool& ok) {
+        auto r = capture(i, e, ok);
+        ok = true;
+        return r;
+    };
+
+    {
+        WPEFramework::Plugin::LifecycleInterfaceConnector connector(&service);
+        L0Test::ExpectEqU32(tr, connector.createLifecycleManagerRemoteObject(), WPEFramework::Core::ERROR_NONE,
+            "createLifecycleManagerRemoteObject() succeeds");
+
+        connector.terminateApp("com.app.time", 1234);
+        L0Test::ExpectEqU32(tr, static_cast<uint32_t>(seenTime), 1234u,
+            "terminateApp() stores the request time before UnloadApp");
+
+        seenTime = 0;
+        connector.killApp("com.app.time", 5678);
+        L0Test::ExpectEqU32(tr, static_cast<uint32_t>(seenTime), 5678u,
+            "killApp() stores the request time before KillApp");
+    }
+
+    L0Test::AppManagerServiceMock fullService(CreateFullServiceConfig());
+    impl->Configure(&fullService);
+    impl->Release();
+    WPEFramework::Plugin::AppInfoManager::getInstance().clear();
+    return tr.failures;
+}
+
 uint32_t Test_AM_LifecycleConnectorCloseApp()
 {
     L0Test::TestResult tr;

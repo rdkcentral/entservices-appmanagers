@@ -1536,37 +1536,39 @@ Json::Value DobbySpecGenerator::createResourceManagerMount(const ApplicationConf
 
     struct stat details;
     Json::Value resmgrMount;
-    int fd = open(resmgrMountSource.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    int fd = open(resmgrMountSource.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
     if (fd >= 0)
     {
-        if (fstat(fd, &details) == 0)
+        if (0 != fstat(fd, &details))
+        {
+            LOGERR("fstat() failed for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
+        }
+        else if (!S_ISSOCK(details.st_mode))
+        {
+            LOGWARN("'%s' is not a socket (mode=0%o)", resmgrMountSource.c_str(), static_cast<unsigned int>(details.st_mode));
+        }
+        else
         {
             resmgrMount = createBindMount(resmgrMountSource, resmgrMountPoint, mntOptions);
 
-            // check the group owner matches the app
             if ((details.st_gid != config.mGroupId) &&
-                (fchown(fd, -1, config.mGroupId) != 0))
+                (0 != fchownat(fd, "", -1, config.mGroupId, AT_EMPTY_PATH)))
             {
                 LOGERR("failed to change group owner of '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
             }
 
-            // and that the group perms are set to 0770
-            if (fchmod(fd, 0770) != 0)
+            const std::string pinnedPath = "/proc/self/fd/" + std::to_string(fd);
+            if ((0770 != (details.st_mode & ALLPERMS)) && (0 != chmod(pinnedPath.c_str(), 0770)))
             {
                 LOGERR("failed to set file permissions to 0770 for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
             }
-        }
-		else
-        {
-            LOGERR("fstat() failed for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
         }
         close(fd);
     }
 	else
     {
-        LOGERR("failed to open '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
+        LOGWARN("'%s' not available (errno=%d), skipping resource manager mount", resmgrMountSource.c_str(), errno);
     }
-
     return resmgrMount;
 }
 
