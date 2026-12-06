@@ -81,7 +81,7 @@ namespace Plugin {
         // Reject path traversal sequences
         if (fileLocator.find("..") != std::string::npos)
         {
-            LOGERR("Rejected path with traversal sequence: %s", fileLocator.c_str());
+LOGWARN("Rejected path with traversal sequence: %s", fileLocator.c_str());
             return false;
         }
 
@@ -116,7 +116,8 @@ namespace Plugin {
                 }
                 // Ensure path-component boundary (not just string prefix)
                 // e.g., reject /opt/downloads-evil/file when download dir is /opt/downloads
-                if (fileLocator.length() > canonicalDownloadDir.length() &&
+                if (canonicalDownloadDir.length() > 1 &&
+                    fileLocator.length() > canonicalDownloadDir.length() &&
                     fileLocator[canonicalDownloadDir.length()] != '/')
                 {
                     LOGERR("Rejected path not within download directory: %s", fileLocator.c_str());
