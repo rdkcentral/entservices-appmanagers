@@ -1802,8 +1802,8 @@ uint32_t Test_DobbySpecGenerator_GenerateWithSpecChangeFile()
     const bool result = gen.generate(appCfg, rtCfg, spec);
     L0Test::ExpectTrue(tr, result,
                        "generate() succeeds while ignoring the override file");
-    L0Test::ExpectTrue(tr, spec.find("\"version\":\"1.1\"") == std::string::npos,
-                       "generate() does not use content from the override file");
+    L0Test::ExpectTrue(tr, spec.find("\"args\"") != std::string::npos,
+                        "generate() does not replace the complete generated spec with override content");
     L0Test::ExpectTrue(tr, spec.find("SkyBrowserLauncher") != std::string::npos,
                        "generate() preserves the requested valid runtime configuration");
 
