@@ -79,6 +79,25 @@ bool AppInfoManager::update(const std::string& appId, std::function<void(AppInfo
     return true;
 }
 
+/* ---- Compare-and-claim completion ---- */
+
+bool AppInfoManager::claimCompletion(const std::string& appId, const AppInfo& expected, AppInfo& claimed)
+{
+    Core::SafeSyncType<Core::CriticalSection> lock(mLock);
+    auto it = mMap.find(appId);
+    if (it == mMap.end())
+        return false;
+    AppInfo& live = it->second;
+    if (live.isCompletionReported() ||
+        (live.getAppInstanceId() != expected.getAppInstanceId()) ||
+        (live.getCurrentAction() != expected.getCurrentAction()) ||
+        (live.getCurrentActionTime() != expected.getCurrentActionTime()))
+        return false;
+    live.setCompletionReported(true);
+    claimed = live;
+    return true;
+}
+
 /* ---- Insert-or-update ---- */
 
 void AppInfoManager::upsert(const std::string& appId, std::function<void(AppInfo&)> updater)
@@ -194,6 +213,13 @@ std::string AppInfoManager::getAppIntent(const std::string& appId) const
     return (it != mMap.end()) ? it->second.getAppIntent() : std::string{};
 }
 
+std::string AppInfoManager::getRequestedLaunchVersion(const std::string& appId) const
+{
+    Core::SafeSyncType<Core::CriticalSection> lock(mLock);
+    auto it = mMap.find(appId);
+    return (it != mMap.end()) ? it->second.getRequestedLaunchVersion() : std::string{};
+}
+
 AppManagerTypes::CurrentAction AppInfoManager::getCurrentAction(const std::string& appId) const
 {
     Core::SafeSyncType<Core::CriticalSection> lock(mLock);
@@ -285,6 +311,12 @@ void AppInfoManager::setAppIntent(const std::string& appId, const std::string& i
     mMap[appId].setAppIntent(intent);
 }
 
+void AppInfoManager::setRequestedLaunchVersion(const std::string& appId, const std::string& version)
+{
+    Core::SafeSyncType<Core::CriticalSection> lock(mLock);
+    mMap[appId].setRequestedLaunchVersion(version);
+}
+
 void AppInfoManager::setCurrentAction(const std::string& appId, AppManagerTypes::CurrentAction action)
 {
     Core::SafeSyncType<Core::CriticalSection> lock(mLock);
@@ -309,7 +341,7 @@ void AppInfoManager::setPackageInfoUnpackedPath(const std::string& appId, const 
     mMap[appId].getPackageInfoMutable().unpackedPath = path;
 }
 
-void AppInfoManager::setPackageInfoConfigMetadata(const std::string& appId, const Exchange::RuntimeConfig& cfg)
+void AppInfoManager::setPackageInfoConfigMetadata(const std::string& appId, const std::string& cfg)
 {
     Core::SafeSyncType<Core::CriticalSection> lock(mLock);
     mMap[appId].getPackageInfoMutable().configMetadata = cfg;

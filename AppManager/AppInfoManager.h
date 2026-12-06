@@ -82,6 +82,12 @@ public:
      *      Callback is invoked outside the lock (copy-update-swap); see class note. ---- */
     bool update(const std::string& appId, std::function<void(AppInfo&)> updater);
 
+    /* ---- Atomic compare-and-claim of a once-per-request completion report.
+     *      Under the lock, succeeds only if the live entry still has the same instance,
+     *      action and action timestamp as 'expected' and has not been claimed yet. Marks it
+     *      claimed and returns the live snapshot in 'claimed'. ---- */
+    bool claimCompletion(const std::string& appId, const AppInfo& expected, AppInfo& claimed);
+
     /* ---- Insert-or-update.
      *      Callback is invoked outside the lock (copy-update-swap); see class note. ---- */
     void upsert(const std::string& appId, std::function<void(AppInfo&)> updater);
@@ -104,6 +110,7 @@ public:
     uint32_t                                     getLastActiveIndex(const std::string& appId) const;
     std::string                                  getAppIntent(const std::string& appId)       const;
     AppManagerTypes::CurrentAction               getCurrentAction(const std::string& appId)   const;
+    std::string                                  getRequestedLaunchVersion(const std::string& appId) const;
     std::string                                  getPackageInfoVersion(const std::string& appId) const;
     AppManagerTypes::ApplicationType             getPackageInfoType(const std::string& appId)    const;
     time_t getCurrentActionTime(const std::string& appId) const;
@@ -119,11 +126,12 @@ public:
     void setLastActiveStateChangeTime(const std::string& appId, const timespec& ts);
     void setLastActiveIndex(const std::string& appId, uint32_t index);
     void setAppIntent(const std::string& appId,       const std::string& intent);
+    void setRequestedLaunchVersion(const std::string& appId, const std::string& version);
     void setCurrentAction(const std::string& appId,   AppManagerTypes::CurrentAction action);
     void setPackageInfoVersion(const std::string& appId,      const std::string& version);
     void setPackageInfoLockId(const std::string& appId,       uint32_t lockId);
     void setPackageInfoUnpackedPath(const std::string& appId, const std::string& path);
-    void setPackageInfoConfigMetadata(const std::string& appId, const Exchange::RuntimeConfig& cfg);
+    void setPackageInfoConfigMetadata(const std::string& appId, const std::string& cfg);
     void setPackageInfoAppMetadata(const std::string& appId,  const std::string& metadata);
     void setPackageInfoType(const std::string& appId,         AppManagerTypes::ApplicationType type);
     void setCurrentActionTime(const std::string& appId, time_t t);
