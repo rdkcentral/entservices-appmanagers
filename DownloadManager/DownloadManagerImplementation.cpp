@@ -482,16 +482,36 @@ namespace Plugin {
             }
         }
 
-        if (remove(fileLocator.c_str()) == 0)
+        const std::string prefix = ("/" == mDownloadPath) ? mDownloadPath : (mDownloadPath + "/");
+        if (fileLocator.compare(0, prefix.length(), prefix) != 0)
+        {
+            LOGERR("DM: Delete failed - path outside download directory: %s", fileLocator.c_str());
+            return Core::ERROR_BAD_REQUEST;
+        }
+        const std::string fileName = fileLocator.substr(prefix.length());
+        if (fileName.empty() || fileName.find('/') != std::string::npos)
+        {
+            LOGERR("DM: Delete failed - not a direct child of download directory: %s", fileLocator.c_str());
+            return Core::ERROR_BAD_REQUEST;
+        }
+
+        int dirFd = open(mDownloadPath.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dirFd < 0)
+        {
+            LOGERR("DM: Delete failed - cannot open download directory '%s' errno=%d", mDownloadPath.c_str(), errno);
+            return result;
+        }
+
+        if (unlinkat(dirFd, fileName.c_str(), 0) == 0)
         {
             LOGINFO("DM: fileLocator %s Deleted", fileLocator.c_str());
             result = Core::ERROR_NONE;
         }
         else
         {
-            LOGERR("DM: fileLocator '%s' delete failed", fileLocator.c_str());
+            LOGERR("DM: fileLocator '%s' delete failed errno=%d", fileLocator.c_str(), errno);
         }
-
+        close(dirFd);
         return result;
     }
 
