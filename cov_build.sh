@@ -35,6 +35,7 @@ echo "DEBUG: excluded directories: .git .cov_build_source build tests libocispec
 
 # Native/L1 build environment: ensure AppManager sees jsoncpp headers via its env-based include hook.
 export APP_MANAGER_INCLUDES="/usr/include/jsoncpp"
+export STORAGE_MANAGER_INCLUDES="/usr/include/jsoncpp"
 
 ############################
 # Build entservices-appmanagers
