@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <thread>
 
 #include "rdkwindowmanager/include/compositorcontroller.h"
 #include "rdkwindowmanager/include/rdkwindowmanager.h"
@@ -71,6 +72,26 @@ State& S()
     return s;
 }
 
+std::atomic<bool> gInRender { false };
+std::atomic<uint32_t> gRenderCount { 0 };
+std::atomic<uint32_t> gRenderOverlapCount { 0 };
+
+void CheckNotRendering()
+{
+    if (gInRender.load()) {
+        gRenderOverlapCount++;
+    }
+}
+
+void SimulateRender()
+{
+    gInRender.store(true);
+    // Widen the race window so unsynchronized API calls are reliably observed.
+    std::this_thread::sleep_for(std::chrono::microseconds(200));
+    gInRender.store(false);
+    gRenderCount++;
+}
+
 } // namespace
 
 namespace L0Test {
@@ -114,6 +135,19 @@ void Reset()
     S().screenshotResult = true;
     S().screenshotData = "ZmFrZQ==";
     S().eventListener.reset();
+    gInRender.store(false);
+    gRenderCount.store(0);
+    gRenderOverlapCount.store(0);
+}
+
+uint32_t GetRenderCount()
+{
+    return gRenderCount.load();
+}
+
+uint32_t GetRenderOverlapCount()
+{
+    return gRenderOverlapCount.load();
 }
 
 void SetCreateDisplayResult(bool value)
@@ -334,10 +368,12 @@ void run()
 
 void update()
 {
+    SimulateRender();
 }
 
 void draw()
 {
+    SimulateRender();
 }
 
 void deinitialize()
@@ -409,6 +445,7 @@ bool CompositorController::generateKey(const std::string&, const uint32_t&, cons
 
 bool CompositorController::getClients(std::vector<std::string>& clients)
 {
+    CheckNotRendering();
     std::lock_guard<std::mutex> guard(S().lock);
     clients = S().clients;
     return S().getClientsResult;
@@ -478,6 +515,7 @@ void CompositorController::setKeyRepeatConfig(bool, int32_t, int32_t)
 
 bool CompositorController::setFocus(const std::string&)
 {
+    CheckNotRendering();
     std::lock_guard<std::mutex> guard(S().lock);
     return S().setFocusResult;
 }
@@ -491,6 +529,7 @@ bool CompositorController::getFocused(std::string& client)
 
 bool CompositorController::setVisibility(const std::string&, const bool)
 {
+    CheckNotRendering();
     std::lock_guard<std::mutex> guard(S().lock);
     return S().setVisibilityResult;
 }

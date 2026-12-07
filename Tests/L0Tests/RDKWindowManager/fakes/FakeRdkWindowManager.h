@@ -9,6 +9,10 @@ namespace RDKWMShim {
 
 void Reset();
 
+// Render frames completed by draw()/update(), and compositor API calls that ran during a frame.
+uint32_t GetRenderCount();
+uint32_t GetRenderOverlapCount();
+
 void SetCreateDisplayResult(bool value);
 void SetGetClientsResult(bool value, const std::vector<std::string>& clients);
 void SetSetFocusResult(bool value);

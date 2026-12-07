@@ -184,6 +184,44 @@ uint32_t Test_RDKWM_Impl_InitializeDeinitialize()
     return tr.failures;
 }
 
+uint32_t Test_RDKWM_Impl_RenderSerializedWithCompositorApis()
+{
+    L0Test::TestResult tr;
+
+    L0Test::RDKWMShim::Reset();
+
+    auto* impl = CreateImpl();
+    L0Test::ServiceMock service;
+
+    const auto rc = impl->Initialize(&service);
+    L0Test::ExpectEqU32(tr, rc, WPEFramework::Core::ERROR_NONE,
+        "Initialize returns ERROR_NONE");
+
+    WaitUntil([]() { return L0Test::RDKWMShim::GetRenderCount() > 0U; });
+    L0Test::ExpectTrue(tr, L0Test::RDKWMShim::GetRenderCount() > 0U,
+        "Shell thread renders frames");
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+    while (std::chrono::steady_clock::now() < deadline) {
+        impl->SetFocus("testclient");
+        impl->SetVisible("testclient", true);
+        WPEFramework::Exchange::IRDKWindowManager::IStringIterator* apps = nullptr;
+        if ((WPEFramework::Core::ERROR_NONE == impl->GetApps(apps)) && (nullptr != apps)) {
+            apps->Release();
+        }
+    }
+
+    L0Test::ExpectEqU32(tr, L0Test::RDKWMShim::GetRenderOverlapCount(), 0U,
+        "Compositor APIs never run concurrently with draw()/update()");
+
+    const auto deinitRc = impl->Deinitialize(&service);
+    L0Test::ExpectEqU32(tr, deinitRc, WPEFramework::Core::ERROR_NONE,
+        "Deinitialize returns ERROR_NONE");
+
+    impl->Release();
+    return tr.failures;
+}
+
 uint32_t Test_RDKWM_Impl_AddKeyInterceptValidationAndSuccess()
 {
     L0Test::TestResult tr;

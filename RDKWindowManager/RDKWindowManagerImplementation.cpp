@@ -43,7 +43,6 @@ static std::atomic<bool> sRunning{true};
 
 #define ANY_KEY                  65536
 #define KEYCODE_INVALID          -1
-#define TRY_LOCK_WAIT_TIME_IN_MS 250
 
 namespace WPEFramework {
 namespace Plugin {
@@ -86,7 +85,6 @@ uint32_t getKeyFlag(std::string modifier)
 }
 
 static std::mutex gRdkWindowManagerMutex;
-static std::mutex gRenderMutex;
 static std::condition_variable gRequestCV;
 static std::mutex gRequestMutex;
 static std::thread shellThread;
@@ -128,19 +126,9 @@ CreateDisplayRequest::~CreateDisplayRequest()
 
 bool lockRdkWindowManagerMutex()
 {
-    bool lockAcquired = false;
-    double startTime = RdkWindowManager::milliseconds();
-    while (!lockAcquired && (RdkWindowManager::milliseconds() - startTime) < TRY_LOCK_WAIT_TIME_IN_MS)
-    {
-        lockAcquired = gRdkWindowManagerMutex.try_lock();
-    }
-    if (!lockAcquired)
-    {
-        LOGERR("unable to get lock for defaulting to normal lock");
-        gRdkWindowManagerMutex.lock();
-        lockAcquired = true;
-    }
-    return lockAcquired;
+    // The shell thread holds this lock for each frame, so spinning on try_lock only burns CPU.
+    gRdkWindowManagerMutex.lock();
+    return true;
 }
 
 static bool isClientExists(std::string client)
@@ -348,7 +336,8 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
 
                 // Priority 3: Render - ensures continuous visual updates
                 {
-                    std::lock_guard<std::mutex> lock(gRenderMutex);
+                    // Rendering and Wayland dispatch share unsynchronized compositor/Westeros state with the API calls.
+                    std::lock_guard<std::mutex> lock(gRdkWindowManagerMutex);
                     RdkWindowManager::draw();
                     RdkWindowManager::update();
                 }
@@ -2061,7 +2050,8 @@ Core::hresult RDKWindowManagerImplementation::GetLastKeyInfo(uint32_t &keyCode, 
     Core::hresult retStatus = Core::ERROR_NONE;
     
     LOGINFO("RDKWindowManager GetLastKeyInfo called");
-    
+
+    std::lock_guard<std::mutex> lock(gRdkWindowManagerMutex);
     if (RdkWindowManager::CompositorController::getLastKeyPress(keyCode, modifiers, timestampInSeconds))
     {
         LOGINFO("GetLastKeyInfo successful - keyCode: %u, modifiers: %u, timestamp: %llu", keyCode, modifiers, timestampInSeconds);
