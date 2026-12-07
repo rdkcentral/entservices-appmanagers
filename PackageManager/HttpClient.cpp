@@ -60,7 +60,7 @@ HttpClient::downloadFile(const std::string & url, const std::string & fileName, 
         if (directoryFd >= 0) {
             const size_t separator = fileName.find_last_of('/');
             const std::string filename = separator == std::string::npos ? fileName : fileName.substr(separator + 1);
-            const int output = openat(directoryFd, filename.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+            const int output = openat(directoryFd, filename.c_str(), O_WRONLY | O_CREAT | O_EXCL| O_CLOEXEC | O_NOFOLLOW, 0600);
             struct stat outputStat;
             if (output >= 0
                 && fstat(output, &outputStat) == 0
