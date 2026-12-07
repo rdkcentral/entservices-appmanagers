@@ -912,12 +912,11 @@ TEST_F(PackageManagerTest, deleteMethodusingJsonRpcSuccess) {
 
     // TC-18: Delete download using JsonRpc
     uint32_t deleteStatus = Core::ERROR_GENERAL;
-for (int i = 0; (100 > i) && (Core::ERROR_NONE != deleteStatus); ++i)
-   {
-       deleteStatus = mJsonRpcHandler.Invoke(connection, _T("delete"), _T("{\"fileLocator\": \"/opt/CDL/package1001\"}"), mJsonRpcResponse);
-       if (Core::ERROR_NONE != deleteStatus)
-           std::this_thread::sleep_for(std::chrono::milliseconds(10));
-   }
+    for (int i = 0; (100 > i) && (Core::ERROR_NONE != deleteStatus); ++i)
+    {
+        deleteStatus = mJsonRpcHandler.Invoke(connection, _T("delete"), _T("{\"fileLocator\": \"/opt/CDL/package1001\"}"), mJsonRpcResponse);
+        if (Core::ERROR_NONE != deleteStatus)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     EXPECT_EQ(Core::ERROR_NONE, deleteStatus);
 
