@@ -13,6 +13,11 @@ void Reset();
 uint32_t GetRenderCount();
 uint32_t GetRenderOverlapCount();
 
+// While stalled, draw()/update() block like a render thread stuck in the GPU driver.
+void SetRenderStalled(bool stalled);
+bool IsRenderStallEntered();
+uint32_t GetCreateDisplayCalls();
+
 void SetCreateDisplayResult(bool value);
 void SetGetClientsResult(bool value, const std::vector<std::string>& clients);
 void SetSetFocusResult(bool value);

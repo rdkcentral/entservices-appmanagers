@@ -73,6 +73,9 @@ State& S()
 }
 
 std::atomic<bool> gInRender { false };
+std::atomic<bool> gRenderStalled { false };
+std::atomic<bool> gRenderStallEntered { false };
+std::atomic<uint32_t> gCreateDisplayCalls { 0 };
 std::atomic<uint32_t> gRenderCount { 0 };
 std::atomic<uint32_t> gRenderOverlapCount { 0 };
 
@@ -85,6 +88,12 @@ void CheckNotRendering()
 
 void SimulateRender()
 {
+    // Stands in for a render thread spinning inside the GPU driver: draw() does not return until released.
+    while (gRenderStalled.load())
+    {
+        gRenderStallEntered.store(true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
     gInRender.store(true);
     // Widen the race window so unsynchronized API calls are reliably observed.
     std::this_thread::sleep_for(std::chrono::microseconds(200));
@@ -138,6 +147,25 @@ void Reset()
     gInRender.store(false);
     gRenderCount.store(0);
     gRenderOverlapCount.store(0);
+    gRenderStalled.store(false);
+    gRenderStallEntered.store(false);
+    gCreateDisplayCalls.store(0);
+}
+
+void SetRenderStalled(bool stalled)
+{
+    gRenderStallEntered.store(false);
+    gRenderStalled.store(stalled);
+}
+
+bool IsRenderStallEntered()
+{
+    return gRenderStallEntered.load();
+}
+
+uint32_t GetCreateDisplayCalls()
+{
+    return gCreateDisplayCalls.load();
 }
 
 uint32_t GetRenderCount()
@@ -453,6 +481,7 @@ bool CompositorController::getClients(std::vector<std::string>& clients)
 
 bool CompositorController::createDisplay(const std::string&, const std::string&, uint32_t, uint32_t, bool, uint32_t, uint32_t, bool, bool, int32_t, int32_t, const std::string&)
 {
+    gCreateDisplayCalls++;
     std::lock_guard<std::mutex> guard(S().lock);
     return S().createDisplayResult;
 }

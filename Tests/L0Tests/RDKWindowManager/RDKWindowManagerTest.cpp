@@ -15,6 +15,7 @@ extern uint32_t Test_RDKWM_Lifecycle_InformationContainsServiceName();
 extern uint32_t Test_RDKWM_Impl_RegisterUnregister();
 extern uint32_t Test_RDKWM_Impl_InitializeDeinitialize();
 extern uint32_t Test_RDKWM_Impl_RenderSerializedWithCompositorApis();
+extern uint32_t Test_RDKWM_Impl_BoundedWaitsWhenRenderStalls();
 extern uint32_t Test_RDKWM_Impl_AddKeyInterceptValidationAndSuccess();
 extern uint32_t Test_RDKWM_Impl_GetAppsAndFocusPaths();
 extern uint32_t Test_RDKWM_Impl_GetFocusedSuccess();
@@ -43,6 +44,7 @@ int main()
         { "RDKWM_Impl_RegisterUnregister", Test_RDKWM_Impl_RegisterUnregister },
         { "RDKWM_Impl_InitializeDeinitialize", Test_RDKWM_Impl_InitializeDeinitialize },
         { "RDKWM_Impl_RenderSerializedWithCompositorApis", Test_RDKWM_Impl_RenderSerializedWithCompositorApis },
+        { "RDKWM_Impl_BoundedWaitsWhenRenderStalls", Test_RDKWM_Impl_BoundedWaitsWhenRenderStalls },
         { "RDKWM_Impl_AddKeyInterceptValidationAndSuccess", Test_RDKWM_Impl_AddKeyInterceptValidationAndSuccess },
         { "RDKWM_Impl_GetAppsAndFocusPaths", Test_RDKWM_Impl_GetAppsAndFocusPaths },
         { "RDKWM_Impl_GetFocusedSuccess", Test_RDKWM_Impl_GetFocusedSuccess },

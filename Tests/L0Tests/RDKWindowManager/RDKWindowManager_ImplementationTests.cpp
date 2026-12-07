@@ -184,6 +184,85 @@ uint32_t Test_RDKWM_Impl_InitializeDeinitialize()
     return tr.failures;
 }
 
+// Regression for the getLoadedApps hang: when the render thread is stuck inside the GPU driver
+// (draw() never returns) every compositor API used to queue up behind it forever, which in turn
+// wedged LifecycleManager/AppManager. All of them must now fail fast and the plugin must recover
+// once the render thread comes back.
+uint32_t Test_RDKWM_Impl_BoundedWaitsWhenRenderStalls()
+{
+    L0Test::TestResult tr;
+
+    setenv("RDKWINDOWMANAGER_LOCK_TIMEOUT_MS", "300", 1);
+    setenv("RDKWINDOWMANAGER_CREATEDISPLAY_TIMEOUT_MS", "400", 1);
+
+    L0Test::RDKWMShim::Reset();
+    auto* impl = CreateImpl();
+    L0Test::ServiceMock service;
+
+    const auto rc = impl->Initialize(&service);
+    L0Test::ExpectEqU32(tr, rc, WPEFramework::Core::ERROR_NONE,
+        "Initialize returns ERROR_NONE");
+
+    WaitUntil([]() { return L0Test::RDKWMShim::GetRenderCount() > 0U; });
+    L0Test::ExpectTrue(tr, L0Test::RDKWMShim::GetRenderCount() > 0U,
+        "Shell thread renders frames before the stall");
+
+    L0Test::RDKWMShim::SetRenderStalled(true);
+    WaitUntil([]() { return L0Test::RDKWMShim::IsRenderStallEntered(); });
+    L0Test::ExpectTrue(tr, L0Test::RDKWMShim::IsRenderStallEntered(),
+        "Render thread is stalled inside draw()");
+
+    const auto start = std::chrono::steady_clock::now();
+
+    L0Test::ExpectEqU32(tr, impl->SetFocus("testclient"), WPEFramework::Core::ERROR_GENERAL,
+        "SetFocus fails instead of blocking while render is stalled");
+    WPEFramework::Exchange::IRDKWindowManager::IStringIterator* apps = nullptr;
+    L0Test::ExpectEqU32(tr, impl->GetApps(apps), WPEFramework::Core::ERROR_GENERAL,
+        "GetApps fails instead of blocking while render is stalled");
+    if (nullptr != apps) {
+        apps->Release();
+    }
+
+    L0Test::ExpectEqU32(tr, impl->CreateDisplay("org.rdk.stalled", "disp-stalled", 1280, 720,
+        false, 0, 0, 0, 0, true, true, ""), WPEFramework::Core::ERROR_GENERAL,
+        "CreateDisplay fails within its bound while render is stalled");
+
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    L0Test::ExpectTrue(tr, elapsedMs < 5000,
+        "All stalled calls returned within bounded time");
+
+    L0Test::RDKWMShim::SetRenderStalled(false);
+
+    const uint32_t renderedBefore = L0Test::RDKWMShim::GetRenderCount();
+    WaitUntil([renderedBefore]() { return L0Test::RDKWMShim::GetRenderCount() > (renderedBefore + 2U); });
+    L0Test::ExpectTrue(tr, L0Test::RDKWMShim::GetRenderCount() > (renderedBefore + 2U),
+        "Render thread resumes after the stall clears");
+
+    L0Test::ExpectEqU32(tr, impl->SetFocus("testclient"), WPEFramework::Core::ERROR_NONE,
+        "SetFocus works again after recovery");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    L0Test::ExpectEqU32(tr, L0Test::RDKWMShim::GetCreateDisplayCalls(), 0U,
+        "Cancelled CreateDisplay request is never executed after recovery");
+
+    L0Test::RDKWMShim::SetGetClientsResult(true, { "alpha" });
+    L0Test::ExpectEqU32(tr, impl->CreateDisplay("org.rdk.recovered", "disp-ok", 1280, 720,
+        false, 0, 0, 0, 0, true, true, ""), WPEFramework::Core::ERROR_NONE,
+        "CreateDisplay succeeds after recovery");
+    L0Test::ExpectEqU32(tr, L0Test::RDKWMShim::GetCreateDisplayCalls(), 1U,
+        "Only the post-recovery CreateDisplay reaches the compositor");
+
+    const auto deinitRc = impl->Deinitialize(&service);
+    L0Test::ExpectEqU32(tr, deinitRc, WPEFramework::Core::ERROR_NONE,
+        "Deinitialize returns ERROR_NONE");
+
+    impl->Release();
+    unsetenv("RDKWINDOWMANAGER_LOCK_TIMEOUT_MS");
+    unsetenv("RDKWINDOWMANAGER_CREATEDISPLAY_TIMEOUT_MS");
+    return tr.failures;
+}
+
 uint32_t Test_RDKWM_Impl_RenderSerializedWithCompositorApis()
 {
     L0Test::TestResult tr;

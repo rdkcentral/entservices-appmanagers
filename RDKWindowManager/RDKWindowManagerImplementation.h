@@ -26,6 +26,7 @@
 #include "RDKWindowManagerTelemetryReporting.h"
 #include <vector>
 #include <thread>
+#include <atomic>
 #include <com/com.h>
 #include <core/core.h>
 #include <rdkwindowmanager/include/rdkwindowmanagerevents.h>
@@ -56,6 +57,10 @@ namespace Plugin {
         uint32_t mOwnerId;
         uint32_t mGroupId;
         std::string mCapabilities;
+
+        // Pending -> Processing (shell thread) -> Done, or Pending -> Cancelled (caller gave up waiting).
+        enum State : int { Pending = 0, Processing, Done, Cancelled };
+        std::atomic<int> mState;
     };
 
     class RDKWindowManagerImplementation : public Exchange::IRDKWindowManager{

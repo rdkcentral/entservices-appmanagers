@@ -84,7 +84,10 @@ uint32_t getKeyFlag(std::string modifier)
     return flag;
 }
 
-static std::mutex gRdkWindowManagerMutex;
+static std::timed_mutex gRdkWindowManagerMutex;
+// Upper bounds for waiting on the render thread. If it is stuck in the GPU driver, callers fail instead of wedging AppManager/LifecycleManager.
+static std::atomic<int> gLockTimeoutMs{5000};
+static std::atomic<int> gCreateDisplayTimeoutMs{10000};
 static std::condition_variable gRequestCV;
 static std::mutex gRequestMutex;
 static std::thread shellThread;
@@ -109,6 +112,7 @@ CreateDisplayRequest::CreateDisplayRequest(std::string client, std::string displ
 , mOwnerId(ownerId)
 , mGroupId(groupId)
 , mCapabilities(std::move(capabilities))
+, mState(Pending)
 {
     if (0 != sem_init(&mSemaphore, 0, 0))
     {
@@ -126,10 +130,33 @@ CreateDisplayRequest::~CreateDisplayRequest()
 
 bool lockRdkWindowManagerMutex()
 {
-    // The shell thread holds this lock for each frame, so spinning on try_lock only burns CPU.
-    gRdkWindowManagerMutex.lock();
+    if (false == gRdkWindowManagerMutex.try_lock_for(std::chrono::milliseconds(gLockTimeoutMs.load())))
+    {
+        LOGERR("Timed out after %d ms waiting for the compositor lock; the render thread is not releasing it", gLockTimeoutMs.load());
+        return false;
+    }
     return true;
 }
+
+// Holds the compositor lock for a scope; Acquired() is false if the bounded wait expired.
+class WindowManagerLock
+{
+public:
+    WindowManagerLock() : mAcquired(lockRdkWindowManagerMutex()) {}
+    ~WindowManagerLock()
+    {
+        if (mAcquired)
+        {
+            gRdkWindowManagerMutex.unlock();
+        }
+    }
+    WindowManagerLock(const WindowManagerLock&) = delete;
+    WindowManagerLock& operator=(const WindowManagerLock&) = delete;
+    bool Acquired() const { return mAcquired; }
+
+private:
+    const bool mAcquired;
+};
 
 static bool isClientExists(std::string client)
 {
@@ -217,6 +244,19 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
 
         CompositorController::setEventListener(mEventListener);
 
+        // Optional overrides (milliseconds) for the bounded waits on the render thread.
+        const char* lockTimeoutEnv = getenv("RDKWINDOWMANAGER_LOCK_TIMEOUT_MS");
+        const char* createDisplayTimeoutEnv = getenv("RDKWINDOWMANAGER_CREATEDISPLAY_TIMEOUT_MS");
+        if (nullptr != lockTimeoutEnv && atoi(lockTimeoutEnv) > 0)
+        {
+            gLockTimeoutMs = atoi(lockTimeoutEnv);
+        }
+        if (nullptr != createDisplayTimeoutEnv && atoi(createDisplayTimeoutEnv) > 0)
+        {
+            gCreateDisplayTimeoutMs = atoi(createDisplayTimeoutEnv);
+        }
+        LOGINFO("RDKWindowManager wait bounds: lock=%d ms createDisplay=%d ms", gLockTimeoutMs.load(), gCreateDisplayTimeoutMs.load());
+
         enableInactivityReporting(true);
 
         {
@@ -283,6 +323,7 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
                     for (const auto& request : pendingRequests)
                     {
                         request->mResult = false;
+                        request->mState = CreateDisplayRequest::Done;
                         if (0 != sem_post(&request->mSemaphore))
                         {
                             LOGERR("Failed to release CreateDisplayRequest semaphore during shutdown: %s", strerror(errno));
@@ -296,11 +337,20 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
                 {
                     for (const auto& request : pendingRequests)
                     {
+                        // The caller may have given up waiting while this thread was rendering.
+                        int expected = CreateDisplayRequest::Pending;
+                        if (false == request->mState.compare_exchange_strong(expected, CreateDisplayRequest::Processing))
+                        {
+                            LOGWARN("Shell thread: skipping cancelled createDisplay request for client:%s", request->mClient.c_str());
+                            continue;
+                        }
+
                         LOGINFO("Shell thread: Processing createDisplay request for client:%s", request->mClient.c_str());
                         {
-                            std::lock_guard<std::mutex> lock(gRdkWindowManagerMutex);
+                            std::lock_guard<std::timed_mutex> lock(gRdkWindowManagerMutex);
                             request->mResult = CompositorController::createDisplay(request->mClient, request->mDisplayName, request->mDisplayWidth, request->mDisplayHeight, request->mVirtualDisplayEnabled, request->mVirtualWidth, request->mVirtualHeight, request->mTopmost, request->mFocus , request->mOwnerId, request->mGroupId, request->mCapabilities);
                         }
+                        request->mState = CreateDisplayRequest::Done;
                         if (0 != sem_post(&request->mSemaphore))
                         {
                             LOGERR("Failed to release CreateDisplayRequest semaphore: %s", strerror(errno));
@@ -313,7 +363,7 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
                 {
                     bool success = false;
                     {
-                        std::lock_guard<std::mutex> lock(gRdkWindowManagerMutex);
+                        std::lock_guard<std::timed_mutex> lock(gRdkWindowManagerMutex);
                         success = CompositorController::screenShot(gScreenshotData, gScreenshotSize);
                         gScreenshotImageData.clear();
 
@@ -337,7 +387,7 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
                 // Priority 3: Render - ensures continuous visual updates
                 {
                     // Rendering and Wayland dispatch share unsynchronized compositor/Westeros state with the API calls.
-                    std::lock_guard<std::mutex> lock(gRdkWindowManagerMutex);
+                    std::lock_guard<std::timed_mutex> lock(gRdkWindowManagerMutex);
                     RdkWindowManager::draw();
                     RdkWindowManager::update();
                 }
@@ -1312,7 +1362,11 @@ Core::hresult RDKWindowManagerImplementation::EnableInputEvents(const string &cl
     else
     {
         const JsonArray clientArray = parameters.HasLabel("clients") ? parameters["clients"].Array() : JsonArray();
-        gRdkWindowManagerMutex.lock();
+        if (false == lockRdkWindowManagerMutex())
+        {
+            LOGERR("EnableInputEvents: compositor busy");
+            return status;
+        }
         if (clientArray.Length() > 0)
         {
             for (int i = 0; i < clientArray.Length(); i++)
@@ -1404,11 +1458,16 @@ Core::hresult RDKWindowManagerImplementation::KeyRepeatConfig(const string &inpu
         initialDelay = config["initialDelay"].Number();
         repeatInterval = config["repeatInterval"].Number();
 
-        gRdkWindowManagerMutex.lock();
-        CompositorController::setKeyRepeatConfig(enabled, initialDelay, repeatInterval);
-        gRdkWindowManagerMutex.unlock();
-
-        status = Core::ERROR_NONE;
+        if (lockRdkWindowManagerMutex())
+        {
+            CompositorController::setKeyRepeatConfig(enabled, initialDelay, repeatInterval);
+            gRdkWindowManagerMutex.unlock();
+            status = Core::ERROR_NONE;
+        }
+        else
+        {
+            LOGERR("KeyRepeatConfig: compositor busy");
+        }
     }
 
     return status;
@@ -1439,6 +1498,12 @@ Core::hresult RDKWindowManagerImplementation::SetFocus(const string &client)
         LOGINFO("SetFocus: client :%s", client.c_str());
 
         lockAcquired = lockRdkWindowManagerMutex();
+
+        if (false == lockAcquired)
+        {
+            LOGERR("SetFocus: compositor busy, focus not changed for '%s'", client.c_str());
+            return status;
+        }
 
         ret = RdkWindowManager::CompositorController::setFocus(client);
         if(true == ret)
@@ -1479,6 +1544,11 @@ Core::hresult RDKWindowManagerImplementation::SetVisible(const std::string &clie
     else
     {
         lockAcquired = lockRdkWindowManagerMutex();
+        if (false == lockAcquired)
+        {
+            LOGERR("SetVisible: compositor busy, visibility not changed for '%s'", client.c_str());
+            return status;
+        }
         if (true == RdkWindowManager::CompositorController::setVisibility(client, visible))
         {
             LOGINFO("SetVisible: client:%s visible:%d", client.c_str(), visible);
@@ -1518,6 +1588,11 @@ Core::hresult RDKWindowManagerImplementation::GetVisibility(const std::string &c
     else
     {
         lockAcquired = lockRdkWindowManagerMutex();
+        if (false == lockAcquired)
+        {
+            LOGERR("GetVisibility: compositor busy for '%s'", client.c_str());
+            return status;
+        }
         if (true == RdkWindowManager::CompositorController::getVisibility(client, visible))
         {
             LOGINFO("GetVisibility: client:%s visible:%d", client.c_str(), visible);
@@ -1574,10 +1649,46 @@ bool RDKWindowManagerImplementation::createDisplay(const string& client, const s
         }
         gRequestCV.notify_one();
 
-        // Step 2: sem_wait WITHOUT holding the lock — shell thread processes createDisplay under gRdkWindowManagerMutex
-        if (-1 == sem_wait(&request->mSemaphore))
+        // Step 2: wait WITHOUT holding the lock for the shell thread to process the request.
+        // The wait is bounded: a render thread stuck in the GPU driver must not wedge the caller.
+        struct timespec deadline;
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        const int timeoutMs = gCreateDisplayTimeoutMs.load();
+        deadline.tv_sec += timeoutMs / 1000;
+        deadline.tv_nsec += static_cast<long>(timeoutMs % 1000) * 1000000L;
+        if (deadline.tv_nsec >= 1000000000L)
         {
-            LOGERR("CreateDisplayRequest: sem_wait failed: %s", strerror(errno));
+            deadline.tv_sec += 1;
+            deadline.tv_nsec -= 1000000000L;
+        }
+
+        int waitResult;
+        do
+        {
+            waitResult = sem_timedwait(&request->mSemaphore, &deadline);
+        } while (-1 == waitResult && EINTR == errno);
+
+        if (-1 == waitResult && ETIMEDOUT == errno)
+        {
+            int expected = CreateDisplayRequest::Pending;
+            if (request->mState.compare_exchange_strong(expected, CreateDisplayRequest::Cancelled))
+            {
+                {
+                    std::lock_guard<std::mutex> lock(gRequestMutex);
+                    gCreateDisplayRequests.erase(std::remove(gCreateDisplayRequests.begin(), gCreateDisplayRequests.end(), request), gCreateDisplayRequests.end());
+                }
+                LOGERR("createDisplay: shell thread did not pick up the request within %d ms, cancelled for client: %s", timeoutMs, client.c_str());
+                return false;
+            }
+            // Already being processed: the compositor is being created, so the outcome must be awaited.
+            LOGWARN("createDisplay: request for client %s is being processed, waiting for completion", client.c_str());
+            while (-1 == sem_wait(&request->mSemaphore) && EINTR == errno)
+            {
+            }
+        }
+        else if (-1 == waitResult)
+        {
+            LOGERR("CreateDisplayRequest: sem_timedwait failed: %s", strerror(errno));
         }
         ret = request->mResult;
         LOGINFO("createDisplay: request processed for client: %s, result: %d", client.c_str(), ret);
@@ -1624,7 +1735,11 @@ bool RDKWindowManagerImplementation::addKeyIntercept(const uint32_t& keyCode, co
         flags |= getKeyFlag(modifiers[i].String());
     }
     bool ret = false;
-    gRdkWindowManagerMutex.lock();
+    if (false == lockRdkWindowManagerMutex())
+    {
+        LOGERR("addKeyIntercept: compositor busy");
+        return false;
+    }
     LOGINFO("addKeyIntercept: focusOnly - %d  propagate - %d ",focusOnly, propagate);
     ret = RdkWindowManager::CompositorController::addKeyIntercept(client, keyCode, flags, focusOnly, propagate);
     gRdkWindowManagerMutex.unlock();
@@ -1687,7 +1802,11 @@ bool RDKWindowManagerImplementation::removeKeyIntercept(const uint32_t& keyCode,
         flags |= getKeyFlag(modifiers[i].String());
     }
     bool ret = false;
-    gRdkWindowManagerMutex.lock();
+    if (false == lockRdkWindowManagerMutex())
+    {
+        LOGERR("removeKeyIntercept: compositor busy");
+        return false;
+    }
     ret = RdkWindowManager::CompositorController::removeKeyIntercept(client, keyCode, flags);
     gRdkWindowManagerMutex.unlock();
     return ret;
@@ -1695,7 +1814,11 @@ bool RDKWindowManagerImplementation::removeKeyIntercept(const uint32_t& keyCode,
 
 bool RDKWindowManagerImplementation::addKeyListeners(const string& client, const JsonArray& keys)
 {
-    gRdkWindowManagerMutex.lock();
+    if (false == lockRdkWindowManagerMutex())
+    {
+        LOGERR("addKeyListeners: compositor busy");
+        return false;
+    }
 
     bool result = true;
 
@@ -1779,7 +1902,11 @@ bool RDKWindowManagerImplementation::addKeyListeners(const string& client, const
 
 bool RDKWindowManagerImplementation::removeKeyListeners(const string& client, const JsonArray& keys)
 {
-    gRdkWindowManagerMutex.lock();
+    if (false == lockRdkWindowManagerMutex())
+    {
+        LOGERR("removeKeyListeners: compositor busy");
+        return false;
+    }
 
     bool result = true;
 
@@ -1857,7 +1984,11 @@ bool RDKWindowManagerImplementation::injectKey(const uint32_t& keyCode, const Js
     {
         flags |= getKeyFlag(modifiers[i].String());
     }
-    gRdkWindowManagerMutex.lock();
+    if (false == lockRdkWindowManagerMutex())
+    {
+        LOGERR("injectKey: compositor busy");
+        return false;
+    }
     ret = RdkWindowManager::CompositorController::injectKey(keyCode, flags);
     gRdkWindowManagerMutex.unlock();
     return ret;
@@ -1928,6 +2059,11 @@ bool RDKWindowManagerImplementation::setInactivityInterval(const uint32_t interv
     bool lockAcquired = false;
 
     lockAcquired = lockRdkWindowManagerMutex();
+    if (false == lockAcquired)
+    {
+        LOGERR("RDKWindowManager unable to set inactivity interval: compositor busy");
+        return false;
+    }
     try
     {
         RdkWindowManager::CompositorController::setInactivityInterval((double)interval);
@@ -1949,6 +2085,11 @@ bool RDKWindowManagerImplementation::resetInactivityTime()
     bool lockAcquired = false;
 
     lockAcquired = lockRdkWindowManagerMutex();
+    if (false == lockAcquired)
+    {
+        LOGERR("RDKWindowManager unable to reset inactivity time: compositor busy");
+        return false;
+    }
     try
     {
         RdkWindowManager::CompositorController::resetInactivityTime();
@@ -1986,6 +2127,11 @@ Core::hresult RDKWindowManagerImplementation::RenderReady(const string& client,b
     else
     {
         lockAcquired = lockRdkWindowManagerMutex();
+        if (false == lockAcquired)
+        {
+            LOGERR("RenderReady: compositor busy for '%s'", client.c_str());
+            return retStatus;
+        }
         status = RdkWindowManager::CompositorController::renderReady(client);
 
         if (lockAcquired)
@@ -2017,6 +2163,11 @@ Core::hresult RDKWindowManagerImplementation::EnableDisplayRender(const string& 
     else
     {
         lockAcquired = lockRdkWindowManagerMutex();
+        if (false == lockAcquired)
+        {
+            LOGERR("EnableDisplayRender: compositor busy for '%s'", client.c_str());
+            return retStatus;
+        }
         if (true == RdkWindowManager::CompositorController::enableDisplayRender(client, enable))
         {
             retStatus = Core::ERROR_NONE;
@@ -2051,7 +2202,12 @@ Core::hresult RDKWindowManagerImplementation::GetLastKeyInfo(uint32_t &keyCode, 
     
     LOGINFO("RDKWindowManager GetLastKeyInfo called");
 
-    std::lock_guard<std::mutex> lock(gRdkWindowManagerMutex);
+    WindowManagerLock compositorLock;
+    if (false == compositorLock.Acquired())
+    {
+        LOGERR("GetLastKeyInfo: compositor busy");
+        return Core::ERROR_GENERAL;
+    }
     if (RdkWindowManager::CompositorController::getLastKeyPress(keyCode, modifiers, timestampInSeconds))
     {
         LOGINFO("GetLastKeyInfo successful - keyCode: %u, modifiers: %u, timestamp: %llu", keyCode, modifiers, timestampInSeconds);
@@ -2087,6 +2243,11 @@ Core::hresult RDKWindowManagerImplementation::SetZOrder(const string &clientId, 
     else
     {
         lockAcquired = lockRdkWindowManagerMutex();
+        if (false == lockAcquired)
+        {
+            LOGERR("SetZOrder: compositor busy, zOrder not changed for '%s'", clientId.c_str());
+            return status;
+        }
         if (true == RdkWindowManager::CompositorController::setZorder(clientId, zOrder))
         {
             LOGINFO("SetZOrder: client:%s zOrder:%d", clientId.c_str(), zOrder);
@@ -2126,6 +2287,11 @@ Core::hresult RDKWindowManagerImplementation::GetZOrder(const string &clientId, 
     else
     {
         lockAcquired = lockRdkWindowManagerMutex();
+        if (false == lockAcquired)
+        {
+            LOGERR("GetZOrder: compositor busy for '%s'", clientId.c_str());
+            return status;
+        }
         if (true == RdkWindowManager::CompositorController::getZOrder(clientId, zOrder))
         {
             LOGINFO("GetZOrder: client:%s zOrder:%d", clientId.c_str(), zOrder);
@@ -2156,6 +2322,11 @@ Core::hresult RDKWindowManagerImplementation::StartVncServer()
 {
     Core::hresult status = Core::ERROR_GENERAL;
     bool lockAcquired = lockRdkWindowManagerMutex();
+    if (false == lockAcquired)
+    {
+        LOGERR("StartVncServer: compositor busy");
+        return status;
+    }
 
     bool ret = RdkWindowManager::CompositorController::startVncServer();
     if (ret)
@@ -2187,6 +2358,11 @@ Core::hresult RDKWindowManagerImplementation::StopVncServer()
 {
     Core::hresult status = Core::ERROR_GENERAL;
     bool lockAcquired = lockRdkWindowManagerMutex();
+    if (false == lockAcquired)
+    {
+        LOGERR("StopVncServer: compositor busy");
+        return status;
+    }
 
     bool ret = RdkWindowManager::CompositorController::stopVncServer();
     if (ret)
@@ -2217,6 +2393,11 @@ Core::hresult RDKWindowManagerImplementation::GetFocused(string &client) const
     Core::hresult status = Core::ERROR_GENERAL;
 
     bool lockAcquired = lockRdkWindowManagerMutex();
+    if (false == lockAcquired)
+    {
+        LOGERR("GetFocused: compositor busy");
+        return status;
+    }
 
     bool ret = RdkWindowManager::CompositorController::getFocused(client);
     if (ret)
@@ -2250,7 +2431,12 @@ Core::hresult RDKWindowManagerImplementation::GetScreenshot()
     Core::hresult status = Core::ERROR_NONE;
 
     {
-        std::lock_guard<std::mutex> lock(gRdkWindowManagerMutex);
+        WindowManagerLock compositorLock;
+        if (false == compositorLock.Acquired())
+        {
+            LOGERR("GetScreenshot: compositor busy");
+            return Core::ERROR_GENERAL;
+        }
         // Reset previous screenshot data if any
         if (gScreenshotData)
         {
@@ -2310,8 +2496,15 @@ void RDKWindowManagerImplementation::notifyScreenshotComplete(bool success)
 {
     std::string imageData;
     {
-        std::lock_guard<std::mutex> lock(gRdkWindowManagerMutex);
-        imageData = gScreenshotImageData;
+        WindowManagerLock compositorLock;
+        if (compositorLock.Acquired())
+        {
+            imageData = gScreenshotImageData;
+        }
+        else
+        {
+            LOGERR("notifyScreenshotComplete: compositor busy, screenshot data not available");
+        }
     }
 
     LOGINFO("Screenshot capture %s, imageData size: %zu bytes", success ? "succeeded" : "failed", imageData.length());
@@ -2337,6 +2530,11 @@ Core::hresult RDKWindowManagerImplementation::ShowSplashScreen(const bool show)
     LOGINFO("ShowSplashScreen: show=%s", show ? "true" : "false");
 
     bool lockAcquired = lockRdkWindowManagerMutex();
+    if (false == lockAcquired)
+    {
+        LOGERR("ShowSplashScreen: compositor busy");
+        return status;
+    }
 
     bool ret = false;
     if (show)
