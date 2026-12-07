@@ -136,6 +136,7 @@ Wake:
 - Each container runs with a resolved user/group ID via UserIdManager
 - Network isolation enforced via Gateway/NetFilter and NetFilterLock
 - Container capabilities and mounts are defined in the OCI spec and cannot be changed at runtime
+- The `/tmp/rtrouted` (Telemetry 2.0 broker) socket is bind-mounted only for apps declaring the `telemetry2.0` capability, independent of VPU state; it is skipped with a warning if absent on the host
 
 ## Versioning & Compatibility
 - **API Version**: 1.0.0

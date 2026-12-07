@@ -49,6 +49,9 @@ namespace
 {
     #define XDG_RUNTIME_DIR "/tmp"
 
+    const char* const TELEMETRY2_CAPABILITY = "telemetry2.0";
+    const char* const RTROUTED_SOCKET_PATH = "/tmp/rtrouted";
+
     constexpr unsigned long DEFAULT_EXTRA_MOUNT_FLAGS = (MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC);
 
     struct ExtraBindMount
@@ -377,7 +380,7 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
     //spec["plugins"] = populateClassicPlugins(config, runtimeConfig);
     populateClassicPlugins(config, runtimeConfig, spec);
     spec["rdkPlugins"] = createRdkPlugins(config, runtimeConfig, parsedCapabilities);
-    spec["mounts"] = createMounts(config, runtimeConfig);
+    spec["mounts"] = createMounts(config, runtimeConfig, parsedCapabilities);
     spec["env"] = createEnvVars(config, runtimeConfig, parsedCapabilities);
 
 
@@ -610,7 +613,9 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
    return env;
 }
 
-Json::Value DobbySpecGenerator::createMounts(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig) const
+Json::Value DobbySpecGenerator::createMounts(const ApplicationConfiguration& config,
+                                             const RuntimeConfiguration& runtimeConfig,
+                                             const std::vector<std::pair<std::string, std::string>>& capabilities) const
 {
     Json::Value mounts(Json::arrayValue);
 
@@ -697,6 +702,23 @@ Json::Value DobbySpecGenerator::createMounts(const ApplicationConfiguration& con
         {
             LOGWARN("Vendor mount source '%s' unavailable for appId=%s (errno=%d)",
                     vendorMount.getPath().c_str(), config.mAppId.c_str(), errno);
+        }
+    }
+
+    // Telemetry 2.0 clients need the rtrouted broker socket; Dobby only adds it
+    // via its VPU platform config, which is disabled for e.g. SYSTEM apps.
+    if (hasCapability(capabilities, TELEMETRY2_CAPABILITY))
+    {
+        if (0 == access(RTROUTED_SOCKET_PATH, F_OK))
+        {
+            LOGINFO("Applying telemetry2.0 mount %s for appId=%s", RTROUTED_SOCKET_PATH, config.mAppId.c_str());
+            mounts.append(createBindMount(RTROUTED_SOCKET_PATH, RTROUTED_SOCKET_PATH,
+                                          (MS_BIND | MS_NOSUID | MS_NODEV | MS_NOEXEC)));
+        }
+        else
+        {
+            LOGWARN("telemetry2.0 mount source '%s' unavailable for appId=%s (errno=%d)",
+                    RTROUTED_SOCKET_PATH, config.mAppId.c_str(), errno);
         }
     }
 

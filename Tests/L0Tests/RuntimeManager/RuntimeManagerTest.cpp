@@ -306,6 +306,7 @@ extern uint32_t Test_DobbySpecGenerator_GenerateWithEmptyWesterosSocket();
 extern uint32_t Test_DobbySpecGenerator_GenerateSysMemLimitZeroFallsBack();
 extern uint32_t Test_DobbySpecGenerator_GenerateWithNonEmptyAppPorts();
 extern uint32_t Test_DobbySpecGenerator_GetVpuEnabledReturnsFalseForSystemApp();
+extern uint32_t Test_DobbySpecGenerator_Telemetry2CapabilityAddsRtroutedMount();
 extern uint32_t Test_DobbySpecGenerator_GenerateWithEnvVariablesInRuntimeConfiguration();
 extern uint32_t Test_DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled();
 extern uint32_t Test_DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled();
@@ -514,6 +515,7 @@ int main()
         { "DobbySpecGenerator_GenerateSysMemLimitZeroFallsBack",                     Test_DobbySpecGenerator_GenerateSysMemLimitZeroFallsBack },
         { "DobbySpecGenerator_GenerateWithNonEmptyAppPorts",                         Test_DobbySpecGenerator_GenerateWithNonEmptyAppPorts },
         { "DobbySpecGenerator_GetVpuEnabledReturnsFalseForSystemApp",                Test_DobbySpecGenerator_GetVpuEnabledReturnsFalseForSystemApp },
+        { "DobbySpecGenerator_Telemetry2CapabilityAddsRtroutedMount",               Test_DobbySpecGenerator_Telemetry2CapabilityAddsRtroutedMount },
         { "DobbySpecGenerator_GenerateWithEnvVariablesInRuntimeConfiguration",       Test_DobbySpecGenerator_GenerateWithEnvVariablesInRuntimeConfiguration },
         { "DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled",    Test_DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled },
         { "DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled",     Test_DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled },

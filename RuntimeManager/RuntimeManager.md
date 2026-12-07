@@ -43,6 +43,17 @@ remain independent. These vendor mounts apply to Dobby-spec generation, not RALF
 
 Enable the same CMake option for the standalone L0 target to build the YAML
 parsing and vendor-mount regression tests; this requires `yaml-cpp`.
+
+### Telemetry 2.0 Socket Mount
+
+Apps whose runtime capabilities contain `telemetry2.0` (case-insensitive) get a
+bind mount of the Telemetry 2.0 broker socket `/tmp/rtrouted` at the same path
+in the container, with `bind,nosuid,nodev,noexec` (writable, so clients can
+connect). This is independent of app type and GPU/VPU/display state, so
+`SYSTEM` apps, which have VPU disabled and therefore miss Dobby's platform-config
+VPU mounts, can still reach the broker. If `/tmp/rtrouted` does not exist at
+launch, the mount is skipped with a warning and the launch continues. Apps
+without the capability are unaffected. Applies to Dobby-spec generation, not RALF.
 RALF OCI generation adds Wayland environment variables and the socket bind mount
 only when `mWesterosSocketPath` is configured; headless daemon containers omit
 these display settings.
