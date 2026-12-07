@@ -250,6 +250,18 @@
                 }
             }
         },
+        "oomcrash": {
+            "required": true,
+            "data": {
+                "path": "/opt/dobby_container_crashes"
+            }
+        },
+        "minidump": {
+            "required": true,
+            "data": {
+                "destinationPath": "/opt/secure/minidumps"
+            }
+        },
         "networking": {
             "required": true,
             "data": {

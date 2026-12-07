@@ -83,6 +83,7 @@ TelemetryMetrics/
 interface ITelemetryMetrics {
     hresult Record(const string& id, const string& metrics, const string& name);
     hresult Publish(const string& id, const string& name);
+    hresult PublishEvent(const string& telemetryMetrics, const string& markerName, bool verboseOnly);
 };
 ```
 
@@ -101,6 +102,7 @@ public:
 
     Core::hresult Record(const string& id, const string& metrics, const string& name) override;
     Core::hresult Publish(const string& id, const string& name) override;
+    Core::hresult PublishEvent(const string& telemetryMetrics, const string& markerName, bool verboseOnly) override;
 
 private:
     std::unordered_map<std::string, Json::Value> mMetricsRecord;
@@ -121,6 +123,28 @@ and `retryDurationMs` (plus the plugin-supplied `markerName`). Deployments
 must activate this plugin for ASAppManager's `Record`/`Publish` calls to succeed.
 
 ## 6. Internal Workflows & Execution Flow
+
+### Direct Event Publishing
+
+`PublishEvent(telemetryMetrics, markerName, verboseOnly)` submits the supplied
+payload directly to T2 without modifying metrics stored by `Record`.
+Only TelemetryMetrics checks `APP_MANAGER_OBSERVABILITY_VERBOSE`, using the RFC path
+`Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.RDKAppManager.VerboseMode`.
+It reads the RFC on every verbose-only call, honoring runtime changes.
+
+| `verboseOnly` | RFC | Action |
+|---------------|-----|--------|
+| `false` | Any value or unset | Publish without reading the RFC |
+| `true` | Enabled (`true` or `1`) | Publish |
+| `true` | Disabled, unset, unreadable, or invalid | Suppress |
+
+Unreadable or invalid values log a warning. `Core::ERROR_NONE` means T2 accepted
+the event or it was intentionally suppressed, not confirmation of cloud delivery.
+T2 failure returns `Core::ERROR_GENERAL`. Production builds require `rfcapi`.
+Platform RFC registration/provisioning is external to this implementation.
+
+Build L1 tests with `PLUGIN_TELEMETRYMETRICS=ON` and `RDK_SERVICES_L1_TEST=ON`,
+then run `RdkServicesL1Test --gtest_filter='*TelemetryMetrics*'`.
 
 ### Metric Recording Flow
 
@@ -188,13 +212,18 @@ The following markers are defined in `helpers/Telemetry/TelemetryMarkers.h`:
 |--------|-------------|
 | `TELEMETRY_MARKER_DOWNLOAD_TIME` | Package download time |
 | `TELEMETRY_MARKER_DOWNLOAD_ERROR` | Package download error |
+| `TELEMETRY_MARKER_APP_PACKAGE_DOWNLOAD_ERROR` | Package download error (`metricContext`, `errorTelemetry`; enabled by default) |
+| `TELEMETRY_MARKER_APP_PACKAGE_DOWNLOAD_COMPLETE` | Package download complete (`metricContext`, `packageSize`, `priority`, `rateLimit`, `totalRetries`, `timeInQueue`, `totalDownloadTime`; verbose only) |
 | `TELEMETRY_MARKER_INSTALL_TIME` | Package install time |
-| `TELEMETRY_MARKER_INSTALL_ERROR` | Package install error |
+| `TELEMETRY_MARKER_APP_PACKAGE_INSTALL_ERROR` | Package install or uninstall error (`metricContext`, `errorTelemetry`; enabled by default) |
+| `TELEMETRY_MARKER_APP_PACKAGE_INSTALL_COMPLETE` | Package install complete (`metricContext`, `packageSize`, `appId`, `version`, `installTime`; verbose only) |
 | `TELEMETRY_MARKER_UNINSTALL_TIME` | Package uninstall time |
-| `TELEMETRY_MARKER_UNINSTALL_ERROR` | Package uninstall error |
 | `TELEMETRY_MARKER_LAUNCH_TIME` | App launch time |
-| `TELEMETRY_MARKER_LAUNCH_ERROR` | App launch error |
+| `TELEMETRY_MARKER_LAUNCH_ERROR` | App launch error (`appId`, `appVersion`, `initialState`, `appType`, `errorCode`, `fireboltIntent`) |
+| `TELEMETRY_MARKER_LAUNCH_COMPLETE` | App launch complete (`appId`, `appVersion`, `initialState`, `appType`, `totalLaunchTime`) |
+| `TELEMETRY_MARKER_PRELOAD_COMPLETE` | App preload complete (`appId`, `appVersion`, `appType`, `totalPreloadTime`) |
 | `TELEMETRY_MARKER_CLOSE_TIME` | App close time |
+| `TELEMETRY_MARKER_CLOSE_COMPLETE` | App close complete (verbose only) |
 | `TELEMETRY_MARKER_CLOSE_ERROR` | App close error |
 ### Telemetry Data Format
 
