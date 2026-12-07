@@ -88,6 +88,17 @@ namespace WPEFramework
            return false;
         }
     }
+    /* True only for an app that got a Rialto session; apps run without one never initialize the server manager. */
+    bool RialtoConnector::hasSession(const std::string &callsign)
+    {
+        if (!mServerManagerService)
+        {
+            return false;
+        }
+        std::lock_guard<std::mutex> lockguard(m_stateMutex);
+        return appStateMap.find(callsign) != appStateMap.end();
+    }
+
     bool RialtoConnector::resumeSession(const std::string &callsign)
     {
 	 if (!mServerManagerService)
@@ -97,7 +108,14 @@ namespace WPEFramework
             return false;
         }
 
-        if (RialtoServerStates::INACTIVE == getCurrentAppState(callsign))
+        const RialtoServerStates currentState = getCurrentAppState(callsign);
+        if (RialtoServerStates::ACTIVE == currentState)
+        {
+            LOGINFO("resumeSession: Rialto server is already ACTIVE for callsign='%s'", callsign.c_str());
+            return true;
+        }
+
+        if (RialtoServerStates::INACTIVE == currentState)
         {
         LOGINFO("resumeSession: changing session state to ACTIVE for callsign='%s'",
                 callsign.c_str());
@@ -127,8 +145,8 @@ namespace WPEFramework
         }
         else
         {
-        LOGINFO("resumeSession: Rialto server is not in INACTIVE state for callsign='%s'",
-                callsign.c_str());
+        LOGINFO("resumeSession: Rialto server is not in INACTIVE state for callsign='%s' (current state=%d)",
+                callsign.c_str(), static_cast<int>(currentState));
         }
 
         return false;
@@ -142,7 +160,14 @@ namespace WPEFramework
         return false;
     }
 
-    if (RialtoServerStates::ACTIVE == getCurrentAppState(callsign))
+    const RialtoServerStates currentState = getCurrentAppState(callsign);
+    if (RialtoServerStates::INACTIVE == currentState)
+    {
+        LOGINFO("suspendSession: Rialto server is already INACTIVE for callsign='%s'", callsign.c_str());
+        return true;
+    }
+
+    if (RialtoServerStates::ACTIVE == currentState)
     {
         LOGINFO("suspendSession: changing session state to INACTIVE for callsign='%s'",
                 callsign.c_str());
@@ -171,8 +196,8 @@ namespace WPEFramework
         }
     }
 
-    LOGINFO("suspendSession: Rialto server is not in ACTIVE state for callsign='%s'",
-            callsign.c_str());
+    LOGINFO("suspendSession: Rialto server is not in ACTIVE state for callsign='%s' (current state=%d)",
+            callsign.c_str(), static_cast<int>(currentState));
 
     return false;
     }

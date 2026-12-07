@@ -93,7 +93,7 @@ target_link_libraries(${MODULE_NAME} PRIVATE
     )
 
 if (NOT USE_LIBPACKAGE_MOCK)
-    target_link_libraries(${MODULE_NAME} PRIVATE ${LIB_PACKAGE_LIBRARY})
+    target_link_libraries(${MODULE_NAME} PRIVATE ${LIB_PACKAGE_LIBRARY} ${CMAKE_DL_LIBS})
 endif()
 
 if(RDK_SERVICES_L1_TEST)

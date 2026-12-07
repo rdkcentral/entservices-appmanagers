@@ -24,6 +24,7 @@
 #include <cinttypes> // Required for PRIu64
 #include <cstdint>
 #include <cstring>
+#include <dlfcn.h>
 #include <filesystem>
 #include <mutex>
 #include <sys/statvfs.h>
@@ -68,6 +69,22 @@ namespace Plugin {
     }
 
     RDKAM_DEFINE_TELEMETRY_CLIENT(WPEFramework::Plugin::PackageManagerTelemetryReporting, "packageManagerBootstrapTime")
+
+#ifndef UNIT_TEST
+    /* The sysconfig library registers libpackage's system config provider from its constructor. It supplies the
+     * device env vars (model, partner, region, ...) and the Dobby plugin sections (thunder, appservicesrdk) that
+     * apps such as Prime need. Nothing else loads it when ASAppManager is not running. It is intentionally never
+     * unloaded because libpackage keeps a pointer to the provider it registers. */
+    static void loadSystemConfigProvider()
+    {
+        static const char* const kSysConfigLibrary = "librdkappmanagers-sysconfig.so";
+        if (nullptr == dlopen(kSysConfigLibrary, RTLD_NOW | RTLD_GLOBAL)) {
+            LOGERR("Failed to load %s, apps will launch without system config: %s", kSysConfigLibrary, dlerror());
+        } else {
+            LOGINFO("Loaded %s", kSysConfigLibrary);
+        }
+    }
+#endif
 
     SERVICE_REGISTRATION(PackageManagerImplementation, 1, 0);
 
@@ -156,6 +173,9 @@ namespace Plugin {
         if (service != nullptr) {
             mCurrentservice = service;
             mCurrentservice->AddRef();
+#ifndef UNIT_TEST
+            loadSystemConfigProvider();
+#endif
             if (Core::ERROR_NONE != createStorageManagerObject()) {
                 LOGERR("Failed to create createStorageManagerObject");
             } else {

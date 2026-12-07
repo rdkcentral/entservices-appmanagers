@@ -763,7 +763,9 @@ namespace WPEFramework
 #ifdef RALF_PACKAGE_SUPPORT_ENABLED
             const bool requiresRialto = true;
 #else
-            const bool appRequiresRialto = DobbySpecGenerator::hasCapability(parsedCaps, "rialto");
+            // Apps run in Rialto by default, whether or not the package declares "rialto". The home app plays no media.
+            const bool appRequiresRialto = DobbySpecGenerator::hasCapability(parsedCaps, "rialto") ||
+                                           !DobbySpecGenerator::hasCapability(parsedCaps, "home-app");
             const int rialtoOverride = (nullptr != mAIConfiguration) ? mAIConfiguration->getRialtoOverride() : -1;
             const bool requiresRialto = (rialtoOverride >= 0) ? (rialtoOverride > 0) : appRequiresRialto;
 #endif
@@ -1257,12 +1259,16 @@ namespace WPEFramework
             {
                 LOGWARN("Cannot activate Rialto session for appInstanceId=%s as the Rialto connector is not available", appInstanceId.c_str());
             }
+            else if (!mRialtoConnector->hasSession(appInstanceId))
+            {
+                LOGINFO("Nothing to do for appInstanceId=%s as the app has no Rialto session", appInstanceId.c_str());
+            }
             else
             {
                 LOGINFO("Setting Rialto session to ACTIVE for appId=%s appInstanceId=%s", it->second.appId.c_str(), appInstanceId.c_str());
                 if (!mRialtoConnector->resumeSession(appInstanceId))
                 {
-                    LOGWARN("Failed to set Rialto session to ACTIVE for appInstanceId=%s, it may already be in that state", appInstanceId.c_str());
+                    LOGWARN("Failed to set Rialto session to ACTIVE for appInstanceId=%s", appInstanceId.c_str());
                     status = Core::ERROR_GENERAL;
                 }
                 else
@@ -1292,12 +1298,16 @@ namespace WPEFramework
             {
                 LOGWARN("Cannot deactivate Rialto session for appInstanceId=%s as the Rialto connector is not available", appInstanceId.c_str());
             }
+            else if (!mRialtoConnector->hasSession(appInstanceId))
+            {
+                LOGINFO("Nothing to do for appInstanceId=%s as the app has no Rialto session", appInstanceId.c_str());
+            }
             else
             {
                 LOGINFO("Setting Rialto session to INACTIVE for appId=%s appInstanceId=%s", it->second.appId.c_str(), appInstanceId.c_str());
                 if (!mRialtoConnector->suspendSession(appInstanceId))
                 {
-                    LOGWARN("Failed to set Rialto session to INACTIVE for appInstanceId=%s, it may already be in that state", appInstanceId.c_str());
+                    LOGWARN("Failed to set Rialto session to INACTIVE for appInstanceId=%s", appInstanceId.c_str());
                     status = Core::ERROR_GENERAL;
                 }
                 else

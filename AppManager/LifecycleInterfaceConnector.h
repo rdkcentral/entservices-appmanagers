@@ -37,9 +37,11 @@
 #include <interfaces/ILifecycleManager.h>
 #include <interfaces/ILifecycleManagerState.h>
 #include <interfaces/IAppManager.h>
+#include <interfaces/IRDKWindowManager.h>
 #include <condition_variable>
 #include <map>
 #include <queue>
+#include <set>
 
 namespace WPEFramework
 {
@@ -124,6 +126,8 @@ namespace WPEFramework
                     Core::hresult closeApp(const string& appId);
                     Core::hresult terminateApp(const string& appId);
                     Core::hresult killApp(const string& appId);
+                    void requestForeground(const string& appId);
+                    void hideApp(const string& appId, const string& appInstanceId);
 #ifdef APP_MANAGER_RESOURCE_MONITOR
                     Core::hresult setTargetAppState(const string& appId, Exchange::ILifecycleManager::LifecycleState state);
 #endif
@@ -141,6 +145,10 @@ namespace WPEFramework
                 private:
                     void lifecycleWorker();
                     void sendAppReady(const string& appId);
+                    Exchange::IRDKWindowManager* acquireWindowManager() const;
+                    void configureAppDisplay(Exchange::IRDKWindowManager* windowManager, const string& appId, const string& appInstanceId) const;
+                    bool showAndFocusApp(const string& appId, const string& appInstanceId) const;
+                    void applyWindowPolicy(const string& appId, const string& appInstanceId, const Exchange::ILifecycleManager::LifecycleState oldState, const Exchange::ILifecycleManager::LifecycleState newState);
                     void processAppLifecycleStateChanged(const string& appId, const string& appInstanceId, const Exchange::ILifecycleManager::LifecycleState oldState, const Exchange::ILifecycleManager::LifecycleState newState, const string& navigationIntent);
                     void processAppStateChanged(const string& appId, Exchange::ILifecycleManager::LifecycleState state, const string& errorReason);
                     Core::hresult launchRequestedPackage(const string& appId, const string& intent, const string& launchArgs,std::string& runtimeConfigPayload);
@@ -166,6 +174,8 @@ namespace WPEFramework
                     std::string mAppIdAwaitingPause;
                     std::map<std::string, Exchange::IAppManager::AppLifecycleState> mAppCurrentActionList;
                     std::map<std::string, PendingRelaunchRequest> mPendingRelaunches;
+                    std::mutex mWindowPolicyMutex;
+                    std::set<std::string> mForegroundPending;
 
         };
     }

@@ -22,6 +22,7 @@
 #include "AppInfoManager.h"
 #include "RuntimeConfigPayload.h"
 #include <algorithm>
+#include <cstdlib>
 #include <string>
 #include <memory>
 #include <mutex>
@@ -29,6 +30,7 @@
 #include <fstream>
 #include <sstream>
 #include <list>
+#include <set>
 #include <utility>
 #include <vector>
 #include <unistd.h>
@@ -53,6 +55,47 @@ namespace WPEFramework
     {
         LifecycleInterfaceConnector* LifecycleInterfaceConnector::_instance = nullptr;
         static uint32_t gAppsActiveCounter = 0;
+
+        namespace
+        {
+            constexpr const char* kWindowManagerCallsign = "org.rdk.RDKWindowManager";
+            /* Above the AS player compositors, below the subtitle and watermark layers. */
+            constexpr int32_t kAppZOrder = 100;
+            constexpr uint32_t kScreenWidth = 1920;
+            constexpr uint32_t kScreenHeight = 1080;
+
+            bool isSystemWindowApp(const std::string& appId)
+            {
+                static const std::set<std::string> systemApps = {
+                    "com.comcast.mipa", "com.comcast.viper_ipa", "com.sky.nativescript", "com.xumo.ipa"
+                };
+                return systemApps.count(appId) > 0;
+            }
+
+            /* Maps the "resolution=<lines>" capability token to the app's native size. */
+            bool resolutionFromCapabilities(const std::string& capabilities, uint32_t& width, uint32_t& height)
+            {
+                std::istringstream stream(capabilities);
+                std::string token;
+                while (std::getline(stream, token, ','))
+                {
+                    const size_t eq = token.find('=');
+                    if ((std::string::npos == eq) || (0 != token.substr(0, eq).compare("resolution")))
+                    {
+                        continue;
+                    }
+                    switch (std::atoi(token.c_str() + eq + 1))
+                    {
+                        case 480: width = 720; height = 480; break;
+                        case 576: width = 720; height = 576; break;
+                        case 720: width = 1280; height = 720; break;
+                        default: width = kScreenWidth; height = kScreenHeight; break;
+                    }
+                    return true;
+                }
+                return false;
+            }
+        }
 
         std::string LifecycleInterfaceConnector::base64Encode(const std::string& in)
         {
@@ -1145,6 +1188,7 @@ End:
                     mLifecycleTasks.pop();
                     lock.unlock();
                     processAppLifecycleStateChanged(task.appId, task.appInstanceId, task.oldState, task.newState, task.navigationIntent);
+                    applyWindowPolicy(task.appId, task.appInstanceId, task.oldState, task.newState);
                     continue;
                 }
 
@@ -1192,6 +1236,176 @@ End:
                 LOGERR("Failed to send AppReady to LifecycleManager for appId=%s, status %d", appId.c_str(), static_cast<int>(status));
             }
             lifecycleManagerState->Release();
+        }
+
+        Exchange::IRDKWindowManager* LifecycleInterfaceConnector::acquireWindowManager() const
+        {
+            if (nullptr == mCurrentservice)
+            {
+                return nullptr;
+            }
+            return mCurrentservice->QueryInterfaceByCallsign<Exchange::IRDKWindowManager>(kWindowManagerCallsign);
+        }
+
+        /* Gives a new app display its alias, layer, size and scale, as the app manager used to. */
+        void LifecycleInterfaceConnector::configureAppDisplay(Exchange::IRDKWindowManager* windowManager, const string& appId, const string& appInstanceId) const
+        {
+            Core::hresult status = windowManager->SetAlias(appInstanceId, appId);
+            if (Core::ERROR_NONE != status)
+            {
+                LOGWARN("SetAlias failed for appId=%s appInstanceId=%s status=%d", appId.c_str(), appInstanceId.c_str(), static_cast<int>(status));
+            }
+
+            status = windowManager->SetZOrder(appInstanceId, kAppZOrder);
+            if (Core::ERROR_NONE != status)
+            {
+                LOGWARN("SetZOrder failed for appId=%s appInstanceId=%s status=%d", appId.c_str(), appInstanceId.c_str(), static_cast<int>(status));
+            }
+
+            uint32_t width = kScreenWidth;
+            uint32_t height = kScreenHeight;
+            string capabilities;
+            string error;
+            bool present = false;
+            Utils::RuntimeConfigPayload payload;
+            if (payload.Parse(AppInfoManager::getInstance().getPackageInfo(appId).configMetadata, error) &&
+                payload.GetString("capabilities", capabilities, present, error) && present)
+            {
+                resolutionFromCapabilities(capabilities, width, height);
+            }
+
+            status = windowManager->SetBounds(appInstanceId, 0, 0, width, height);
+            if (Core::ERROR_NONE != status)
+            {
+                LOGWARN("SetBounds(%ux%u) failed for appId=%s appInstanceId=%s status=%d", width, height, appId.c_str(), appInstanceId.c_str(), static_cast<int>(status));
+            }
+
+            status = windowManager->SetScale(appInstanceId, static_cast<double>(kScreenWidth) / width, static_cast<double>(kScreenHeight) / height);
+            if (Core::ERROR_NONE != status)
+            {
+                LOGWARN("SetScale failed for appId=%s appInstanceId=%s status=%d", appId.c_str(), appInstanceId.c_str(), static_cast<int>(status));
+            }
+        }
+
+        /* Returns false when the app's display is not there yet, so the caller can retry later. */
+        bool LifecycleInterfaceConnector::showAndFocusApp(const string& appId, const string& appInstanceId) const
+        {
+            if (appInstanceId.empty())
+            {
+                return false;
+            }
+
+            Exchange::IRDKWindowManager* windowManager = acquireWindowManager();
+            if (nullptr == windowManager)
+            {
+                LOGWARN("RDKWindowManager is unavailable, cannot show appId=%s", appId.c_str());
+                return false;
+            }
+
+            bool done = false;
+            if (Core::ERROR_NONE != windowManager->SetVisible(appInstanceId, true))
+            {
+                LOGINFO("SetVisible(true) not possible yet for appId=%s appInstanceId=%s", appId.c_str(), appInstanceId.c_str());
+            }
+            else if (Core::ERROR_NONE != windowManager->SetFocus(appInstanceId))
+            {
+                LOGWARN("SetFocus failed for appId=%s appInstanceId=%s", appId.c_str(), appInstanceId.c_str());
+            }
+            else
+            {
+                LOGINFO("Shown and focused appId=%s appInstanceId=%s", appId.c_str(), appInstanceId.c_str());
+                done = true;
+            }
+            windowManager->Release();
+            return done;
+        }
+
+        /* Called once a launch of the app succeeded. A fresh app has no display yet, so it is shown when it turns ACTIVE. */
+        void LifecycleInterfaceConnector::requestForeground(const string& appId)
+        {
+            if (appId.empty() || isSystemWindowApp(appId))
+            {
+                return;
+            }
+
+            if (!showAndFocusApp(appId, AppInfoManager::getInstance().getAppInstanceId(appId)))
+            {
+                std::lock_guard<std::mutex> lock(mWindowPolicyMutex);
+                mForegroundPending.insert(appId);
+            }
+        }
+
+        /* Called once a close of the app succeeded. The window manager has no call to remove focus. */
+        void LifecycleInterfaceConnector::hideApp(const string& appId, const string& appInstanceId)
+        {
+            if (appId.empty() || appInstanceId.empty() || isSystemWindowApp(appId))
+            {
+                return;
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(mWindowPolicyMutex);
+                mForegroundPending.erase(appId);
+            }
+
+            Exchange::IRDKWindowManager* windowManager = acquireWindowManager();
+            if (nullptr == windowManager)
+            {
+                LOGWARN("RDKWindowManager is unavailable, cannot hide appId=%s", appId.c_str());
+                return;
+            }
+
+            if (Core::ERROR_NONE != windowManager->SetVisible(appInstanceId, false))
+            {
+                LOGWARN("SetVisible(false) failed for appId=%s appInstanceId=%s", appId.c_str(), appInstanceId.c_str());
+            }
+            else
+            {
+                LOGINFO("Hidden appId=%s appInstanceId=%s", appId.c_str(), appInstanceId.c_str());
+            }
+            windowManager->Release();
+        }
+
+        void LifecycleInterfaceConnector::applyWindowPolicy(const string& appId, const string& appInstanceId, const Exchange::ILifecycleManager::LifecycleState oldState, const Exchange::ILifecycleManager::LifecycleState newState)
+        {
+            using State = Exchange::ILifecycleManager::LifecycleState;
+
+            if (appId.empty() || appInstanceId.empty() || isSystemWindowApp(appId))
+            {
+                return;
+            }
+
+            if ((State::LOADING == oldState) && (State::INITIALIZING == newState))
+            {
+                Exchange::IRDKWindowManager* windowManager = acquireWindowManager();
+                if (nullptr == windowManager)
+                {
+                    LOGWARN("RDKWindowManager is unavailable, cannot configure the display of appId=%s", appId.c_str());
+                }
+                else
+                {
+                    configureAppDisplay(windowManager, appId, appInstanceId);
+                    windowManager->Release();
+                }
+            }
+            else if (State::ACTIVE == newState)
+            {
+                bool pending = false;
+                {
+                    std::lock_guard<std::mutex> lock(mWindowPolicyMutex);
+                    pending = (mForegroundPending.erase(appId) > 0);
+                }
+                if (pending && !showAndFocusApp(appId, appInstanceId))
+                {
+                    std::lock_guard<std::mutex> lock(mWindowPolicyMutex);
+                    mForegroundPending.insert(appId);
+                }
+            }
+            else if ((State::TERMINATING == newState) || (State::UNLOADED == newState))
+            {
+                std::lock_guard<std::mutex> lock(mWindowPolicyMutex);
+                mForegroundPending.erase(appId);
+            }
         }
 
         void LifecycleInterfaceConnector::processAppLifecycleStateChanged(const string& appId, const string& appInstanceId, const Exchange::ILifecycleManager::LifecycleState oldState, const Exchange::ILifecycleManager::LifecycleState newState, const string& navigationIntent)

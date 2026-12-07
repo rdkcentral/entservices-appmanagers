@@ -384,6 +384,10 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                                         {
                                             LOGERR("launch failed status %d", status);
                                         }
+                                        else
+                                        {
+                                            mLifecycleInterfaceConnector->requestForeground(appId);
+                                        }
                                     }
                                     else if (action == APP_ACTION_PRELOAD)
                                     {
@@ -1778,7 +1782,12 @@ Core::hresult AppManagerImplementation::CloseApp(const string& appId)
             {
                 LOGWARN("Failed to set runtime session inactive before closeApp for appId=%s", appId.c_str());
             }
+            const string appInstanceId = AppInfoManager::getInstance().getAppInstanceId(appId);
             status = mLifecycleInterfaceConnector->closeApp(appId);
+            if (Core::ERROR_NONE == status)
+            {
+                mLifecycleInterfaceConnector->hideApp(appId, appInstanceId);
+            }
         }
         else
         {
