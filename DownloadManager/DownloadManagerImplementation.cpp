@@ -203,6 +203,7 @@ namespace Plugin {
 
     Core::hresult DownloadManagerImplementation::Initialize(PluginHost::IShell* service)
     {
+        std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_NONE;
         LOGINFO("entry");
 
@@ -265,6 +266,7 @@ namespace Plugin {
 
     Core::hresult DownloadManagerImplementation::Deinitialize(PluginHost::IShell* service)
     {
+        std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_NONE;
         LOGINFO();
 
