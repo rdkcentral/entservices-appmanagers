@@ -24,6 +24,7 @@
 #include <unistd.h>
 #include <cerrno>
 #include <cstring>
+#include <cstdio>
 #include <sys/stat.h>
 
 #include "DownloadManagerImplementation.h"
@@ -466,13 +467,6 @@ LOGWARN("Rejected path with traversal sequence: %s", fileLocator.c_str());
             return Core::ERROR_BAD_REQUEST;
         }
 
-        // Validate file path to prevent arbitrary file deletion (RDKEMW-24508)
-        if (!isValidDownloadPath(fileLocator))
-        {
-            LOGERR("DM: Delete failed - invalid file path: %s", fileLocator.c_str());
-            return Core::ERROR_BAD_REQUEST;
-        }
-
         Core::hresult result = Core::ERROR_GENERAL;
 
         {
@@ -485,16 +479,9 @@ LOGWARN("Rejected path with traversal sequence: %s", fileLocator.c_str());
             }
         }
 
-        const std::string prefix = ("/" == mDownloadPath) ? mDownloadPath : (mDownloadPath + "/");
-        if (fileLocator.compare(0, prefix.length(), prefix) != 0)
+        if (fileLocator.find("..") != std::string::npos)
         {
-            LOGERR("DM: Delete failed - path outside download directory: %s", fileLocator.c_str());
-            return Core::ERROR_BAD_REQUEST;
-        }
-        const std::string fileName = fileLocator.substr(prefix.length());
-        if (fileName.empty() || fileName.find('/') != std::string::npos)
-        {
-            LOGERR("DM: Delete failed - not a direct child of download directory: %s", fileLocator.c_str());
+            LOGERR("DM: Delete failed - traversal sequence in path: %s", fileLocator.c_str());
             return Core::ERROR_BAD_REQUEST;
         }
 
@@ -503,6 +490,48 @@ LOGWARN("Rejected path with traversal sequence: %s", fileLocator.c_str());
         {
             LOGERR("DM: Delete failed - cannot open download directory '%s' errno=%d", mDownloadPath.c_str(), errno);
             return result;
+        }
+
+        if (!isValidDownloadPath(fileLocator))
+        {
+            LOGERR("DM: Delete failed - invalid file path: %s", fileLocator.c_str());
+            close(dirFd);
+            return Core::ERROR_BAD_REQUEST;
+        }
+
+        char canonicalDownloadDir[PATH_MAX];
+        char fdPath[64];
+        int rc = snprintf(fdPath, sizeof(fdPath), "/proc/self/fd/%d", dirFd);
+        if ((rc < 0) || (rc >= static_cast<int>(sizeof(fdPath))) ||
+            (realpath(fdPath, canonicalDownloadDir) == nullptr))
+        {
+            LOGERR("DM: Delete failed - cannot resolve opened download directory errno=%d", errno);
+            close(dirFd);
+            return result;
+        }
+
+        char resolvedPath[PATH_MAX];
+        std::string pathForValidation = fileLocator;
+        if (realpath(fileLocator.c_str(), resolvedPath) != nullptr)
+        {
+            pathForValidation = resolvedPath;
+        }
+
+        const std::string canonicalDir(canonicalDownloadDir);
+        const std::string prefix = ("/" == canonicalDir) ? canonicalDir : (canonicalDir + "/");
+        if (pathForValidation.compare(0, prefix.length(), prefix) != 0)
+        {
+            LOGERR("DM: Delete failed - path outside download directory: %s", fileLocator.c_str());
+            close(dirFd);
+            return Core::ERROR_BAD_REQUEST;
+        }
+
+        const std::string fileName = pathForValidation.substr(prefix.length());
+        if (fileName.empty() || fileName.find('/') != std::string::npos)
+        {
+            LOGERR("DM: Delete failed - not a direct child of download directory: %s", fileLocator.c_str());
+            close(dirFd);
+            return Core::ERROR_BAD_REQUEST;
         }
 
         if (unlinkat(dirFd, fileName.c_str(), 0) == 0)
