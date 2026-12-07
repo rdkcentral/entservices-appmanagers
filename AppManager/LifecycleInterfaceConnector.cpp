@@ -462,6 +462,12 @@ namespace WPEFramework
                         const string requestedVersion = appInfoSnap.getRequestedLaunchVersion();
                         const bool versionKnown = ((false == runningVersion.empty()) && (false == requestedVersion.empty()));
                         const bool versionChanged = (true == versionKnown) && (0 != runningVersion.compare(requestedVersion));
+                        const bool launchInProgress =
+                            (Exchange::IAppManager::AppLifecycleState::APP_STATE_LOADING == currentState) ||
+                            (Exchange::IAppManager::AppLifecycleState::APP_STATE_INITIALIZING == currentState) ||
+                            ((Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED == currentState) &&
+                             (Exchange::IAppManager::AppLifecycleState::APP_STATE_PAUSED ==
+                              appInfoSnap.getTargetAppState()));
                         if ((true == loaded) &&
                             (Core::ERROR_NONE == status) &&
                             appInMap &&
@@ -488,6 +494,35 @@ namespace WPEFramework
                             else
                             {
                                 LOGERR("SetTargetAppState Failed");
+                            }
+                        }
+                        else if ((true == loaded) &&
+                            (Core::ERROR_NONE == status) &&
+                            appInMap &&
+                            launchInProgress)
+                        {
+                            LOGINFO("Promoting in-progress preload to active appId=%s appInstanceId=%s state=%d",
+                                appId.c_str(), appInfoSnap.getAppInstanceId().c_str(),
+                                static_cast<int>(currentState));
+                            appManagerImplInstance->updateCurrentAction(
+                                appId, AppManagerImplementation::APP_ACTION_RESUME);
+                            status = mLifecycleManagerRemoteObject->SetTargetAppState(
+                                appInfoSnap.getAppInstanceId(),
+                                Exchange::ILifecycleManager::LifecycleState::ACTIVE,
+                                intent);
+
+                            if (Core::ERROR_NONE == status)
+                            {
+                                AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
+                                    a.setTargetAppState(
+                                        Exchange::IAppManager::AppLifecycleState::APP_STATE_ACTIVE);
+                                    a.setAppIntent(intent);
+                                });
+                            }
+                            else
+                            {
+                                LOGERR("Failed to promote in-progress preload for appId=%s status=%d",
+                                    appId.c_str(), static_cast<int>(status));
                             }
                         }
                         else if ((true == loaded) &&
