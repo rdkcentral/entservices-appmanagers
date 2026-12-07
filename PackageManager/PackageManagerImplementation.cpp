@@ -272,13 +272,26 @@ namespace Plugin {
 
     Core::hresult PackageManagerImplementation::Initialize(PluginHost::IShell* service)
     {
+        LOGINFO("entry");
         std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_GENERAL;
-        LOGINFO("entry");
+        bool serviceAcquired = false;
 
-        if (service != nullptr) {
+        if (nullptr == service)
+        {
+            LOGERR("DM: Initialization failed - service is null!");
+            result = Core::ERROR_GENERAL;
+        }
+        else if (nullptr != mCurrentservice)
+        {
+            LOGERR("DM: Initialization failed - already initialized");
+            result = Core::ERROR_GENERAL;
+        }
+        else
+        {
             mCurrentservice = service;
             mCurrentservice->AddRef();
+            serviceAcquired = true;
             if (Core::ERROR_NONE != createStorageManagerObject()) {
                 LOGERR("Failed to create createStorageManagerObject");
             } else {
@@ -314,11 +327,9 @@ namespace Plugin {
                 mDownloadThreadPtr = std::unique_ptr<std::thread>(new std::thread(&PackageManagerImplementation::downloader, this, 1));
 #endif
             }
-        } else {
-            LOGERR("invalid service or already initialized\n");
         }
 
-        if (result != Core::ERROR_NONE && mCurrentservice != nullptr) {
+        if (result != Core::ERROR_NONE && serviceAcquired && mCurrentservice != nullptr) {
             if (mDownloadDirectoryFd >= 0) {
                 close(mDownloadDirectoryFd);
                 mDownloadDirectoryFd = -1;
@@ -366,9 +377,9 @@ namespace Plugin {
 
     Core::hresult PackageManagerImplementation::Deinitialize(PluginHost::IShell* service)
     {
+        LOGINFO();
         std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_NONE;
-        LOGINFO();
 
         done = true;
         cv.notify_one();

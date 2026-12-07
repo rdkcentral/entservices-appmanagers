@@ -203,14 +203,26 @@ namespace Plugin {
 
     Core::hresult DownloadManagerImplementation::Initialize(PluginHost::IShell* service)
     {
+        LOGINFO("entry");
         std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_NONE;
-        LOGINFO("entry");
+        bool serviceAcquired = false;
 
-        if (service != nullptr)
+        if (nullptr == service)
+        {
+            LOGERR("DM: Initialization failed - service is null!");
+            result = Core::ERROR_GENERAL;
+        }
+        else if (nullptr != mCurrentservice)
+        {
+            LOGERR("DM: Initialization failed - already initialized");
+            result = Core::ERROR_GENERAL;
+        }
+        else
         {
             mCurrentservice = service;
             mCurrentservice->AddRef();
+            serviceAcquired = true;
 
             LOGINFO("DM: ConfigLine=%s", service->ConfigLine().c_str());
             DownloadManagerImplementation::Configuration config;
@@ -245,13 +257,8 @@ namespace Plugin {
 
             RDKAM_TELEMETRY_INIT(service);
         }
-        else
-        {
-            LOGERR("DM: Initialization failed - invalid service or already initialized");
-            result = Core::ERROR_GENERAL;
-        }
 
-        if (result != Core::ERROR_NONE && mCurrentservice != nullptr) {
+        if (result != Core::ERROR_NONE && serviceAcquired && mCurrentservice != nullptr) {
             if (mDownloadDirectoryFd >= 0) {
                 close(mDownloadDirectoryFd);
                 mDownloadDirectoryFd = -1;
@@ -266,9 +273,9 @@ namespace Plugin {
 
     Core::hresult DownloadManagerImplementation::Deinitialize(PluginHost::IShell* service)
     {
+        LOGINFO();
         std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_NONE;
-        LOGINFO();
 
         /*  Added lock to avoid race condition with downloader
             Stop the downloader thread */
