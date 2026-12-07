@@ -2329,7 +2329,10 @@ void RDKWindowManagerImplementation::notifyScreenshotComplete(bool success)
 
     for (auto* notification : mRDKWindowManagerNotification)
     {
-        notification->OnScreenshotComplete(success, imageData);
+        if (!imageData.empty())
+        {
+            notification->OnScreenshotComplete(success, imageData);
+        }
     }
 
     std::string().swap(imageData);
