@@ -227,7 +227,7 @@ extern "C" struct dirent* __wrap_readdir(DIR* dirp)
 }
 
 extern "C" int __wrap_closedir(DIR* dirp) {
-    return -1;
+    return Wraps::getInstance().closedir(dirp);
 }
 
 extern "C" CURLcode __wrap_curl_easy_setopt(CURL* curl, CURLoption option, void* param)

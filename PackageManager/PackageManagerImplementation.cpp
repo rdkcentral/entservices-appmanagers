@@ -25,8 +25,10 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <mutex>
 #include <sys/statvfs.h>
+#include <system_error>
 #include <utility>
 #include <fcntl.h>
 #include <limits.h>
@@ -186,7 +188,7 @@ namespace Plugin {
     SERVICE_REGISTRATION(PackageManagerImplementation, 1, 0);
 
     #define CHECK_CACHE() { if ((!cacheInitialized) || (packageImpl.get() == nullptr)) { \
-        LOGERR("Cache is not initialized!"); \
+        LOGTRACE("Cache is not initialized!"); \
         return Core::ERROR_UNAVAILABLE; \
     }}
 
@@ -431,7 +433,7 @@ namespace Plugin {
     }
 
     void PackageManagerImplementation::recordAndPublishTelemetryData(const std::string& marker, const std::string& appId,
-                                                                     time_t requestTime, PackageManagerImplementation::PackageFailureErrorCode errorCode,
+                                                                     time_t requestTime,
                                                                      const std::string& runtimeId, const std::string& runtimeVersion,
                                                                      int count, const std::string& backend)
     {
@@ -439,7 +441,6 @@ namespace Plugin {
             marker,
             appId,
             requestTime,
-            static_cast<int>(errorCode),
             runtimeId,
             runtimeVersion,
             count,
@@ -633,16 +634,23 @@ LOGWARN("fileLocator rejected or delete failed");
         const string &fileLocator, Exchange::IPackageInstaller::FailReason &failReason)
     {
         Core::hresult result = Core::ERROR_GENERAL;
-        PackageManagerImplementation::PackageFailureErrorCode packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE;
         /* Get current timestamp at the start of Install for telemetry */
         time_t requestTime = getCurrentTimestamp();
 
         CHECK_CACHE()
         if (fileLocator.empty()) {
-            recordAndPublishTelemetryData(TELEMETRY_MARKER_INSTALL_ERROR, packageId, requestTime, PackageManagerImplementation::PackageFailureErrorCode::ERROR_SIGNATURE_VERIFICATION_FAILURE);
+            PackageManagerTelemetryReporting::getInstance().publishAppPackageInstallErrorTelemetry(
+                packageId, version, "SIGNATURE_INVALID");
             LOGERR("fileLocator is empty '%s' ver:'%s'", packageId.c_str(), version.c_str());
             return Core::ERROR_INVALID_SIGNATURE;
         }
+        std::error_code packageSizeError;
+        const std::uintmax_t packageSizeBytes = std::filesystem::file_size(fileLocator, packageSizeError);
+        const bool packageSizeAvailable = !packageSizeError &&
+            (packageSizeBytes <= std::numeric_limits<uint64_t>::max());
+        const uint64_t packageSize = packageSizeAvailable
+            ? static_cast<uint64_t>(packageSizeBytes)
+            : 0;
         LOGDBG("Installing '%s' ver:'%s' fileLocator: '%s'", packageId.c_str(), version.c_str(), fileLocator.c_str());
 
         packagemanager::NameValues keyValues;
@@ -694,20 +702,63 @@ LOGWARN("fileLocator rejected or delete failed");
             }
 
              if (result != Core::ERROR_NONE) {
-                packageFailureErrorCode = (state.failReason == FailReason::PACKAGE_MISMATCH_FAILURE)
-                    ? PackageManagerImplementation::PackageFailureErrorCode::ERROR_PACKAGE_MISMATCH_FAILURE
-                    : PackageManagerImplementation::PackageFailureErrorCode::ERROR_SIGNATURE_VERIFICATION_FAILURE;
+                string errorTelemetry;
+                switch (state.failReason) {
+                    case FailReason::PACKAGE_MISMATCH_FAILURE:
+                        errorTelemetry = "VERSION_MISMATCH";
+                        break;
+                    case FailReason::INVALID_METADATA_FAILURE:
+                        errorTelemetry = "METADATA_INVALID";
+                        break;
+                    case FailReason::PERSISTENCE_FAILURE:
+                        errorTelemetry = "STORAGE_WRITE_ERROR";
+                        break;
+                    case FailReason::SIGNATURE_VERIFICATION_FAILURE:
+                        errorTelemetry = "SIGNATURE_INVALID";
+                        break;
+                    case FailReason::GENERAL_FAILURE:
+                    case FailReason::NONE:
+                    default:
+                        LOGWARN("AppPackageInstallError not published for unclassified install failure (reason=%d)",
+                            static_cast<int>(state.failReason));
+                        break;
+                }
 
+                if (!errorTelemetry.empty()) {
+                    PackageManagerTelemetryReporting::getInstance().publishAppPackageInstallErrorTelemetry(
+                        packageId, version, errorTelemetry);
+                }
             }
-            recordAndPublishTelemetryData(((PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE == packageFailureErrorCode) ? TELEMETRY_MARKER_INSTALL_TIME : TELEMETRY_MARKER_INSTALL_ERROR),
-                                                        packageId,
-                                                        requestTime,
-                                                        packageFailureErrorCode);
+            if (Core::ERROR_NONE == result) {
+                recordAndPublishTelemetryData(TELEMETRY_MARKER_INSTALL_TIME, packageId, requestTime);
+            }
         }
 
         if (bNewEntry) {
             LOGDBG("Inserting id: %s ver: %s ", key.first.c_str(), key.second.c_str());
             mState.insert( { key, state } );
+        }
+
+        if (Core::ERROR_NONE == result) {
+            if (packageSizeAvailable) {
+                const time_t completionTime = getCurrentTimestamp();
+                if (completionTime >= requestTime) {
+                    PackageManagerTelemetryReporting::getInstance().publishAppPackageInstallCompleteTelemetry(
+                        packageId,
+                        version,
+                        packageSize,
+                        static_cast<uint64_t>(completionTime - requestTime));
+                } else {
+                    LOGWARN("AppPackageInstallComplete telemetry skipped for packageId=%s: invalid install duration",
+                        packageId.c_str());
+                }
+            } else {
+                const std::string sizeError = packageSizeError
+                    ? packageSizeError.message()
+                    : "package size exceeds telemetry range";
+                LOGWARN("AppPackageInstallComplete telemetry skipped for packageId=%s: %s",
+                    packageId.c_str(), sizeError.c_str());
+            }
         }
 
         return result;
@@ -718,7 +769,7 @@ LOGWARN("fileLocator rejected or delete failed");
         Core::hresult result = Core::ERROR_GENERAL;
         string version = GetInstalledVersion(packageId);
 
-        PackageManagerImplementation::PackageFailureErrorCode packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE;
+        string errorTelemetry;
         /* Get current timestamp at the start of Uninstall for telemetry */
         time_t requestTime = getCurrentTimestamp();
 
@@ -736,7 +787,6 @@ LOGWARN("fileLocator rejected or delete failed");
                         LOGERR("Failed to create StorageManager");
                     }
                 }
-                ASSERT (nullptr != mStorageManagerObject);
                 if (nullptr != mStorageManagerObject) {
                     // Step 1: Notify that uninstall is in progress
                     state.installState = InstallState::UNINSTALLING;
@@ -756,7 +806,7 @@ LOGWARN("fileLocator rejected or delete failed");
                         } else {
                             LOGERR("DeleteStorage failed after successful Uninstall, errorReason [%s]", errorReason.c_str());
                             LOGWARN("Package binaries removed but storage remains at /opt/persistent/storageManager/%s", packageId.c_str());
-                            packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_PERSISTENCE_FAILURE;
+                            errorTelemetry = "UNINSTALL_STORAGE_CLEANUP_FAILED";
 
                             // Design decision: Return ERROR_NONE because primary operation (package removal) succeeded.
                             // Storage cleanup is advisory; state accurately reflects UNINSTALLED.
@@ -775,20 +825,20 @@ LOGWARN("fileLocator rejected or delete failed");
                         // Map uninstall failure to fail reason for client notification
                         switch (pmResult) {
                             case packagemanager::Result::VERSION_MISMATCH:
-                                packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_PACKAGE_MISMATCH_FAILURE;
+                                errorTelemetry = "UNINSTALL_VERSION_MISMATCH";
                                 state.failReason = FailReason::PACKAGE_MISMATCH_FAILURE;
                                 break;
                             case packagemanager::Result::PERSISTENCE_FAILURE:
-                                packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_PERSISTENCE_FAILURE;
+                                errorTelemetry = "UNINSTALL_STORAGE_CLEANUP_FAILED";
                                 state.failReason = FailReason::PERSISTENCE_FAILURE;
                                 break;
                             case packagemanager::Result::VERIFICATION_FAILURE:
-                                packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_SIGNATURE_VERIFICATION_FAILURE;
+                                errorTelemetry = "UNINSTALL_SIGNATURE_INVALID";
                                 state.failReason = FailReason::SIGNATURE_VERIFICATION_FAILURE;
                                 break;
                             case packagemanager::Result::FAILED:
                             default:
-                                packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_INVALID_METADATA_FAILURE;
+                                errorTelemetry = "UNINSTALL_FAILED";
                                 state.failReason = FailReason::GENERAL_FAILURE;
                                 break;
                         }
@@ -796,6 +846,9 @@ LOGWARN("fileLocator rejected or delete failed");
                         // Notify clients of uninstall failure
                         NotifyInstallStatus(packageId, version, state);
                     }
+                } else {
+                    result = Core::ERROR_GENERAL;
+                    errorTelemetry = "UNINSTALL_FAILED";
                 }
             } else {
                 state.installState = InstallState::UNINSTALLING;
@@ -810,14 +863,15 @@ LOGWARN("fileLocator rejected or delete failed");
 
             result = Core::ERROR_INVALID_PARAMETER;
 
-            packageFailureErrorCode =
-                PackageManagerImplementation::PackageFailureErrorCode::ERROR_VERSION_NOT_FOUND;
+            errorTelemetry = "UNINSTALL_VERSION_NOT_FOUND";
         }
 
-        recordAndPublishTelemetryData(((PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE == packageFailureErrorCode) ? TELEMETRY_MARKER_UNINSTALL_TIME : TELEMETRY_MARKER_UNINSTALL_ERROR),
-                                                    packageId,
-                                                    requestTime,
-                                                    packageFailureErrorCode);
+        if (!errorTelemetry.empty()) {
+            PackageManagerTelemetryReporting::getInstance().publishAppPackageInstallErrorTelemetry(
+                packageId, version, errorTelemetry);
+        } else {
+            recordAndPublishTelemetryData(TELEMETRY_MARKER_UNINSTALL_TIME, packageId, requestTime);
+        }
         return result;
     }
 
@@ -1022,7 +1076,6 @@ LOGWARN("fileLocator rejected or delete failed");
                 recordAndPublishTelemetryData(TELEMETRY_MARKER_LAUNCH_TIME,
                                                             packageId,
                                                             requestTime,
-                                                            PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE,
                                                             runtimeId.empty() ? "" : runtimeId,
                                                             runtimeVersion.empty() ? "" : runtimeVersion);
 
@@ -1264,8 +1317,7 @@ LOGWARN("fileLocator rejected or delete failed");
         {
             recordAndPublishTelemetryData(TELEMETRY_MARKER_CLOSE_TIME,
                                                        packageId,
-                                                       requestTime,
-                                                       PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE);
+                                                       requestTime);
         }
 
         return result;
@@ -1461,7 +1513,6 @@ LOGWARN("fileLocator rejected or delete failed");
           recordAndPublishTelemetryData(TELEMETRY_MARKER_PACKAGE_CACHE_INIT_TIME,
                                                   "CacheInitTimeInternal",
                                                   cacheInitStartTime,
-                                                  PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE,
                                                   "",
                                                   "",
                                                   packageCount,
