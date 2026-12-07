@@ -518,15 +518,23 @@ LOGWARN("Rejected path with traversal sequence: %s", fileLocator.c_str());
         }
 
         const std::string canonicalDir(canonicalDownloadDir);
-        const std::string prefix = ("/" == canonicalDir) ? canonicalDir : (canonicalDir + "/");
-        if (pathForValidation.compare(0, prefix.length(), prefix) != 0)
+        const std::string canonicalPrefix = ("/" == canonicalDir) ? canonicalDir : (canonicalDir + "/");
+        if (pathForValidation.compare(0, canonicalPrefix.length(), canonicalPrefix) != 0)
         {
             LOGERR("DM: Delete failed - path outside download directory: %s", fileLocator.c_str());
             close(dirFd);
             return Core::ERROR_BAD_REQUEST;
         }
 
-        const std::string fileName = pathForValidation.substr(prefix.length());
+        // Preserve delete semantics: remove the requested entry (e.g., symlink), not its resolved target.
+        if (fileLocator.compare(0, canonicalPrefix.length(), canonicalPrefix) != 0)
+        {
+            LOGERR("DM: Delete failed - path outside download directory: %s", fileLocator.c_str());
+            close(dirFd);
+            return Core::ERROR_BAD_REQUEST;
+        }
+
+        const std::string fileName = fileLocator.substr(canonicalPrefix.length());
         if (fileName.empty() || fileName.find('/') != std::string::npos)
         {
             LOGERR("DM: Delete failed - not a direct child of download directory: %s", fileLocator.c_str());
