@@ -394,11 +394,13 @@ namespace Plugin {
         if (removeReadyMarker()) {
             LOGINFO("Deleted PackageManager marker file");
         } else {
-            LOGERR("Failed to delete PackageManager marker file (errno=%d)", errno);
+            LOGWARN("Failed to delete PackageManager marker file (errno=%d)", errno);
         }
 
-        mCurrentservice->Release();
-        mCurrentservice = nullptr;
+        if (nullptr != mCurrentservice) {
+            mCurrentservice->Release();
+            mCurrentservice = nullptr;
+        }
 
         return result;
     }
