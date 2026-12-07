@@ -314,7 +314,7 @@ TEST_F(StorageManagerTest, CreateStorage_MissingParentDirectories_Success){
             if (lastSlash != std::string::npos && lastSlash > 0) {
                 std::string parent = pathStr.substr(0, lastSlash);
                 // Treat only /opt as pre-existing to test multi-level recursion
-                if (parent != "/tmp" && createdDirs.find(parent) == createdDirs.end()) {
+                if ("/tmp" != parent && createdDirs.find(parent) == createdDirs.end()) {
                     errno = ENOENT;
                     return -1;
                 }
