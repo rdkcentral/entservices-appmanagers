@@ -241,6 +241,148 @@ Core::hresult sendIntent(const string& appId, const string& intent);
 
 ## 4. Class & Interface Documentation
 
+### AppCrashed telemetry
+
+`ENTS_INFO_RDKAMAppCrashed` reports unexpected application termination for
+troubleshooting. It contains exactly these event fields:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `appId` | string | Crashed application's ID |
+| `appVersion` | string | Running package version captured from package metadata before cleanup |
+| `lifecycleState` | string | `ACTIVE` for foreground; `INACTIVE` for PAUSED, SUSPENDED, or HIBERNATED |
+
+Reporting is triggered by an `UNLOADED` lifecycle notification carrying
+`unexpectedTermination`. It uses the state before unloading, not `UNLOADED`.
+LifecycleManager marks unexpected-termination cleanup transitions from the
+start of cleanup. AppManager retains the first transition's old state for that
+app instance, so ACTIVE-to-PAUSED-to-TERMINATING-to-UNLOADED cleanup reports ACTIVE
+rather than losing the crash to the final TERMINATING state.
+Startup failures, intentional termination, duplicate notifications, and
+notifications for a stale app instance do not publish this marker.
+
+AppManager submits the event via `TelemetryMetrics.PublishEvent(..., false)`.
+It is enabled whenever telemetry support is built in and does not require
+`APP_MANAGER_OBSERVABILITY_VERBOSE`. AppManager performs no RFC lookup.
+Missing package identity/version or an unavailable telemetry service causes
+reporting to be skipped with a warning; publication failures do not affect crash
+notifications or cleanup.
+
+This replaces the previous AppCrashed payload containing `appInstanceId` and
+`crashReason` with the fields above.
+
+### AppLaunchError telemetry
+
+`ENTS_INFO_RDKAMAppLaunchError` reports an application launch failure by direct
+publication via `TelemetryMetrics.PublishEvent(..., false)`. It contains:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `appId` | string | Application ID |
+| `appVersion` | string | Requested package version, falling back to package metadata |
+| `initialState` | string | State before launch: `COLD`, `HIBERNATED`, `SUSPENDED`, or `PAUSED` |
+| `appType` | string | `INTERACTIVE_APP`, `SYSTEM_APP`, or `HOME_APP` |
+| `errorCode` | integer | Numeric `Exchange::IAppManager::AppErrorReason` |
+| `fireboltIntent` | string | Firebolt intent supplied with the launch request |
+
+`HOME_APP` is identified by the `home-app` token in the package runtime-config
+capabilities, matching RuntimeManager's capability check. The event is enabled
+by default and does not require `APP_MANAGER_OBSERVABILITY_VERBOSE`; the RFC
+check remains in TelemetryMetrics only. Preload failures are excluded because
+they do not represent a failure to reach the ACTIVE lifecycle state.
+
+`errorCode` uses the numeric `AppErrorReason` values: `APP_ERROR_UNKNOWN` (1),
+`APP_ERROR_STATE_TIMEOUT` (2), `APP_ERROR_ABORT` (3),
+`APP_ERROR_INVALID_PARAM` (4), `APP_ERROR_CREATE_DISPLAY` (5),
+`APP_ERROR_DOBBY_SPEC` (6), `APP_ERROR_NOT_INSTALLED` (7), and
+`APP_ERROR_PACKAGE_LOCK` (8). When package context is unavailable, the event
+is still sent with the unavailable string field(s) empty and a warning logged.
+Unexpected termination produces a launch-abort marker only if the current
+launch has not reached ACTIVE. A retained launch action after a successful
+launch does not turn a subsequent crash into a launch failure.
+
+### AppLaunchComplete telemetry
+
+`ENTS_INFO_RDKAMAppLaunchComplete` reports successful transition to ACTIVE.
+It contains exactly these fields:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `appId` | string | Application ID |
+| `appVersion` | string | Package version from package metadata |
+| `initialState` | string | State before launch: `COLD`, `HIBERNATED`, `SUSPENDED`, or `PAUSED` |
+| `appType` | string | `INTERACTIVE_APP`, `SYSTEM_APP`, or `HOME_APP` |
+| `totalLaunchTime` | integer | Milliseconds from launch start to ACTIVE |
+
+Cold launches report `initialState=COLD`; launches from a preloaded/inactive app
+report its prior `PAUSED`, `SUSPENDED`, or `HIBERNATED` state. `HOME_APP` is
+identified by the `home-app` runtime-config capability. The timer starts before
+package locking. This marker is published with
+`TelemetryMetrics.PublishEvent(..., false)`, so it is enabled by default and
+does not require the verbose RFC. Existing `AppLaunchTime` reporting is unchanged.
+
+### AppPreloadComplete telemetry
+
+`ENTS_INFO_RDKAMAppPreloadComplete` reports successful preloading from an
+unloaded state to PAUSED. It contains exactly these fields:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `appId` | string | Application ID |
+| `appVersion` | string | Package version from package metadata |
+| `appType` | string | `INTERACTIVE_APP`, `SYSTEM_APP`, or `HOME_APP` |
+| `totalPreloadTime` | integer | Milliseconds from preload start to PAUSED |
+
+`HOME_APP` is identified by the `home-app` token in runtime-config
+capabilities. The event is published via `TelemetryMetrics.PublishEvent(...,
+false)`, so it is enabled by default and does not require the verbose RFC.
+Missing package version/type or an invalid elapsed time skips the event with a
+warning. Existing `AppLaunchTime` reporting is unchanged.
+
+### AppCloseComplete telemetry
+
+`ENTS_INFO_RDKAMAppCloseComplete` reports the total time taken to close an app.
+It contains exactly these fields:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `appId` | string | Application ID |
+| `appVersion` | string | Package version from package metadata |
+| `totalCloseTime` | integer | Milliseconds from the close request to completion |
+| `closeType` | string | `DEACTIVATE` or `TERMINATE` or `KILL` (see below) |
+
+- `CloseApp` does not close the app; it moves it to the inactive state. Once
+  the app is confirmed inactive, the event is reported as `DEACTIVATE`.
+- `TerminateApp` / `KillApp` report `TERMINATE` / `KILL` when the app reaches `UNLOADED`.
+- Failed or timed-out closes, closes taken over by terminate/kill, and apps without a
+  package version are not reported. `CLOSE` is not emitted because `CloseApp` never exits the app.
+
+The event is submitted via `TelemetryMetrics.PublishEvent(..., true)`, so it is
+published only when the `APP_MANAGER_OBSERVABILITY_VERBOSE` RFC is enabled; the
+RFC check is performed by TelemetryMetrics only. The existing `AppCloseTime`
+marker is unchanged.
+
+### AppCloseError telemetry
+
+`ENTS_INFO_RDKAMAppCloseError` reports a failure while closing, terminating,
+killing, or cleaning up after closing an app. It contains exactly these fields:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `appId` | string | Application ID |
+| `appVersion` | string | Package version from package metadata (empty, with a warning, if the app is no longer tracked) |
+| `closeType` | string | `DEACTIVATE` (close targeting SUSPENDED/HIBERNATED, i.e. inactive), `CLOSE`, `TERMINATE`, or `KILL` |
+| `errorCode` | integer | `CurrentActionError`: 1 `ERROR_INVALID_PARAMS`, 2 `ERROR_INTERNAL`, 4 `ERROR_PACKAGE_UNLOCK`, 9 `ERROR_UNLOAD_APP`, 10 `ERROR_KILL_APP`, 11 `ERROR_SET_TARGET_APP_STATE` |
+
+`closeType` follows the app's outstanding close/terminate/kill action, so a
+package-unlock failure during terminate cleanup is reported as `TERMINATE`.
+Successful close requests do not emit this error marker. An actual cleanup
+failure can still emit it after the app has reached its terminal state.
+Other error codes are not reported. The event is submitted via
+`TelemetryMetrics.PublishEvent(..., false)`; it is enabled by default and
+independent of `APP_MANAGER_OBSERVABILITY_VERBOSE`. Publication failures are
+logged and do not affect close handling.
+
 ### Exchange::IAppManager Interface
 
 The primary interface implemented by AppManagerImplementation:

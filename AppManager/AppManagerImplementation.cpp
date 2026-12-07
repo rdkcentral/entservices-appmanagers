@@ -155,6 +155,7 @@ AppManagerImplementation::~AppManagerImplementation()
 #ifdef APP_MANAGER_RESOURCE_MONITOR
     releaseResourceMonitorRemoteObject();
 #endif
+    AppManagerTelemetryReporting::getInstance().deinitialize();
     if (nullptr != mCurrentservice)
     {
        mCurrentservice->Release();
@@ -188,6 +189,20 @@ Core::hresult AppManagerImplementation::Register(Exchange::IAppManager::INotific
 
     return Core::ERROR_NONE;
 }
+
+namespace {
+// Drops an AppInfo entry created only to carry launch-error telemetry context, so a rejected
+// request does not leave a phantom app that looks loaded.
+void discardTelemetryOnlyAppInfo(const std::string& appId, bool existedBefore)
+{
+    AppInfo snapshot;
+    if (!existedBefore && AppInfoManager::getInstance().get(appId, snapshot) &&
+        snapshot.getAppInstanceId().empty())
+    {
+        AppInfoManager::getInstance().remove(appId);
+    }
+}
+} // namespace
 
 void AppManagerImplementation::AppManagerWorkerThread(void)
 {
@@ -227,6 +242,13 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                         time_t actualStartTime = appManagerTelemetryReporting.getCurrentTimestampMs();
                         PackageInfo packageData;
                         packageData.version = appRequestParam->packageVersion;
+                        AppInfo existingAppInfo;
+                        const bool appInfoExistedBefore = AppInfoManager::getInstance().get(appId, existingAppInfo);
+                        // Request-local telemetry context: it is installed on the live AppInfo only once the
+                        // package lock is accepted, so a rejected request cannot reset a running app's launch state.
+                        AppInfo launchContext = existingAppInfo;
+                        launchContext.setLaunchTelemetryContext(existingAppInfo.getAppNewState(),
+                            appRequestParam->intent, packageData.version);
                         Exchange::IPackageHandler::LockReason lockReason = Exchange::IPackageHandler::LockReason::LAUNCH;
                         bool deferredReplacementLockCandidate = false;
                         std::string deferredReplacementVersion;
@@ -265,20 +287,32 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                         }
 
                         bool packageLockAcquired = false;
-                        Core::hresult status = packageLock(appId, packageData, lockReason, &packageLockAcquired);
+                        Core::hresult status = packageLock(appId, packageData, lockReason, &packageLockAcquired, action, &launchContext);
                         bool launchInvoked = false;
                         const bool deferredReplacementLockAcquired = (deferredReplacementLockCandidate && (Core::ERROR_NONE == status) && (false == packageLockAcquired));
                         if (status == Core::ERROR_NONE)
                         {
-                            // Update timestamp after packageLock succeeds (app entry now exists in mAppInfo)
-                            updateCurrentActionTime(appId, actualStartTime, action);
+                            {
+                                // packageLock may have swapped in the running package, so report that version.
+                                const std::string acceptedVersion = packageData.version.empty() ?
+                                    launchContext.getLaunchTelemetryVersion() : packageData.version;
+                                const std::string requestIntent = launchContext.getLaunchTelemetryIntent();
+                                launchContext.setLaunchTelemetryContext(launchContext.getLaunchInitialState(),
+                                    requestIntent, acceptedVersion);
+                                if (packageLockAcquired)
+                                {
+                                    // A cold lock populated the stored package metadata (including the derived type) after
+                                    // launchContext was copied, so refresh it for any later validation-failure report.
+                                    launchContext.setPackageInfo(AppInfoManager::getInstance().getPackageInfo(appId));
+                                }
+                            }
                             std::string runtimeConfigPayload = packageData.configMetadata;
                             std::string payloadError;
                             Utils::RuntimeConfigPayload runtimeConfig;
                             if (!runtimeConfig.Parse(runtimeConfigPayload, payloadError))
                             {
                                 LOGERR("Invalid runtime configuration payload for appId=%s: %s", appId.c_str(), payloadError.c_str());
-                                appManagerTelemetryReporting.reportTelemetryErrorData(appId, action, AppManagerImplementation::ERROR_PACKAGE_INVALID);
+                                appManagerTelemetryReporting.reportTelemetryErrorData(appId, action, AppManagerImplementation::ERROR_PACKAGE_INVALID, &launchContext);
                                 status = Core::ERROR_INVALID_PARAMETER;
                             }
                             else
@@ -362,8 +396,26 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                                     status = Core::ERROR_GENERAL;
                                 }
 
+                                if (Core::ERROR_NONE != status)
+                                {
+                                    appManagerTelemetryReporting.reportTelemetryErrorData(
+                                        appId, action,
+                                        (Core::ERROR_INVALID_PARAMETER == status)
+                                            ? AppManagerImplementation::ERROR_INVALID_PARAMS
+                                            : AppManagerImplementation::ERROR_INTERNAL,
+                                        &launchContext);
+                                }
+
                                 if (status == Core::ERROR_NONE)
                                 {
+                                    // Install the request's telemetry context only after all pre-launch validation has
+                                    // passed, so a rejected request cannot leave a loaded app looking like a pending launch.
+                                    AppInfoManager::getInstance().upsert(appId, [&](AppInfo& appInfo) {
+                                        appInfo.setLaunchTelemetryContext(launchContext.getLaunchInitialState(),
+                                            launchContext.getLaunchTelemetryIntent(), launchContext.getLaunchTelemetryVersion());
+                                    });
+                                    updateCurrentAction(appId, action);
+                                    updateCurrentActionTime(appId, actualStartTime, action);
                                     mAdminLock.Lock();
                                     if (nullptr == mLifecycleInterfaceConnector)
                                     {
@@ -425,6 +477,7 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                                 Exchange::IAppManager::APP_STATE_UNKNOWN,
                                 Exchange::IAppManager::APP_STATE_UNLOADED,
                                 (installed == true) ? Exchange::IAppManager::APP_ERROR_PACKAGE_LOCK : Exchange::IAppManager::APP_ERROR_NOT_INSTALLED);
+                            discardTelemetryOnlyAppInfo(appId, appInfoExistedBefore);
                         }
                     }
                     break; /* APP_ACTION_LAUNCH | APP_ACTION_PRELOAD */
@@ -1370,7 +1423,7 @@ bool AppManagerImplementation::removeAppInfoByAppId(const string &appId)
     }
     return result;
 }
-Core::hresult AppManagerImplementation::packageLock(const string& appId, PackageInfo &packageData, Exchange::IPackageHandler::LockReason lockReason, bool* lockAcquired)
+Core::hresult AppManagerImplementation::packageLock(const string& appId, PackageInfo &packageData, Exchange::IPackageHandler::LockReason lockReason, bool* lockAcquired, CurrentAction reportAction, const AppInfo* launchContext)
 {
     if (nullptr != lockAcquired)
     {
@@ -1405,7 +1458,7 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
             else
             {
                 LOGERR("Failed to Get the list of Packages");
-                appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_PACKAGE_LIST_FETCH);
+                appManagerTelemetryReporting.reportTelemetryErrorData(appId, reportAction, AppManagerImplementation::ERROR_PACKAGE_LIST_FETCH, launchContext);
                 status = Core::ERROR_GENERAL;
             }
         }
@@ -1437,14 +1490,14 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
                         if (!result)
                         {
                             LOGERR("Failed to createOrUpdate the PackageInfo");
-                            appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_PACKAGE_INVALID);
+                            appManagerTelemetryReporting.reportTelemetryErrorData(appId, reportAction, AppManagerImplementation::ERROR_PACKAGE_INVALID, launchContext);
                             status = Core::ERROR_GENERAL;
                         }
                     }
                     else
                     {
                         LOGERR("Failed to PackageManager Lock %s", appId.c_str());
-                        appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_PACKAGE_LOCK);
+                        appManagerTelemetryReporting.reportTelemetryErrorData(appId, reportAction, AppManagerImplementation::ERROR_PACKAGE_LOCK, launchContext);
                         packageData.version.clear();  /* Clear version on failure */
                     }
                 }
@@ -1452,14 +1505,14 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
                 {
                     LOGERR("PackageManager handler is %s", (nullptr != mPackageManagerHandlerObject) ? "valid, but package version is empty" : "null");
                     CurrentActionError errorCode = (packageData.version.empty()?AppManagerImplementation::ERROR_PACKAGE_INVALID:AppManagerImplementation::ERROR_INTERNAL);
-                    appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, errorCode);
+                    appManagerTelemetryReporting.reportTelemetryErrorData(appId, reportAction, errorCode, launchContext);
                     status = Core::ERROR_GENERAL;
                 }
         }
         else if (status == Core::ERROR_NONE)
         {
             LOGERR("isInstalled Failed for appId: %s", appId.c_str());
-            appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_PACKAGE_NOT_INSTALLED);
+            appManagerTelemetryReporting.reportTelemetryErrorData(appId, reportAction, AppManagerImplementation::ERROR_PACKAGE_NOT_INSTALLED, launchContext);
             status = Core::ERROR_GENERAL;
         }
     }
@@ -1504,7 +1557,7 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
                 else
                 {
                     LOGERR("Failed to lock requested package version %s for loaded appId %s", packageData.version.c_str(), appId.c_str());
-                    appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_PACKAGE_LOCK);
+                    appManagerTelemetryReporting.reportTelemetryErrorData(appId, reportAction, AppManagerImplementation::ERROR_PACKAGE_LOCK, launchContext);
                     packageData.version.clear();
                 }
             }
@@ -1512,7 +1565,7 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
             {
                 LOGERR("PackageManager handler is %s", ((nullptr != mPackageManagerHandlerObject) ? "valid, but package version is empty" : "null"));
                 CurrentActionError errorCode = (packageData.version.empty() ? AppManagerImplementation::ERROR_PACKAGE_INVALID : AppManagerImplementation::ERROR_INTERNAL);
-                appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, errorCode);
+                appManagerTelemetryReporting.reportTelemetryErrorData(appId, reportAction, errorCode, launchContext);
                 status = Core::ERROR_GENERAL;
             }
         }
@@ -1600,6 +1653,17 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
     Core::hresult dependencyStatus = Core::ERROR_NONE;
     PackageInfo packageData;
     mAdminLock.Lock();
+    AppInfo existingAppInfo;
+    if (!appId.empty())
+    {
+        AppInfoManager::getInstance().get(appId, existingAppInfo);
+    }
+    const auto reportLaunchError = [&](Exchange::IAppManager::AppErrorReason errorCode) {
+        // Report from a request-local context so a rejected launch does not reset a running app's launch state.
+        AppInfo launchContext = existingAppInfo;
+        launchContext.setLaunchTelemetryContext(existingAppInfo.getAppNewState(), intent, packageData.version);
+        appManagerTelemetryReporting.reportAppLaunchErrorTelemetry(appId, errorCode, launchContext);
+    };
     if (appId.empty())
     {
         LOGERR("application Id is empty");
@@ -1607,6 +1671,7 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
     }
     else if (nullptr == mLifecycleInterfaceConnector) {
         LOGERR("LifecycleInterfaceConnector is null");
+        reportLaunchError(Exchange::IAppManager::APP_ERROR_UNKNOWN);
         status = Core::ERROR_GENERAL;
     }
     else
@@ -1652,14 +1717,17 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
     }
     else if (result == Core::ERROR_NONE && !installed) {
         LOGERR("App %s is not installed. Cannot launch.", appId.c_str());
+        reportLaunchError(Exchange::IAppManager::APP_ERROR_NOT_INSTALLED);
         status = Core::ERROR_GENERAL;
     }
     else if (result != Core::ERROR_NONE ) {
         LOGERR("fetchAppPackageList returned error for appId %s", appId.c_str());
+        reportLaunchError(Exchange::IAppManager::APP_ERROR_UNKNOWN);
         status = Core::ERROR_GENERAL;
     }
     else if (packageData.version.empty()) {
         LOGERR("Installed package version is empty for app %s.", appId.c_str());
+        reportLaunchError(Exchange::IAppManager::APP_ERROR_UNKNOWN);
         status = Core::ERROR_GENERAL;
     }
     else if (Core::ERROR_NONE != dependencyStatus) {
@@ -1693,11 +1761,13 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
             else
             {
                 LOGERR("Failed to perform operation due to no memory");
+                reportLaunchError(Exchange::IAppManager::APP_ERROR_UNKNOWN);
             }
         }
         else
         {
             LOGERR("Failed to perform operation due to no memory");
+            reportLaunchError(Exchange::IAppManager::APP_ERROR_UNKNOWN);
         }
     }
     if(status == Core::ERROR_NONE)
@@ -1736,7 +1806,7 @@ Core::hresult AppManagerImplementation::CloseApp(const string& appId)
         mAdminLock.Lock();
         if (nullptr != mLifecycleInterfaceConnector)
         {
-            status = mLifecycleInterfaceConnector->closeApp(appId);
+            status = mLifecycleInterfaceConnector->closeApp(appId, requestTime);
         }
         else
         {
@@ -1744,8 +1814,8 @@ Core::hresult AppManagerImplementation::CloseApp(const string& appId)
         }
         if(status == Core::ERROR_NONE)
         {
-            updateCurrentActionTime(appId, requestTime, AppManagerImplementation::APP_ACTION_CLOSE);
             appManagerTelemetryReporting.reportTelemetryData(appId, AppManagerImplementation::APP_ACTION_CLOSE);
+            appManagerTelemetryReporting.reportAppCloseCompleteTelemetry(appId, AppManagerImplementation::APP_ACTION_CLOSE);
         }
         mAdminLock.Unlock();
     }
@@ -1781,7 +1851,7 @@ Core::hresult AppManagerImplementation::TerminateApp(const string& appId )
         mAdminLock.Lock();
         if (nullptr != mLifecycleInterfaceConnector)
         {
-            status = mLifecycleInterfaceConnector->terminateApp(appId);
+            status = mLifecycleInterfaceConnector->terminateApp(appId, requestTime);
         }
         else
         {
@@ -1789,7 +1859,6 @@ Core::hresult AppManagerImplementation::TerminateApp(const string& appId )
         }
         if(status == Core::ERROR_NONE)
         {
-            updateCurrentActionTime(appId, requestTime, AppManagerImplementation::APP_ACTION_TERMINATE);
             appManagerTelemetryReporting.reportTelemetryData(appId, AppManagerImplementation::APP_ACTION_TERMINATE);
         }
         mAdminLock.Unlock();
@@ -1811,11 +1880,10 @@ Core::hresult AppManagerImplementation::KillApp(const string& appId)
     mAdminLock.Lock();
     if (nullptr != mLifecycleInterfaceConnector)
     {
-        status = mLifecycleInterfaceConnector->killApp(appId);
+        status = mLifecycleInterfaceConnector->killApp(appId, requestTime);
     }
     if(status == Core::ERROR_NONE)
     {
-        updateCurrentActionTime(appId, requestTime, AppManagerImplementation::APP_ACTION_KILL);
         appManagerTelemetryReporting.reportTelemetryData(appId, AppManagerImplementation::APP_ACTION_KILL);
     }
     mAdminLock.Unlock();
@@ -2472,10 +2540,14 @@ void AppManagerImplementation::getCustomValues(Utils::RuntimeConfigPayload& runt
         }
 }
 
-void AppManagerImplementation::updateCurrentAction(const std::string& appId, CurrentAction action)
+void AppManagerImplementation::updateCurrentAction(const std::string& appId, CurrentAction action, time_t actionTime)
 {
     bool found = AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
         a.setCurrentAction(action);
+        if (0 != actionTime)
+        {
+            a.setCurrentActionTime(actionTime);
+        }
     });
     if (found)
     {

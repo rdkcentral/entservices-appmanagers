@@ -63,6 +63,7 @@ extern uint32_t Test_AM_LifecycleConnectorLaunchHibernatedApp();
 extern uint32_t Test_AM_LifecycleConnectorDialLaunchNormalizesArgsAndPreservesPayload();
 extern uint32_t Test_AM_LifecycleConnectorPreloadApp();
 extern uint32_t Test_AM_LifecycleConnectorTerminateApp();
+extern uint32_t Test_AM_LifecycleConnectorStoresCloseRequestTimeBeforeCall();
 extern uint32_t Test_AM_LifecycleConnectorCloseApp();
 extern uint32_t Test_AM_LifecycleConnectorReleaseRemoteObjects();
 extern uint32_t Test_AM_LifecycleConnectorMapRemainingStates();
@@ -268,6 +269,7 @@ int main()
         { "AM_LifecycleConnectorLaunchHibernatedApp", Test_AM_LifecycleConnectorLaunchHibernatedApp },
         { "AM_LifecycleConnectorPreloadApp", Test_AM_LifecycleConnectorPreloadApp },
         { "AM_LifecycleConnectorTerminateApp", Test_AM_LifecycleConnectorTerminateApp },
+        { "AM_LifecycleConnectorStoresCloseRequestTimeBeforeCall", Test_AM_LifecycleConnectorStoresCloseRequestTimeBeforeCall },
         { "AM_LifecycleConnectorCloseApp", Test_AM_LifecycleConnectorCloseApp },
         { "AM_LifecycleConnectorReleaseRemoteObjects", Test_AM_LifecycleConnectorReleaseRemoteObjects },
         { "AM_LifecycleConnectorMapRemainingStates", Test_AM_LifecycleConnectorMapRemainingStates },
