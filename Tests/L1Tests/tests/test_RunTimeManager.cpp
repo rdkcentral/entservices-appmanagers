@@ -1158,7 +1158,7 @@ TEST_F(RuntimeManagerTest, RunTelemetry2CapabilityMountsRtrouted)
     EXPECT_EQ(true, createResources());
 
     EXPECT_CALL(*mociContainerMock, StartContainerFromDobbySpec(TEST_APP_CONTAINER_ID, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .Times(::testing::AnyNumber())
+        .Times(1)
         .WillOnce(::testing::Invoke(
             [&](const string&, const string& spec, const string&, const string&, int32_t& descriptor, bool& success, string& errorReason) {
                 EXPECT_NE(std::string::npos, spec.find("\"destination\":\"/tmp/rtrouted\""));
