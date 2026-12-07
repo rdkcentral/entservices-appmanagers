@@ -18,8 +18,10 @@
 **/
 
 #include <chrono>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <cerrno>
 #include <cstring>
 #include <sys/stat.h>
