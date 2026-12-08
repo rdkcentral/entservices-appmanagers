@@ -206,6 +206,8 @@ set(APPMANAGER_L0_SOURCES
 set(VICTIM_SELECTOR_L0_SOURCES
     ${CMAKE_SOURCE_DIR}/../../VictimSelector/Module.cpp
     ${CMAKE_SOURCE_DIR}/../../VictimSelector/VictimSelectorImplementation.cpp
+    # Mock reports telemetry as enabled so the VictimSelection publish path is exercised.
+    AppManager/mocks/MockUtilsTelemetryMetrics.cpp
     VictimSelector/VictimSelectorTest.cpp
     VictimSelector/VictimSelector_ImplementationTests.cpp
     common/L0Bootstrap.cpp
@@ -301,6 +303,7 @@ if(PLUGIN_VICTIM_SELECTOR)
         ${CMAKE_SOURCE_DIR}/../..
         ${CMAKE_SOURCE_DIR}/../../VictimSelector
         ${CMAKE_SOURCE_DIR}/../../helpers
+        ${CMAKE_SOURCE_DIR}/../../helpers/Telemetry
     )
     target_include_directories(victimselector_l0test SYSTEM PRIVATE
         ${PREFIX}/include

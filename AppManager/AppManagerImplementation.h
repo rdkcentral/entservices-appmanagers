@@ -287,7 +287,7 @@ namespace Plugin {
         Core::hresult fetchAppPackageList(std::vector<WPEFramework::Exchange::IPackageInstaller::Package>& packageList);
         void checkInstallDetails(const std::string& appId, bool& installed, std::string& version,
                      const std::vector<WPEFramework::Exchange::IPackageInstaller::Package>& packageList);
-        Core::hresult packageLock(const string& appId, PackageInfo &packageData, Exchange::IPackageHandler::LockReason lockReason, bool* lockAcquired = nullptr);
+        Core::hresult packageLock(const string& appId, PackageInfo &packageData, Exchange::IPackageHandler::LockReason lockReason, bool* lockAcquired = nullptr, CurrentAction reportAction = APP_ACTION_LAUNCH, const AppInfo* launchContext = nullptr);
         Core::hresult packageUnLock(const string& appId);
         bool createOrUpdatePackageInfoByAppId(const string& appId, PackageInfo &packageData);
         bool removeAppInfoByAppId(const string &appId);
@@ -302,7 +302,8 @@ namespace Plugin {
         static AppManagerImplementation* _instance;
 
     public: /* public methods */
-        void updateCurrentAction(const std::string& appId, CurrentAction action);
+        // actionTime is stored atomically with the action when non-zero.
+        void updateCurrentAction(const std::string& appId, CurrentAction action, time_t actionTime = 0);
         void updateCurrentActionTime(const std::string& appId, time_t currentActionTime, CurrentAction currentAction);
         Core::hresult releaseDeferredReplacementLock(const std::string& appId, const std::string& requestedVersion);
     bool checkInstallUninstallBlock(const std::string& appId);

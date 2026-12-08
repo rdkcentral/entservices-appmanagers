@@ -113,6 +113,7 @@ extern uint32_t Test_DobbySpecGenerator_GenerateSpecContainsCpu();
 extern uint32_t Test_DobbySpecGenerator_GenerateSpecContainsNetwork();
 extern uint32_t Test_DobbySpecGenerator_GenerateSpecContainsRdkPlugins();
 extern uint32_t Test_DobbySpecGenerator_GenerateWithMemLimitFromConfig();
+extern uint32_t Test_DobbySpecGenerator_ResourceManagerMount();
 extern uint32_t Test_AIConfig_GetGstreamerRegistryEnabledDefault();
 extern uint32_t Test_AIConfig_GetEnableUsbMassStorageDefault();
 extern uint32_t Test_AIConfig_GetMapiPortsEmptyByDefault();
@@ -473,6 +474,7 @@ int main()
         { "DobbySpecGenerator_GenerateSpecContainsNetwork",                          Test_DobbySpecGenerator_GenerateSpecContainsNetwork },
         { "DobbySpecGenerator_GenerateSpecContainsRdkPlugins",                       Test_DobbySpecGenerator_GenerateSpecContainsRdkPlugins },
         { "DobbySpecGenerator_GenerateWithMemLimitFromConfig",                       Test_DobbySpecGenerator_GenerateWithMemLimitFromConfig },
+        { "DobbySpecGenerator_ResourceManagerMount",                                 Test_DobbySpecGenerator_ResourceManagerMount },
         { "AIConfig_GetGstreamerRegistryEnabledDefault",                             Test_AIConfig_GetGstreamerRegistryEnabledDefault },
         { "AIConfig_GetEnableUsbMassStorageDefault",                                 Test_AIConfig_GetEnableUsbMassStorageDefault },
         { "AIConfig_GetMapiPortsEmptyByDefault",                                     Test_AIConfig_GetMapiPortsEmptyByDefault },
