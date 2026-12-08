@@ -347,6 +347,12 @@ uint32_t Test_WindowManagerCapabilities_CompositorAccess()
                         "", "ordinary apps do not receive compositor privileges");
     L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("not-compositor-app,compositor-app-extra"),
                         "", "only exact compositor capability names grant access");
+    L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("as-player"),
+                        "playercontrol", "AS-player apps can control player surfaces");
+    L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("storage,as-player,suspend-mode"),
+                        "playercontrol,suspendable", "AS-player access combines with existing window permissions");
+    L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("not-as-player,as-player-extra"),
+                        "", "only the exact AS-player capability grants player control");
     L0Test::ExpectEqStr(result,
                         buildWindowManagerCapabilities("issue-notifications,suspend-mode,refresh-rate-60hz,mediarite-underlay,game-controller"),
                         "overlayenabled,suspendable,60hz,mediarite,gamecontrollersupport",
