@@ -3995,8 +3995,8 @@ TEST_P(AppManagerInvalidAppPathTest, LaunchAppRejectsInvalidAppPath)
             packages = FillPackageIterator();
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillOnce([&](const string&, const string&,
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([&](const string&,
             const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
             string& unpackedPath, std::string& configMetadata,
             Exchange::IPackageHandler::ILockIterator*& appMetadata) {
@@ -4006,7 +4006,7 @@ TEST_P(AppManagerInvalidAppPathTest, LaunchAppRejectsInvalidAppPath)
             appMetadata = nullptr;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID, APPMANAGER_APP_VERSION))
+    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID))
         .WillOnce(::testing::Return(Core::ERROR_NONE));
     EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
@@ -4042,8 +4042,8 @@ TEST_F(AppManagerTest, LaunchAppAcceptsRalfPkgPathWithoutAppPath)
             packages = FillPackageIterator();
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillOnce([](const string&, const string&,
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([](const string&,
             const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
             string& unpackedPath, std::string& configMetadata,
             Exchange::IPackageHandler::ILockIterator*& appMetadata) {
@@ -4053,7 +4053,7 @@ TEST_F(AppManagerTest, LaunchAppAcceptsRalfPkgPathWithoutAppPath)
             appMetadata = nullptr;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_, ::testing::_))
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_))
         .Times(0);
     EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(APPMANAGER_APP_ID, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .WillOnce([&](const string&, const string&, const Exchange::ILifecycleManager::LifecycleState,

@@ -1621,7 +1621,7 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
                                 appId, reportAction, AppManagerImplementation::ERROR_PACKAGE_INVALID, launchContext);
 
                             const Core::hresult unlockStatus =
-                                mPackageManagerHandlerObject->Unlock(appId, packageData.version);
+                                mPackageManagerHandlerObject->Unlock(appId);
                             if (Core::ERROR_NONE == unlockStatus)
                             {
                                 if (nullptr != lockAcquired)
