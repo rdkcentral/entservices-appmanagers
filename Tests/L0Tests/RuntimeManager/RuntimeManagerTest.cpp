@@ -109,6 +109,7 @@ extern uint32_t Test_DobbySpecGenerator_GenerateSpecContainsMemLimit();
 extern uint32_t Test_DobbySpecGenerator_ConstructionAndDestruction();
 extern uint32_t Test_DobbySpecGenerator_GenerateWithRuntimePath();
 extern uint32_t Test_DobbySpecGenerator_GenerateWithoutRuntimePath();
+extern uint32_t Test_DobbySpecGenerator_PrivateDataMount();
 extern uint32_t Test_DobbySpecGenerator_GenerateSpecContainsCpu();
 extern uint32_t Test_DobbySpecGenerator_GenerateSpecContainsNetwork();
 extern uint32_t Test_DobbySpecGenerator_GenerateSpecContainsRdkPlugins();
@@ -476,6 +477,7 @@ int main()
         { "DobbySpecGenerator_ConstructionAndDestruction",                           Test_DobbySpecGenerator_ConstructionAndDestruction },
         { "DobbySpecGenerator_GenerateWithRuntimePath",                              Test_DobbySpecGenerator_GenerateWithRuntimePath },
         { "DobbySpecGenerator_GenerateWithoutRuntimePath",                           Test_DobbySpecGenerator_GenerateWithoutRuntimePath },
+        { "DobbySpecGenerator_PrivateDataMount",                                     Test_DobbySpecGenerator_PrivateDataMount },
         { "DobbySpecGenerator_GenerateSpecContainsCpu",                              Test_DobbySpecGenerator_GenerateSpecContainsCpu },
         { "DobbySpecGenerator_GenerateSpecContainsNetwork",                          Test_DobbySpecGenerator_GenerateSpecContainsNetwork },
         { "DobbySpecGenerator_GenerateSpecContainsRdkPlugins",                       Test_DobbySpecGenerator_GenerateSpecContainsRdkPlugins },
