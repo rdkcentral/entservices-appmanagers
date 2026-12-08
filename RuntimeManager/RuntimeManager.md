@@ -62,6 +62,15 @@ these display settings.
 | OCIContainer (Dobby) | COM-RPC (outbound) | Executes container operations |
 | AppStorageManager | COM-RPC (outbound) | Gets application storage paths |
 
+### Window Manager Capability Translation
+
+When `WindowManagerConnector::createDisplay` creates an app display, it maps
+runtime capability tokens to RDKWindowManager client capabilities. The exact
+`as-player` token maps to `playercontrol`; it composes with other mapped
+capabilities and lookalike tokens do not grant player control. This controls
+the display's capability list only; it does not itself transfer player
+ownership or start playback.
+
 ### RALF Package Launch
 
 When RALF support is built in, `Run()` selects the RALF flow only when the

@@ -68,6 +68,11 @@ std::string buildWindowManagerCapabilities(const std::string& runtimeCapabilitie
             if (!result.empty()) result += ',';
             result += "mediarite";
         }
+        else if (capName == "as-player")
+        {
+            if (!result.empty()) result += ',';
+            result += "playercontrol";
+        }
         else if (capName == "game-controller")  // IPackage::Capability::WantsGameController
         {
             if (!result.empty()) result += ',';
