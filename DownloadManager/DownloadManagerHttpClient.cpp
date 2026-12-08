@@ -145,10 +145,16 @@ DownloadManagerHttpClient::Status DownloadManagerHttpClient::downloadFile(const 
             }
             if (directoryFd >= 0) {
                 if (status == Status::Success) {
-                    if (renameat(directoryFd, tempName.c_str(), directoryFd, filename.c_str()) != 0) {
-                        LOGERR("Failed to rename %s to %s: errno=%d", tempName.c_str(), filename.c_str(), errno);
+                    if (linkat(directoryFd, tempName.c_str(), directoryFd, filename.c_str(),0) != 0) {
+                        if (EEXIST == errno) {
+                            LOGERR("Refusing to overwrite existing %s", filename.c_str());
+                        } else {
+                            LOGERR("Failed to publish %s to %s: errno=%d", tempName.c_str(), filename.c_str(), errno);
+                        }
                         status = Status::DiskError;
                         (void) unlinkat(directoryFd, tempName.c_str(), 0);
+                    } else if (unlinkat(directoryFd, tempName.c_str(), 0) != 0) {
+                        LOGWARN("Published %s but failed to remove temp %s: errno=%d", filename.c_str(), tempName.c_str(), errno);
                     }
                 } else {
                     /* Remove the partial file so a retry starts from a clean state */
