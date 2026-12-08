@@ -120,7 +120,7 @@ Unlock(packageId):
 - **Plugin Execution Mode**: Configurable via `PLUGIN_PACKAGEMANAGER_MODE`
 - Versionless API operations identify packages by `packageId`, with one current installed version per package. Internally, `mState` retains historical `(packageId, version)` records, including `UNINSTALLED` entries returned by `ListPackages`. Installing a new version replaces the current installed version but does not discard historical records or outstanding locks on older versions.
 - `USE_LIBPACKAGE_RALF`: optional flag for RALF package format support
-- With `USE_LIBPACKAGE_RALF`, a successful application unlock followed by a failed runtime unlock retains the runtime's package ID and version for retry. The next `Unlock(packageId)` retries only that dependency release before selecting another application lock, and processes the runtime's blocked uninstall when release succeeds.
+- With `USE_LIBPACKAGE_RALF`, a successful application unlock followed by a failed runtime unlock retains the runtime's package ID and version for retry. While cleanup is pending, `Lock(packageId, ...)` returns `ERROR_INPROGRESS` without acquiring an application or runtime reference, including for the same version; installation remains allowed. The next `Unlock(packageId)` retries only that dependency release and processes the runtime's blocked uninstall when release succeeds. New holders can acquire locks only after cleanup completes, so a normal holder release cannot be mistaken for an earlier holder's cleanup retry.
 
 ## Conformance Testing & Validation
 - **Unit Tests**: `Tests/L1Tests`

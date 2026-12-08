@@ -394,49 +394,86 @@ uint32_t Test_PM_Impl_RetryRuntimeUnlockProcessesBlockedUninstall()
     return tr.failures;
 }
 
-uint32_t Test_PM_Impl_RuntimeUnlockRetryPreservesNewHolder()
+uint32_t Test_PM_Impl_RuntimeUnlockRetryBlocksNewHolder()
 {
     L0Test::TestResult tr;
-    packagemanager::IPackageImplDummy::UnlockCalls().clear();
-    ImplFixture fx(R"({"downloadDir":"/tmp/","testRuntime":"test-runtime","testUnlock":"unlock-fail-once"})");
-    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() seeds the application and its runtime");
-    uint32_t lockId = 0;
-    std::string path;
-    std::string config;
-    std::string gateway;
-    WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
-    for (uint32_t acquisition = 0; acquisition < 2; ++acquisition) {
+    for (const bool upgrade : {false, true}) {
+        packagemanager::IPackageImplDummy::UnlockCalls().clear();
+        ImplFixture fx(R"({"downloadDir":"/tmp/","testRuntime":"test-runtime","testUnlock":"unlock-fail-once"})");
+        L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() seeds the application and its runtime");
+        uint32_t lockId = 0;
+        std::string path;
+        std::string config;
+        std::string gateway;
+        WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
+        for (uint32_t acquisition = 0; acquisition < 2; ++acquisition) {
+            L0Test::ExpectEqU32(tr,
+                fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+                    lockId, path, config, dependencies), ERROR_NONE, "Acquire an application and runtime reference");
+            if (dependencies != nullptr) {
+                dependencies->Release();
+                dependencies = nullptr;
+            }
+        }
+
+        L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE,
+            "The first holder releases both references without backend cleanup");
+        L0Test::ExpectTrue(tr, packagemanager::IPackageImplDummy::UnlockCalls().empty(),
+            "The remaining holder retains both backend locks");
+        L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_GENERAL,
+            "The last holder's runtime unlock fails");
+        if (upgrade) {
+            WPEFramework::Exchange::IPackageInstaller::FailReason reason =
+                WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
+            L0Test::ExpectEqU32(tr, fx.impl->Install("YouTube", nullptr, "/tmp/youtube_200.pkg", reason), ERROR_NONE,
+                "Installing a replacement remains allowed during pending runtime cleanup");
+        }
+
         L0Test::ExpectEqU32(tr,
             fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
-                lockId, path, config, dependencies), ERROR_NONE, "Acquire an application and runtime reference");
+                lockId, path, config, dependencies), WPEFramework::Core::ERROR_INPROGRESS,
+            "No new holder can acquire a reference before dependency cleanup completes");
         if (dependencies != nullptr) {
             dependencies->Release();
             dependencies = nullptr;
         }
-        if (acquisition == 0) {
-            L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_GENERAL,
-                "The first holder's runtime unlock fails");
-        }
-    }
+        bool locked = true;
+        L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("YouTube", path, config, gateway, locked), ERROR_NONE,
+            "The application remains queryable while runtime cleanup is pending");
+        L0Test::ExpectTrue(tr, !locked, "The rejected acquisition does not create an application reference");
+        L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("TestRuntime", path, config, gateway, locked), ERROR_NONE,
+            "The pending runtime remains queryable");
+        L0Test::ExpectTrue(tr, locked, "The failed runtime release retains its reference");
+        L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE,
+            "Retry completes only the old holder's runtime cleanup");
+        const auto& calls = packagemanager::IPackageImplDummy::UnlockCalls();
+        const auto appRelease = calls.find({"YouTube", "100.1.24"});
+        const auto runtimeRelease = calls.find({"TestRuntime", "200.0.0"});
+        L0Test::ExpectTrue(tr, appRelease != calls.end() && appRelease->second == 1,
+            "Dependency retry does not repeat the application's backend release");
+        L0Test::ExpectTrue(tr, runtimeRelease != calls.end() && runtimeRelease->second == 2,
+            "Dependency retry completes the failed runtime backend release");
 
-    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE,
-        "Retry releases only the first holder's pending runtime reference");
-    bool locked = false;
-    L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("YouTube", path, config, gateway, locked), ERROR_NONE,
-        "The new application's lock remains queryable");
-    L0Test::ExpectTrue(tr, locked, "Dependency retry preserves the new application's lock");
-    L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("TestRuntime", path, config, gateway, locked), ERROR_NONE,
-        "The new holder's runtime lock remains queryable");
-    L0Test::ExpectTrue(tr, locked, "The new holder retains its runtime dependency");
-    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE,
-        "The new holder can subsequently release its own application and runtime locks");
-    const auto& calls = packagemanager::IPackageImplDummy::UnlockCalls();
-    const auto appRelease = calls.find({"YouTube", "100.1.24"});
-    const auto runtimeRelease = calls.find({"TestRuntime", "200.0.0"});
-    L0Test::ExpectTrue(tr, appRelease != calls.end() && appRelease->second == 2,
-        "Each application acquisition is released once");
-    L0Test::ExpectTrue(tr, runtimeRelease != calls.end() && runtimeRelease->second == 2,
-        "Runtime backend release is retried without releasing the new holder early");
+        L0Test::ExpectEqU32(tr,
+            fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+                lockId, path, config, dependencies), ERROR_NONE,
+            "A new holder can acquire the current installation after cleanup");
+        L0Test::ExpectEqStr(tr, path,
+            upgrade ? "/tmp/package-locks/YouTube/200.0.0" : "/tmp/package-locks/YouTube/100.1.24",
+            "The new holder locks the current installed version");
+        if (dependencies != nullptr) {
+            dependencies->Release();
+            dependencies = nullptr;
+        }
+        L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE,
+            "The new holder's normal close releases its application and runtime references");
+        L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("YouTube", path, config, gateway, locked), ERROR_NONE,
+            "The new application's lock remains queryable after close");
+        L0Test::ExpectTrue(tr, !locked, "A successful normal close leaves no application reference");
+        L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("TestRuntime", path, config, gateway, locked), ERROR_NONE,
+            "The runtime remains queryable after close");
+        L0Test::ExpectTrue(tr, !locked, "A successful normal close leaves no runtime reference");
+    }
     return tr.failures;
 }
 

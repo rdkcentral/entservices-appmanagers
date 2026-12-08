@@ -37,7 +37,7 @@ extern uint32_t Test_PM_Impl_UnlockFailurePreservesReferenceCount();
 extern uint32_t Test_PM_Impl_UnlockUsesDevelopReferenceCounts();
 #ifdef USE_LIBPACKAGE_RALF
 extern uint32_t Test_PM_Impl_RetryRuntimeUnlockProcessesBlockedUninstall();
-extern uint32_t Test_PM_Impl_RuntimeUnlockRetryPreservesNewHolder();
+extern uint32_t Test_PM_Impl_RuntimeUnlockRetryBlocksNewHolder();
 extern uint32_t Test_PM_Impl_ApplicationUnlockFailurePreservesRuntime();
 #endif
 extern uint32_t Test_PM_Impl_LockUnlockAndGetLockedInfo();
@@ -82,7 +82,7 @@ int main()
         { "PM_Impl_UnlockUsesDevelopReferenceCounts", Test_PM_Impl_UnlockUsesDevelopReferenceCounts },
 #ifdef USE_LIBPACKAGE_RALF
         { "PM_Impl_RetryRuntimeUnlockProcessesBlockedUninstall", Test_PM_Impl_RetryRuntimeUnlockProcessesBlockedUninstall },
-        { "PM_Impl_RuntimeUnlockRetryPreservesNewHolder", Test_PM_Impl_RuntimeUnlockRetryPreservesNewHolder },
+        { "PM_Impl_RuntimeUnlockRetryBlocksNewHolder", Test_PM_Impl_RuntimeUnlockRetryBlocksNewHolder },
         { "PM_Impl_ApplicationUnlockFailurePreservesRuntime", Test_PM_Impl_ApplicationUnlockFailurePreservesRuntime },
 #endif
         { "PM_Impl_DownloaderRegisterUnregister", Test_PM_Impl_DownloaderRegisterUnregister },

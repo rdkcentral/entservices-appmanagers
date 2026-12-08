@@ -879,6 +879,12 @@ namespace Plugin {
         CHECK_CACHE()
 
         std::lock_guard<std::recursive_mutex> lock(mtxState);
+#ifdef USE_LIBPACKAGE_RALF
+        if (mPendingRuntimeUnlocks.find(packageId) != mPendingRuntimeUnlocks.end()) {
+            LOGWARN("Cannot lock package %s while runtime unlock cleanup is pending", packageId.c_str());
+            return Core::ERROR_INPROGRESS;
+        }
+#endif
         packagemanager::ConfigMetaData config;      // XXX: cleanup
         packagemanager::NameValues locks;
         const string installedVersion = GetInstalledVersion(packageId);
@@ -1165,7 +1171,7 @@ namespace Plugin {
             LOGINFO("Retrying runtime unlock for package %s: %s:%s",
                 packageId.c_str(), runtime.first.c_str(), runtime.second.c_str());
         }
-        // A dependency-only retry must not consume another application's lock reference.
+        // Lock() prevents new holders until this dependency-only cleanup completes.
         if (pending == mPendingRuntimeUnlocks.end())
 #endif
         {
