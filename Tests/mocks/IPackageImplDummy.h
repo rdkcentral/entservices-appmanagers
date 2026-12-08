@@ -149,6 +149,9 @@ namespace packagemanager
             if (packageId == "VerifyFailApp") {
                 return VERIFICATION_FAILURE;
             }
+            if (fileLocator.find("install_fail") != std::string::npos) {
+                return VERIFICATION_FAILURE;
+            }
             if (packageId == "UpgradeRejectApp") {
                 // Succeed the first time (simulating a normal initial install), then
                 // reject every subsequent attempt without touching the existing

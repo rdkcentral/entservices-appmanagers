@@ -210,6 +210,43 @@ uint32_t Test_PM_Impl_UnlockReleasesUpgradedAwayVersionFirst()
     return tr.failures;
 }
 
+uint32_t Test_PM_Impl_UnlockReleasesStaleLockAfterFailedReinstall()
+{
+    L0Test::TestResult tr;
+    packagemanager::IPackageImplDummy::UnlockCalls().clear();
+    ImplFixture fx;
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+    uint32_t lockId = 0;
+    std::string path;
+    std::string config;
+    WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), ERROR_NONE, "Lock() the original version");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+        dependencies = nullptr;
+    }
+    WPEFramework::Exchange::IPackageInstaller::FailReason reason = WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
+    L0Test::ExpectEqU32(tr, fx.impl->Install("YouTube", nullptr, "/tmp/youtube_200.pkg", reason), ERROR_NONE,
+        "Install() the upgrade while the original version is locked");
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), ERROR_NONE, "Lock() the newly installed version");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+    }
+    L0Test::ExpectTrue(tr, fx.impl->Install("YouTube", nullptr, "/tmp/youtube_install_fail.pkg", reason) != ERROR_NONE,
+        "Reinstalling the locked original version fails");
+
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "First Unlock() releases a locked version");
+    const auto &calls = packagemanager::IPackageImplDummy::UnlockCalls();
+    const auto stale = calls.find({"YouTube", "100.1.24"});
+    L0Test::ExpectTrue(tr, calls.size() == 1 && stale != calls.end() && stale->second == 1,
+        "The stale lock is released even though its reinstall left it in INSTALL_FAILURE");
+    return tr.failures;
+}
+
 uint32_t Test_PM_Impl_UnlockFailurePreservesReferenceCount()
 {
     L0Test::TestResult tr;
@@ -1760,6 +1797,19 @@ uint32_t Test_PM_Impl_MetadataExtractionFailurePublishesInstallFailure()
     L0Test::ExpectTrue(tr,
         notif->lastInstallStatus.find("\"failReason\":\"INVALID_METADATA_FAILURE\"") != std::string::npos,
         "Failure notification reports INVALID_METADATA_FAILURE");
+
+    uint32_t lockId = 0;
+    std::string unpackedPath;
+    std::string runtimeConfig;
+    WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("MetadataFailApp", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, unpackedPath, runtimeConfig, dependencies),
+        ERROR_INVALID_PARAMETER,
+        "Lock() rejects a package whose metadata extraction failed");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+    }
 
     L0Test::ExpectEqU32(tr, fx.impl->Unregister(notif), ERROR_NONE, "Installer Unregister() returns ERROR_NONE");
     notif->Release();

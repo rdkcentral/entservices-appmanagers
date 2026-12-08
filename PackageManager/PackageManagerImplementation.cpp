@@ -542,9 +542,6 @@ namespace Plugin {
             failure.installState = InstallState::INSTALL_FAILURE;
             failure.failReason = failReason;
             NotifyInstallStatus(packageId, string(), failure);
-            if (GetInstalledVersion(packageId).empty()) {
-                mState.emplace(StateKey{packageId, string()}, failure);
-            }
             return Core::ERROR_GENERAL;
         }
 
@@ -1651,10 +1648,13 @@ namespace Plugin {
 
     PackageManagerImplementation::StateMap::iterator PackageManagerImplementation::FindLockedState(const string &packageId)
     {
+        // A lock on any version other than the installed one is stale (upgraded away, or a failed
+        // reinstall of an old version), so it is released before the current version's lock.
+        const string installedVersion = GetInstalledVersion(packageId);
         auto locked = mState.end();
         for (auto it = mState.lower_bound({packageId, string()}); it != mState.end() && it->first.first == packageId; ++it) {
             if (it->second.mLockCount) {
-                if (it->second.installState == InstallState::UNINSTALLED) {
+                if (it->first.second != installedVersion) {
                     return it;
                 }
                 locked = it;
