@@ -33,6 +33,7 @@ extern uint32_t Test_PM_Impl_UninstallAfterRejectedUpgradeReportsUninstalled();
 extern uint32_t Test_PM_Impl_GetConfigForInstalledPackage();
 extern uint32_t Test_PM_Impl_UnlockReleasesUpgradedAwayVersionFirst();
 extern uint32_t Test_PM_Impl_UnlockReleasesStaleLockAfterFailedReinstall();
+extern uint32_t Test_PM_Impl_StartupSelectsHighestInstalledVersion();
 extern uint32_t Test_PM_Impl_UnlockFailurePreservesReferenceCount();
 extern uint32_t Test_PM_Impl_UnlockUsesDevelopReferenceCounts();
 #ifdef USE_LIBPACKAGE_RALF
@@ -78,6 +79,7 @@ int main()
         { "PM_Impl_InitializeAndDeinitialize", Test_PM_Impl_InitializeAndDeinitialize },
         { "PM_Impl_UnlockReleasesUpgradedAwayVersionFirst", Test_PM_Impl_UnlockReleasesUpgradedAwayVersionFirst },
         { "PM_Impl_UnlockReleasesStaleLockAfterFailedReinstall", Test_PM_Impl_UnlockReleasesStaleLockAfterFailedReinstall },
+        { "PM_Impl_StartupSelectsHighestInstalledVersion", Test_PM_Impl_StartupSelectsHighestInstalledVersion },
         { "PM_Impl_UnlockFailurePreservesReferenceCount", Test_PM_Impl_UnlockFailurePreservesReferenceCount },
         { "PM_Impl_UnlockUsesDevelopReferenceCounts", Test_PM_Impl_UnlockUsesDevelopReferenceCounts },
 #ifdef USE_LIBPACKAGE_RALF

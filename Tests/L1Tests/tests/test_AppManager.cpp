@@ -4003,7 +4003,7 @@ TEST_F(AppManagerTest, LaunchAppInvalidEnvKeepsLoadedAppTelemetryContext)
             loaded = true;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
     EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(::testing::_, ::testing::_, ::testing::_))
         .Times(0);
@@ -5495,7 +5495,7 @@ TEST_F(AppLaunchErrorTest, InvalidLaunchEnvPublishesLaunchErrorWithRequestContex
             loaded = true;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
     EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(::testing::_, ::testing::_, ::testing::_))
         .Times(0);
@@ -5536,8 +5536,8 @@ TEST_F(AppLaunchErrorTest, ColdInvalidLaunchEnvPublishesLockedPackageType)
             loaded = false;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillOnce([&](const string&, const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([&](const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
             string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
             lockId = 1;
             unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
@@ -5546,8 +5546,8 @@ TEST_F(AppLaunchErrorTest, ColdInvalidLaunchEnvPublishesLockedPackageType)
         });
     std::promise<void> unlocked;
     auto unlockedFuture = unlocked.get_future();
-    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_, ::testing::_))
-        .WillOnce([&](const string&, const string&) {
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_))
+        .WillOnce([&](const string&) {
             unlocked.set_value();
             return Core::ERROR_NONE;
         });
