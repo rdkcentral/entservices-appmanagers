@@ -707,8 +707,8 @@ namespace WPEFramework
             gid_t gid;
             {
                 Core::SafeSyncType<Core::CriticalSection> lock(mRuntimeManagerImplLock);
-                uid = userId;
-                gid = groupId;
+                uid = runtimeConfigObject.userId;
+                gid = runtimeConfigObject.groupId;
             }
 
 	     // Validate caller-supplied userId and groupId to prevent privilege escalation
