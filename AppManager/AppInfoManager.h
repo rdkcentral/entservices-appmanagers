@@ -82,6 +82,12 @@ public:
      *      Callback is invoked outside the lock (copy-update-swap); see class note. ---- */
     bool update(const std::string& appId, std::function<void(AppInfo&)> updater);
 
+    /* ---- Atomic compare-and-claim of a once-per-request completion report.
+     *      Under the lock, succeeds only if the live entry still has the same instance,
+     *      action and action timestamp as 'expected' and has not been claimed yet. Marks it
+     *      claimed and returns the live snapshot in 'claimed'. ---- */
+    bool claimCompletion(const std::string& appId, const AppInfo& expected, AppInfo& claimed);
+
     /* ---- Insert-or-update.
      *      Callback is invoked outside the lock (copy-update-swap); see class note. ---- */
     void upsert(const std::string& appId, std::function<void(AppInfo&)> updater);
