@@ -109,9 +109,12 @@ HttpClient::downloadFile(const std::string & url, const std::string & fileName, 
                 LOGERR("Failed to finalize %s", fileName.c_str());
                 status = Status::DiskError;
             }
+            if (Status::Success == status && 400 <= httpCode) {
+                 status = Status::HttpError;
+            }
             if (directoryFd >= 0) {
                 if (Status::Success == status) {
-if (0 != renameat(directoryFd, tempName.c_str(), directoryFd, filename.c_str())) {
+                   if (0 != renameat(directoryFd, tempName.c_str(), directoryFd, filename.c_str())) {
 			if (EEXIST == errno) {
                             LOGERR("Refusing to overwrite existing %s", filename.c_str());
                         } else {
