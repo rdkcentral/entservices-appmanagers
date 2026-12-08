@@ -111,7 +111,7 @@ HttpClient::downloadFile(const std::string & url, const std::string & fileName, 
             }
             if (directoryFd >= 0) {
                 if (Status::Success == status) {
-                    if (0 != linkat(directoryFd, tempName.c_str(), directoryFd, filename.c_str(),0)) {
+if (0 != renameat(directoryFd, tempName.c_str(), directoryFd, filename.c_str())) {
 			if (EEXIST == errno) {
                             LOGERR("Refusing to overwrite existing %s", filename.c_str());
                         } else {

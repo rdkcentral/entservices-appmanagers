@@ -145,7 +145,7 @@ DownloadManagerHttpClient::Status DownloadManagerHttpClient::downloadFile(const 
             }
             if (directoryFd >= 0) {
                 if (status == Status::Success) {
-                    if (linkat(directoryFd, tempName.c_str(), directoryFd, filename.c_str(),0) != 0) {
+if (0 != renameat(directoryFd, tempName.c_str(), directoryFd, filename.c_str())) {
                         if (EEXIST == errno) {
                             LOGERR("Refusing to overwrite existing %s", filename.c_str());
                         } else {
