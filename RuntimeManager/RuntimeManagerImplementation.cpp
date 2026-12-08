@@ -696,17 +696,6 @@ namespace WPEFramework
             /* Get current timestamp at the start of run for telemetry */
             time_t requestTime = getCurrentTimestamp();
 
-            // Validate caller-supplied userId and groupId to prevent privilege escalation
-            // Reject uid 0 (root) and gid 0 (root group) - these are the most dangerous
-            // Allow other system accounts (< 1000) as platform apps may legitimately use them
-            if (!isUnprivilegedIdentity(uid, gid))
-            {
-                LOGERR("Rejected privileged user or group identity from caller");
-                status = Core::ERROR_UNAUTHENTICATED;
-                errorReason = "Privileged user or group identity not allowed";
-                return status;
-            }
-
             JsonObject eventData;
             eventData["containerId"] = appInstanceId;
             eventData["state"] = static_cast<int>(RUNTIME_STATE_STARTING);
@@ -720,6 +709,17 @@ namespace WPEFramework
                 Core::SafeSyncType<Core::CriticalSection> lock(mRuntimeManagerImplLock);
                 uid = userId;
                 gid = groupId;
+            }
+
+	     // Validate caller-supplied userId and groupId to prevent privilege escalation
+            // Reject uid 0 (root) and gid 0 (root group) - these are the most dangerous
+            // Allow other system accounts (< 1000) as platform apps may legitimately use them
+            if (!isUnprivilegedIdentity(uid, gid))
+            {
+                LOGERR("Rejected privileged user or group identity from caller");
+                status = Core::ERROR_UNAUTHENTICATED;
+                errorReason = "Privileged user or group identity not allowed";
+                return status;
             }
 
             const bool ralfInstance = isRalfPackage(runtimeConfigObject);
