@@ -658,10 +658,11 @@ namespace Plugin {
         CHECK_CACHE()
 
         std::lock_guard<std::recursive_mutex> lock(mtxState);
+        string version;
         auto it = mState.find({packageId, GetInstalledVersion(packageId)});
         if (it != mState.end()) {
             auto &state = it->second;
-            const string &version = it->first.second;
+            version = it->first.second;
             if (state.mLockCount == 0) {
                 if (nullptr == mStorageManagerObject) {
                     LOGINFO("Create StorageManager object");
