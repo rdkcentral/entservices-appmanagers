@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(PLUGIN_RUNTIME_MANAGER    "Build RuntimeManager L0 test target"    ON)
 option(RUNTIMEMANAGER_ENABLE_DIALCONFIG "Enable RuntimeManager DIAL configuration" ON)
+option(RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST "Enable RuntimeManager XCast additional-data lookup" OFF)
 option(ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG "Enable RuntimeManager YAML configuration tests" OFF)
 option(PLUGIN_LIFECYCLE_MANAGER  "Build LifecycleManager L0 test target"  ON)
 option(PLUGIN_RDK_WINDOW_MANAGER "Build RDKWindowManager L0 test target"  ON)
@@ -339,7 +340,14 @@ if(PLUGIN_RUNTIME_MANAGER)
         RALF_PACKAGE_SUPPORT_ENABLED=1
     )
     if(RUNTIMEMANAGER_ENABLE_DIALCONFIG)
-        target_compile_definitions(runtimemanager_l0test PRIVATE RUNTIMEMANAGER_ENABLE_DIALCONFIG)
+        target_compile_definitions(runtimemanager_l0test PRIVATE
+            RUNTIMEMANAGER_ENABLE_DIALCONFIG)
+    endif()
+    if(RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST)
+        target_compile_definitions(runtimemanager_l0test PRIVATE
+            RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST)
+        target_sources(runtimemanager_l0test PRIVATE
+            ${CMAKE_SOURCE_DIR}/../../RuntimeManager/XCastDataProvider.cpp)
     endif()
     if(ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG)
         find_package(yaml-cpp REQUIRED)

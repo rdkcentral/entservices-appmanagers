@@ -94,7 +94,7 @@ using namespace WPEFramework::Plugin;
 
 namespace {
 const string callSign = _T("AppManager");
-const string runtimeConfigPayload = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001,"vendor":{"nested":{"preserved":true}}})";
+const string runtimeConfigPayload = R"({"appPath":"/tmp/app","capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001,"vendor":{"nested":{"preserved":true}}})";
 }
 class AppManagerTest : public ::testing::Test {
 protected:
@@ -3951,6 +3951,122 @@ TEST_F(AppManagerTest, LaunchAppLockFailureLockReturnError)
     {
         releaseResources();
     }
+}
+
+class AppManagerInvalidAppPathTest : public AppManagerTest,
+                                     public ::testing::WithParamInterface<const char*> {
+};
+
+TEST_P(AppManagerInvalidAppPathTest, LaunchAppRejectsInvalidAppPath)
+{
+    ASSERT_EQ(Core::ERROR_NONE, createResources());
+    Core::Sink<NotificationHandler> notification;
+    ExpectedAppLifecycleEvent expectedEvent{};
+    expectedEvent.appId = APPMANAGER_APP_ID;
+    expectedEvent.appInstanceId = "";
+    expectedEvent.newState = Exchange::IAppManager::AppLifecycleState::APP_STATE_UNKNOWN;
+    expectedEvent.oldState = Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED;
+    expectedEvent.errorReason = Exchange::IAppManager::AppErrorReason::APP_ERROR_PACKAGE_LOCK;
+    notification.SetExpectedEvent(expectedEvent);
+    mAppManagerImpl->Register(&notification);
+
+    EXPECT_CALL(*mLifecycleManagerMock, IsAppLoaded(::testing::_, ::testing::_))
+        .WillRepeatedly([](const std::string&, bool& loaded) {
+            loaded = false;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillRepeatedly([&](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([&](const string&, const string&,
+            const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
+            string& unpackedPath, std::string& configMetadata,
+            Exchange::IPackageHandler::ILockIterator*& appMetadata) {
+            lockId = 1;
+            unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
+            configMetadata = GetParam();
+            appMetadata = nullptr;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID, APPMANAGER_APP_VERSION))
+        .WillOnce(::testing::Return(Core::ERROR_NONE));
+    EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(APPMANAGER_APP_ID, APPMANAGER_APP_INTENT, APPMANAGER_APP_LAUNCHARGS));
+    const uint32_t signalled = notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged);
+    EXPECT_TRUE(signalled & AppManager_onAppLifecycleStateChanged);
+
+    drainWorkerPool();
+    mAppManagerImpl->Unregister(&notification);
+    releaseResources();
+}
+
+INSTANTIATE_TEST_SUITE_P(InvalidAppPath, AppManagerInvalidAppPathTest,
+    ::testing::Values(
+        R"({"capabilities":"wan-lan"})",
+        R"({"appPath":"","capabilities":"wan-lan"})",
+        R"({"appPath":123,"capabilities":"wan-lan"})",
+        R"({"ralfPkgPath":"","capabilities":"wan-lan"})",
+        R"({"ralfPkgPath":123,"capabilities":"wan-lan"})"));
+
+TEST_F(AppManagerTest, LaunchAppAcceptsRalfPkgPathWithoutAppPath)
+{
+    ASSERT_EQ(Core::ERROR_NONE, createResources());
+
+    EXPECT_CALL(*mLifecycleManagerMock, IsAppLoaded(::testing::_, ::testing::_))
+        .WillRepeatedly([](const std::string&, bool& loaded) {
+            loaded = false;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillRepeatedly([&](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([](const string&, const string&,
+            const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
+            string& unpackedPath, std::string& configMetadata,
+            Exchange::IPackageHandler::ILockIterator*& appMetadata) {
+            lockId = 1;
+            unpackedPath.clear();
+            configMetadata = R"({"ralfPkgPath":"/tmp/ralf-manifest.json","userId":30001})";
+            appMetadata = nullptr;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_, ::testing::_))
+        .Times(0);
+    EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(APPMANAGER_APP_ID, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([&](const string&, const string&, const Exchange::ILifecycleManager::LifecycleState,
+            const std::string& payload, const string&, string& appInstanceId, string& errorReason, bool& success) {
+            JsonObject config;
+            EXPECT_TRUE(config.FromString(payload));
+            EXPECT_EQ("/tmp/ralf-manifest.json", config["ralfPkgPath"].String());
+            EXPECT_FALSE(config.HasLabel("appPath"));
+            appInstanceId = APPMANAGER_APP_INSTANCE;
+            errorReason.clear();
+            success = true;
+            {
+                std::lock_guard<std::mutex> lock(mPreLoadMutex);
+                mPreLoadSpawmCalled = true;
+            }
+            mPreLoadCV.notify_one();
+            return Core::ERROR_NONE;
+        });
+
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(APPMANAGER_APP_ID, APPMANAGER_APP_INTENT, APPMANAGER_APP_LAUNCHARGS));
+    {
+        std::unique_lock<std::mutex> lock(mPreLoadMutex);
+        EXPECT_TRUE(mPreLoadCV.wait_for(lock, std::chrono::milliseconds(TIMEOUT),
+            [&] { return mPreLoadSpawmCalled; }));
+    }
+
+    drainWorkerPool();
+    releaseResources();
 }
 
 /*

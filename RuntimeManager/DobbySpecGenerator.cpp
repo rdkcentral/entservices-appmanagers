@@ -19,6 +19,9 @@
 
 // Spec: entservices-appmanagers
 #include "DobbySpecGenerator.h"
+#ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST
+#include "XCastDataProvider.h"
+#endif
 #include "ApplicationConfiguration.h"
 #include "UtilsLogging.h"
 #include <sys/mount.h>
@@ -36,6 +39,7 @@
 #include <cctype>
 #include <sys/sysinfo.h>
 #include <cstring>
+#include <cstdio>
 //TODO SUPPORT THIS
 //#include <IPackage.h>
 #include <curl/curl.h>
@@ -229,7 +233,8 @@ Json::Value DobbySpecGenerator::getWorkingDir(const ApplicationConfiguration& co
     return Json::Value(workingDir);
 }
 
-bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig, std::string& resultSpec)
+bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig,
+                                  PluginHost::IShell* service, std::string& resultSpec)
 {
     LOGINFO("DobbySpecGenerator::generate()");
     resultSpec = "";
@@ -378,7 +383,7 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
     populateClassicPlugins(config, runtimeConfig, spec);
     spec["rdkPlugins"] = createRdkPlugins(config, runtimeConfig, parsedCapabilities);
     spec["mounts"] = createMounts(config, runtimeConfig);
-    spec["env"] = createEnvVars(config, runtimeConfig, parsedCapabilities);
+    spec["env"] = createEnvVars(config, runtimeConfig, parsedCapabilities, service);
 
 
     Json::FastWriter writer;
@@ -493,8 +498,12 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
 
 Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& config,
                                               const RuntimeConfiguration& runtimeConfig,
-                                              const std::vector<std::pair<std::string, std::string>>& capabilities) const
+                                              const std::vector<std::pair<std::string, std::string>>& capabilities,
+                                              PluginHost::IShell* service) const
 {
+#if !defined(RUNTIMEMANAGER_ENABLE_DIALCONFIG) || !defined(RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST)
+    (void)service;
+#endif
     Json::Value env(Json::arrayValue);
     env.append(std::string("APPLICATION_NAME=") + config.mAppId);
     const bool useRalfStoragePath = !runtimeConfig.ralfPkgPath.empty() && !config.mAppStorageInfo.path.empty();
@@ -557,25 +566,54 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
        }
    }	     
 #ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG
-   const bool dialEnabled = runtimeConfig.dial || hasCapability(capabilities, "dial-app");
+   const bool dialEnabled = !runtimeConfig.dialId.empty() &&
+                           (runtimeConfig.dial || hasCapability(capabilities, "dial-app"));
    if (dialEnabled)
    {
        std::string dialId = runtimeConfig.dialId;
-       if (dialId.empty())
+       // A DIAL-capable application receives its DIAL identity and
+       // additional-data URL for every launch. The launch-specific values are
+       // controlled by the explicit dialLaunch flag passed in the runtime
+       // configuration; do not infer launch origin from persistent app
+       // capability data.
+       const bool dialLaunch = runtimeConfig.dialLaunch;
+       if (!dialId.empty())
+           env.append(std::string("APPLICATION_DIAL_NAME=") + dialId);
+       std::string additionalDataUrl = runtimeConfig.additionalDataUrl;
+#ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST
+       XCastAdditionalData xcastData;
+       if (!dialId.empty() && XCastDataProvider::GetAdditionalDataURL(
+               service, dialId, xcastData))
        {
-           dialId = getCapabilityValue(capabilities, "dial-app");
+           if (!xcastData.dataUrl.empty())
+               additionalDataUrl = xcastData.dataUrl;
        }
-       env.append(std::string("APPLICATION_DIAL_NAME=") + dialId);
-       std::ostringstream dataUrlStream;
-       dataUrlStream << "http://127.0.0.1:"
-                     << mAIConfiguration->getDialServerPort() << '/'
-                     << mAIConfiguration->getDialServerPathPrefix() << '/'
-                     << dialId << '/'
-                     << "dial_data";
+#endif
+    if (additionalDataUrl.empty())
+    {
+        std::ostringstream dataUrlStream;
+        dataUrlStream << "http://127.0.0.1:"
+                << mAIConfiguration->getDialServerPort() << '/'
+                << mAIConfiguration->getDialServerPathPrefix() << '/'
+                << dialId << '/'
+                << "dial_data";
 
-       std::string dataUrl = encodeURL(dataUrlStream.str());
-       env.append(std::string("ADDITIONAL_DATA_URL=") + dataUrl);
-       env.append(std::string("DIAL_USN=") + mAIConfiguration->getDialUsn());
+        additionalDataUrl = encodeURL(dataUrlStream.str());
+    }
+       if (!additionalDataUrl.empty())
+       {
+           env.append(std::string("ADDITIONAL_DATA_URL=") + additionalDataUrl);
+           LOGINFO("DIAL environment: ADDITIONAL_DATA_URL populated for appId='%s' url='%s' dialLaunch=%d",
+                   config.mAppId.c_str(), additionalDataUrl.c_str(), dialLaunch ? 1 : 0);
+       }
+       if (dialLaunch)
+           env.append("APPLICATION_LAUNCH_METHOD=Dial");
+
+       std::string dialUsn = runtimeConfig.dialUsn;
+       if (dialUsn.empty())
+           dialUsn = mAIConfiguration->getDialUsn();
+       if (dialLaunch && !dialUsn.empty())
+           env.append(std::string("DIAL_USN=") + dialUsn);
    }
 #endif
    #ifdef ENABLE_RIALTO
@@ -626,17 +664,22 @@ Json::Value DobbySpecGenerator::createMounts(const ApplicationConfiguration& con
 
     mounts.append(createBindMount("/etc/ssl/certs", "/etc/ssl/certs",
                                (MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV)));
+    std::vector<std::pair<std::string, std::string>> capabilities;
+    parseCapabilities(runtimeConfig.capabilities, capabilities);
 
     if (!runtimeConfig.ralfPkgPath.empty() && !config.mAppStorageInfo.path.empty())
     {
         mounts.append(createBindMount(config.mAppStorageInfo.path, "/data", MS_BIND | MS_REC));
     }
-
-    if (!runtimeConfig.unpackedPath.empty())
+    if (hasCapability(capabilities, "storage") || hasCapability(capabilities, "private-storage"))
     {
-        mounts.append(createPrivateDataMount(runtimeConfig));
-    }
-    
+        Json::Value privateDataMount = createPrivateDataMount(runtimeConfig);
+        if (!privateDataMount.isNull())
+        {
+            mounts.append(std::move(privateDataMount));
+        }
+    } 
+
     createFkpsMounts(config, runtimeConfig, mounts);
 
     if (!config.mWesterosSocketPath.empty())

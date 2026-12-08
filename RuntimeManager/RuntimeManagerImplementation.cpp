@@ -577,10 +577,11 @@ namespace WPEFramework
                 LOGERR("AIConfiguration not initialized");
                 return false;
             }
+  
             DobbySpecGenerator generator(*mAIConfiguration);
             if (!mGstRegistrySourcePath.empty())
                 generator.setGstreamerRegistryPath(mGstRegistrySourcePath);
-            return generator.generate(config, runtimeConfigObject, dobbySpec);
+            return generator.generate(config, runtimeConfigObject, mCurrentservice, dobbySpec);
         }
 
         void RuntimeManagerImplementation::cleanupRalfInstance(const string &appInstanceId, bool ralfMode)
