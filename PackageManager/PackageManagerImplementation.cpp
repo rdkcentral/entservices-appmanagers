@@ -348,6 +348,7 @@ namespace Plugin {
     Core::hresult PackageManagerImplementation::StartCacheInitialization()
     {
         LOGINFO("entry");
+	std::lock_guard<std::mutex> lifecycleLock(mLifecycleMutex);
         Core::hresult result = Core::ERROR_GENERAL;
 
         if (nullptr == mCurrentservice) {

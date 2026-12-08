@@ -17,8 +17,12 @@
 * limitations under the License.
 **/
 
+#include <atomic>
+#include <cerrno>
+#include <cstdio>
 #include <fcntl.h>
 #include <iostream>
+#include <string>
 #include <math.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -77,20 +81,26 @@ DownloadManagerHttpClient::Status DownloadManagerHttpClient::downloadFile(const 
         }
 
         fp = nullptr;
+        std::string filename;
+        std::string tempName;
         if (directoryFd >= 0) {
             const size_t separator = fileName.find_last_of('/');
-            const std::string filename = separator == std::string::npos ? fileName : fileName.substr(separator + 1);
-            const int output = openat(directoryFd, filename.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-            struct stat outputStat;
-            if (output >= 0
-                && fstat(output, &outputStat) == 0
-                && S_ISREG(outputStat.st_mode)
-                && outputStat.st_uid == geteuid()
-                && ftruncate(output, 0) == 0) {
-                fp = fdopen(output, "wb");
+            filename = separator == std::string::npos ? fileName : fileName.substr(separator + 1);
+            static std::atomic<uint32_t> tempCounter{0};
+            int output = -1;
+            for (int attempt = 0; attempt < 16 && output < 0; ++attempt) {
+                tempName = "." + filename + ".part." + std::to_string(getpid()) + "." + std::to_string(tempCounter++);
+                output = openat(directoryFd, tempName.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+                if (output < 0 && errno != EEXIST) {
+                    break;
+                }
             }
-            if (output >= 0 && fp == nullptr) {
-                close(output);
+            if (output >= 0) {
+                fp = fdopen(output, "wb");
+                if (fp == nullptr) {
+                    close(output);
+                    (void) unlinkat(directoryFd, tempName.c_str(), 0);
+                }
             }
         } else {
             fp = fopen(fileName.c_str(), "wb");
@@ -129,7 +139,22 @@ DownloadManagerHttpClient::Status DownloadManagerHttpClient::downloadFile(const 
                     status = Status::HttpError;
                 }
             }
-            fclose(fp);
+            if (fclose(fp) != 0 && status == Status::Success) {
+                LOGERR("Failed to finalize %s", fileName.c_str());
+                status = Status::DiskError;
+            }
+            if (directoryFd >= 0) {
+                if (status == Status::Success) {
+                    if (renameat(directoryFd, tempName.c_str(), directoryFd, filename.c_str()) != 0) {
+                        LOGERR("Failed to rename %s to %s: errno=%d", tempName.c_str(), filename.c_str(), errno);
+                        status = Status::DiskError;
+                        (void) unlinkat(directoryFd, tempName.c_str(), 0);
+                    }
+                } else {
+                    /* Remove the partial file so a retry starts from a clean state */
+                    (void) unlinkat(directoryFd, tempName.c_str(), 0);
+                }
+            }
         }
         else
         {
