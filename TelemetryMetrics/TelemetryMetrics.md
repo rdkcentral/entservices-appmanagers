@@ -129,7 +129,7 @@ must activate this plugin for ASAppManager's `Record`/`Publish` calls to succeed
 `PublishEvent(telemetryMetrics, markerName, verboseOnly)` submits the supplied
 payload directly to T2 without modifying metrics stored by `Record`.
 Only TelemetryMetrics checks `APP_MANAGER_OBSERVABILITY_VERBOSE`, using the RFC path
-`Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.RDKAppManager.ObservabilityVerboseEnabled`.
+`Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.RDKAppManager.VerboseMode`.
 It reads the RFC on every verbose-only call, honoring runtime changes.
 
 | `verboseOnly` | RFC | Action |
