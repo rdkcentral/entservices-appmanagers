@@ -610,7 +610,7 @@ bool CompositorController::stopVncServer()
     return S().stopVncResult;
 }
 
-bool CompositorController::screenShot(uint8_t*& data, uint32_t& size)
+bool CompositorController::screenShot(uint8_t*& data, uint64_t& size)
 {
     std::lock_guard<std::mutex> guard(S().lock);
     if (S().screenshotResult == false) {
@@ -619,7 +619,7 @@ bool CompositorController::screenShot(uint8_t*& data, uint32_t& size)
         return false;
     }
 
-    size = static_cast<uint32_t>(S().screenshotData.size());
+    size = static_cast<uint64_t>(S().screenshotData.size());
     data = reinterpret_cast<uint8_t*>(::malloc(size));
     if (data == nullptr) {
         size = 0;
