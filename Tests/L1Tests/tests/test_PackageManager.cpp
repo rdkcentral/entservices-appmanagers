@@ -901,6 +901,13 @@ TEST_F(PackageManagerTest, deleteMethodusingJsonRpcSuccess) {
 
     EXPECT_NE(mJsonRpcResponse.find("1001"), std::string::npos);
 
+    // The test validates the JSON-RPC delete path. Ensure the locator exists
+    // independently of the external download service and its filesystem setup.
+    std::ofstream packageFile("/opt/CDL/package1001", std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(packageFile.is_open());
+    packageFile << "test package";
+    packageFile.close();
+
     // TC-18: Delete download using JsonRpc
     EXPECT_EQ(Core::ERROR_NONE, mJsonRpcHandler.Invoke(connection, _T("delete"), _T("{\"fileLocator\": \"/opt/CDL/package1001\"}"), mJsonRpcResponse));
 
