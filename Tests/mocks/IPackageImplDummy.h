@@ -206,6 +206,9 @@ namespace packagemanager
             if (packageId == "MetadataFailApp") {
                 return VERSION_MISMATCH;
             }
+            if (fileLocator == "/tmp/ralf-metadata.json") {
+                configMetadata.ralfPkgPath = fileLocator;
+            }
             if (packageId == "YouTube") {
                 if (fileLocator.find("youtube_300") != std::string::npos) {
                     version = "300.0.0";

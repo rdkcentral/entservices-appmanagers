@@ -381,8 +381,12 @@ namespace WPEFramework
             pendingRelaunch.appId.c_str(),suspendedAppInstanceId.c_str());
             mAdminLock.Lock();
             AppInfoManager::getInstance().upsert(pendingRelaunch.appId, [&](AppInfo& a) {
-            a.setPackageInfo(pendingRelaunch.packageInfo);
-            a.setRequestedLaunchVersion(pendingRelaunch.requestedVersion);});
+                a.setPackageInfo(pendingRelaunch.packageInfo);
+                a.setRequestedLaunchVersion(pendingRelaunch.requestedVersion);
+                a.setLaunchTelemetryContext(pendingRelaunch.initialState, pendingRelaunch.intent,
+                    pendingRelaunch.requestedVersion);
+                a.setCurrentActionTime(pendingRelaunch.launchStartTime);
+            });
             std::string runtimeConfigPayload = pendingRelaunch.runtimeConfigPayload;
             Core::hresult status = launchRequestedPackage(pendingRelaunch.appId, pendingRelaunch.intent,
                 pendingRelaunch.launchArgs, runtimeConfigPayload);
@@ -529,6 +533,8 @@ namespace WPEFramework
                                    pendingRelaunch.requestedVersion = requestedVersion;
                                    pendingRelaunch.runtimeConfigPayload = runtimeConfigPayload;
                                    pendingRelaunch.packageInfo = appInfoSnap.getPackageInfo();
+                                   pendingRelaunch.initialState = appInfoSnap.getLaunchInitialState();
+                                   pendingRelaunch.launchStartTime = appInfoSnap.getCurrentActionTime();
                                    Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
                                    mPendingRelaunches.emplace(suspendedAppInstanceId, pendingRelaunch);
 
@@ -641,8 +647,12 @@ namespace WPEFramework
         }
 
         /* Close App invokes it */
-        Core::hresult LifecycleInterfaceConnector::closeApp(const string& appId)
+        Core::hresult LifecycleInterfaceConnector::closeApp(const string& appId, time_t requestTime)
         {
+            if (0 == requestTime)
+            {
+                requestTime = AppManagerTelemetryReporting::getInstance().getCurrentTimestampMs();
+            }
             uint32_t status = Core::ERROR_GENERAL;
             std::string appInstanceId = "";
             std::string appIntent = "";
@@ -664,7 +674,7 @@ namespace WPEFramework
 
                     if(nullptr != mLifecycleManagerRemoteObject)
                     {
-                        appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_CLOSE);
+                        appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_CLOSE, requestTime);
 
 			    mAppCurrentActionList[appId] = Exchange::IAppManager::AppLifecycleState::APP_STATE_TERMINATING;
 
@@ -724,7 +734,7 @@ namespace WPEFramework
                                     status = Core::ERROR_GENERAL;
 #ifdef APP_MANAGER_RESOURCE_MONITOR
                                     mAdminLock.Unlock();
-                                    terminateApp(appId);
+                                    terminateApp(appId, requestTime);
                                     mAdminLock.Lock();
 #endif
                                 }
@@ -735,7 +745,7 @@ namespace WPEFramework
                                 appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_CLOSE, AppManagerImplementation::ERROR_SET_TARGET_APP_STATE);
 #ifdef APP_MANAGER_RESOURCE_MONITOR
                                 mAdminLock.Unlock();
-                                terminateApp(appId);
+                                terminateApp(appId, requestTime);
                                 mAdminLock.Lock();
 #endif
                             }
@@ -745,13 +755,13 @@ namespace WPEFramework
                             appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_CLOSE, AppManagerImplementation::ERROR_INTERNAL);
                         }
                     }
-                }
 
                 if (!isAppLoaded)
                 {
                     LOGERR("AppId %s not found in database", appId.c_str());
                     appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_CLOSE, AppManagerImplementation::ERROR_INVALID_PARAMS);
                 }
+            }
             else
             {
                 LOGERR("AppManagerImplementation instance is null");
@@ -762,8 +772,12 @@ namespace WPEFramework
         }
 
         /* Terminate App invokes it */
-        Core::hresult LifecycleInterfaceConnector::terminateApp(const string& appId)
+        Core::hresult LifecycleInterfaceConnector::terminateApp(const string& appId, time_t requestTime)
         {
+            if (0 == requestTime)
+            {
+                requestTime = AppManagerTelemetryReporting::getInstance().getCurrentTimestampMs();
+            }
             uint32_t status = Core::ERROR_GENERAL;
             std::string appInstanceId = "";
             AppManagerImplementation* appManagerImplInstance = AppManagerImplementation::getInstance();
@@ -785,13 +799,15 @@ namespace WPEFramework
                     appInstanceId = termSnap.getAppInstanceId();
                     if (nullptr != mLifecycleManagerRemoteObject)
                     {
-                        appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_TERMINATE);
+                        appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_TERMINATE, requestTime);
                         mAppCurrentActionList[appId] = Exchange::IAppManager::AppLifecycleState::APP_STATE_TERMINATING;
                         status = mLifecycleManagerRemoteObject->UnloadApp(appInstanceId, errorReason, success);
                         if (Core::ERROR_NONE != status)
                         {
                             LOGERR("UnloadApp failed with error reason: %s", errorReason.c_str());
                             appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_TERMINATE, AppManagerImplementation::ERROR_UNLOAD_APP);
+                            // A failed request must not leave an outstanding close action that a later crash could complete.
+                            appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_NONE);
                         }
                     }
                 }
@@ -811,8 +827,12 @@ namespace WPEFramework
         }
 
         /* Kill App invokes it */
-        Core::hresult LifecycleInterfaceConnector::killApp(const string& appId)
+        Core::hresult LifecycleInterfaceConnector::killApp(const string& appId, time_t requestTime)
         {
+            if (0 == requestTime)
+            {
+                requestTime = AppManagerTelemetryReporting::getInstance().getCurrentTimestampMs();
+            }
             LOGINFO("killApp entered");
             Core::hresult result = Core::ERROR_GENERAL;
             AppManagerImplementation* appManagerImplInstance = AppManagerImplementation::getInstance();
@@ -847,7 +867,7 @@ namespace WPEFramework
                     string errorReason{};
                     bool success{};
 
-                    appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_KILL);
+                    appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_KILL, requestTime);
 		    mAppCurrentActionList[appId] = Exchange::IAppManager::AppLifecycleState::APP_STATE_TERMINATING;
                     result = mLifecycleManagerRemoteObject->KillApp(appInstanceId, errorReason, success);
 
@@ -855,6 +875,7 @@ namespace WPEFramework
                     {
                         LOGERR("killApp failed, result: %d, success: %d, errorReason: %s", result, success, errorReason.c_str());
                         appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_KILL, AppManagerImplementation::ERROR_KILL_APP);
+                        appManagerImplInstance->updateCurrentAction(appId, AppManagerImplementation::APP_ACTION_NONE);
                         if (Core::ERROR_NONE == result)
                         {
                             result = Core::ERROR_GENERAL;
@@ -1107,7 +1128,9 @@ End:
 
         void LifecycleInterfaceConnector::OnAppLifecycleStateChanged(const string& appId, const string& appInstanceId, const Exchange::ILifecycleManager::LifecycleState oldState, const Exchange::ILifecycleManager::LifecycleState newState, const string& navigationIntent)
         {
-            LOGINFO("OnAppLifecycleStateChanged event triggered for appId=%s appInstanceId=%s oldState=%d newState=%d", appId.c_str(), appInstanceId.c_str(), static_cast<int>(oldState), static_cast<int>(newState));
+            LOGINFO("OnAppLifecycleStateChanged event triggered for appId=%s appInstanceId=%s oldState=%d newState=%d unexpectedTermination=%d",
+                appId.c_str(), appInstanceId.c_str(), static_cast<int>(oldState), static_cast<int>(newState),
+                "unexpectedTermination" == navigationIntent);
             {
                 std::lock_guard<std::mutex> lock(mLifecycleQueueMutex);
                 mLifecycleTasks.push({appId, appInstanceId, oldState, newState, navigationIntent});
@@ -1176,9 +1199,29 @@ End:
             {
                 Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
                 bool notifyPauseCV = false;
+                bool reportUnexpectedCrash = false;
+                bool reportLaunchFailure = false;
+                std::string crashedAppVersion;
+                auto crashedAppState = oldState;
                 AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
                     if (a.getAppInstanceId() == appInstanceId)
                     {
+                        if (("unexpectedTermination" == navigationIntent) &&
+                            (Exchange::ILifecycleManager::UNLOADED == a.getUnexpectedTerminationState())) {
+                            a.setUnexpectedTerminationState(oldState);
+                        }
+                        reportUnexpectedCrash = ("unexpectedTermination" == navigationIntent) &&
+                            (Exchange::ILifecycleManager::UNLOADED == newState) &&
+                            (Exchange::IAppManager::APP_STATE_UNLOADED != a.getAppNewState());
+                        reportLaunchFailure = reportUnexpectedCrash &&
+                            (Exchange::ILifecycleManager::ACTIVE != oldState) &&
+                            !a.hasLaunchReachedActive() &&
+                            ((AppManagerImplementation::APP_ACTION_LAUNCH == a.getCurrentAction()) ||
+                             (AppManagerImplementation::APP_ACTION_RESUME == a.getCurrentAction()));
+                        if (reportUnexpectedCrash) {
+                            crashedAppVersion = a.getPackageInfo().version;
+                            crashedAppState = a.getUnexpectedTerminationState();
+                        }
                         a.setAppOldState(oldAppState);
                         a.setAppNewState(newAppState);
                         a.setAppLifecycleState(newState);
@@ -1199,6 +1242,7 @@ End:
 
                         if (Exchange::ILifecycleManager::LifecycleState::ACTIVE == newState)
                         {
+                            a.setLaunchReachedActive(true);
                             gAppsActiveCounter++;
                             a.setLastActiveIndex(gAppsActiveCounter);
                         }
@@ -1237,11 +1281,12 @@ End:
                         {
                             LOGINFO("Unexpected container termination detected");
                             appManagerImplInstance->handleOnAppLifecycleStateChanged(appId, appInstanceId, newAppState, oldAppState, Exchange::IAppManager::AppErrorReason::APP_ERROR_ABORT);
-                            const std::string storedInstanceId = AppInfoManager::getInstance().getAppInstanceId(appId);
-                            if (false == storedInstanceId.empty())
-                            {
-                                const std::string crashReason = "Terminated unexpectedly";
-                                AppManagerTelemetryReporting::getInstance().reportAppCrashedTelemetry(appId, storedInstanceId, crashReason);
+                            if (reportUnexpectedCrash) {
+                                if (reportLaunchFailure) {
+                                    AppManagerTelemetryReporting::getInstance().reportAppLaunchErrorTelemetry(
+                                        appId, Exchange::IAppManager::APP_ERROR_ABORT);
+                                }
+                                AppManagerTelemetryReporting::getInstance().reportAppCrashedTelemetry(appId, crashedAppVersion, crashedAppState);
                             }
                         }
                         mAppCurrentActionList.erase(appId);
@@ -1252,12 +1297,14 @@ End:
                     }
                 }
 
+                // Report before unload cleanup, which removes the AppInfo this reads.
+                AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(appId, newState, appInstanceId,
+                    "unexpectedTermination" == navigationIntent);
+
                 if(Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED == newAppState)
                 {
                     appManagerImplInstance->handleOnAppUnloaded(appId, appInstanceId);
                 }
-
-                AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(appId, newState);
             }
         }
 
@@ -1293,6 +1340,16 @@ End:
                 if (!errorReason.empty())
                 {
                     errorCode = mapErrorReason(errorReason);
+                    AppInfo launchSnap;
+                    // Only an outstanding launch/resume that has not reached ACTIVE can fail as a launch.
+                    if (AppInfoManager::getInstance().get(appId, launchSnap) &&
+                        (launchSnap.getAppInstanceId() == appInstanceId) &&
+                        !launchSnap.hasLaunchReachedActive() &&
+                        ((AppManagerImplementation::APP_ACTION_LAUNCH == launchSnap.getCurrentAction()) ||
+                         (AppManagerImplementation::APP_ACTION_RESUME == launchSnap.getCurrentAction())))
+                    {
+                        AppManagerTelemetryReporting::getInstance().reportAppLaunchErrorTelemetry(appId, errorCode);
+                    }
                     appManagerImplInstance->handleOnAppLifecycleStateChanged(appId, appInstanceId, Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED,
                         currentAppState, errorCode);
                     LOGINFO("Notified error event for appId %s: currentAppState=%d errorCode %d", appId.c_str(), static_cast<int>(currentAppState), static_cast<int>(errorCode));

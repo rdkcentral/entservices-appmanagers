@@ -24,10 +24,15 @@
 #include <vector>
 #include <cstdio>
 #include <mutex>
+#include <chrono>
+#include <thread>
+#include <future>
 
 #include "AppManager.h"
 #include "AppManagerImplementation.h"
 #include "AppInfoManager.h"
+#include "AppManagerTelemetryReporting.h"
+#include <interfaces/ITelemetryMetrics.h>
 #include "ServiceMock.h"
 #include "LifecycleManagerMock.h"
 #include "PackageManagerMock.h"
@@ -3964,6 +3969,74 @@ TEST_F(AppManagerTest, LaunchAppLockFailureLockReturnError)
 }
 
 /*
+ * Test Case for LaunchAppInvalidEnvKeepsLoadedAppTelemetryContext
+ * A loaded PAUSED app receives a launch whose launchArgs.env fails validation.
+ * The rejected request must not install its launch action/context on the live app,
+ * otherwise a later crash would be reported as an AppLaunchError.
+ */
+TEST_F(AppManagerTest, LaunchAppInvalidEnvKeepsLoadedAppTelemetryContext)
+{
+    Core::hresult status = createResources();
+    EXPECT_EQ(Core::ERROR_NONE, status);
+
+    const time_t runningActionTime = 12345;
+    PrimeLoadedAppPackageCache(APPMANAGER_APP_ID);
+    AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [&](Plugin::AppInfo& a) {
+        a.setAppInstanceId(APPMANAGER_APP_INSTANCE);
+        a.setAppNewState(Exchange::IAppManager::AppLifecycleState::APP_STATE_PAUSED);
+        a.setLaunchTelemetryContext(Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED,
+            "running-intent", APPMANAGER_APP_VERSION);
+        a.setCurrentAction(Plugin::AppManagerImplementation::APP_ACTION_NONE);
+        a.setCurrentActionTime(runningActionTime);
+        a.setLaunchReachedActive(true);
+        // setCurrentAction() clears the completion flag, so set it last.
+        a.setCompletionReported(true);
+    });
+
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillRepeatedly([&](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mLifecycleManagerMock, IsAppLoaded(::testing::_, ::testing::_))
+        .WillRepeatedly([&](const std::string& appId, bool& loaded) {
+            loaded = true;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+    EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+    EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(APPMANAGER_APP_ID, "replacement-intent", R"({"env":"invalid"})"));
+
+    /* The worker records the requested version just before validating launchArgs.env. */
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(JOB_DRAIN_TIMEOUT);
+    while ((AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID) != APPMANAGER_APP_VERSION) &&
+           (std::chrono::steady_clock::now() < deadline))
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(APPMANAGER_APP_VERSION, AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID));
+    std::this_thread::sleep_for(std::chrono::milliseconds(DRAIN_TIMEOUT));
+
+    Plugin::AppInfo running;
+    ASSERT_TRUE(AppInfoManager::getInstance().get(APPMANAGER_APP_ID, running));
+    EXPECT_EQ(AppManagerTypes::APP_ACTION_NONE, running.getCurrentAction());
+    EXPECT_EQ(runningActionTime, running.getCurrentActionTime());
+    EXPECT_TRUE(running.hasLaunchReachedActive());
+    EXPECT_TRUE(running.isCompletionReported());
+    EXPECT_EQ("running-intent", running.getLaunchTelemetryIntent());
+
+    if (status == Core::ERROR_NONE)
+    {
+        releaseResources();
+    }
+}
+
+/*
  * Test Case for GetCustomValuesWithAipathFile
  * Setting up AppManager Plugin with full resources
  * Mocking fopen() to return a non-null FILE pointer simulating /tmp/aipath file exists
@@ -5102,3 +5175,802 @@ TEST_F(AppManagerTest, GetCustomValuesWithAipathFileHasContent)
         }
     }
 
+class AppCrashTelemetryMock : public Exchange::ITelemetryMetrics {
+public:
+    BEGIN_INTERFACE_MAP(AppCrashTelemetryMock)
+    INTERFACE_ENTRY(Exchange::ITelemetryMetrics)
+    END_INTERFACE_MAP
+    MOCK_METHOD(Core::hresult, Record, (const string&, const string&, const string&), (override));
+    MOCK_METHOD(Core::hresult, Publish, (const string&, const string&), (override));
+    MOCK_METHOD(Core::hresult, PublishEvent, (const string&, const string&, bool), (override));
+};
+
+class AppCrashedTelemetryTest : public AppManagerTest {
+protected:
+    AppCrashTelemetryMock* telemetry = nullptr;
+
+    void SetUp() override
+    {
+        if (!Plugin::Utils::isTelemetryMetricsEnabled()) {
+            GTEST_SKIP() << "Build with AIMANAGERS_TELEMETRY_METRICS_SUPPORT=ON";
+        }
+        // The TelemetryMetrics client is process-wide; drop any instance cached by an earlier test.
+        Plugin::Utils::TelemetryMetricsClient().reset();
+        ASSERT_EQ(Core::ERROR_NONE, createResources());
+        telemetry = Core::Service<AppCrashTelemetryMock>::Create<AppCrashTelemetryMock>();
+        EXPECT_CALL(*mServiceMock, QueryInterfaceByCallsign(Exchange::ITelemetryMetrics::ID, "org.rdk.TelemetryMetrics"))
+            .Times(::testing::AnyNumber())
+            .WillRepeatedly([this](uint32_t, const string&) -> void* {
+                telemetry->AddRef();
+                return static_cast<Exchange::ITelemetryMetrics*>(telemetry);
+            });
+    }
+
+    void TearDown() override
+    {
+        if (nullptr != telemetry) {
+            releaseResources();
+            // Release the cached client's reference so this mock is destroyed and verified here.
+            Plugin::Utils::TelemetryMetricsClient().reset();
+            telemetry->Release();
+        }
+    }
+
+    void ExpectCrashPayload(const string& state, Core::hresult status = Core::ERROR_NONE)
+    {
+        EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppCrashed", false))
+            .WillOnce([state, status](const string& payload, const string&, bool) {
+                JsonObject event;
+                EXPECT_TRUE(event.FromString(payload));
+                EXPECT_EQ(APPMANAGER_APP_ID, event["appId"].String());
+                EXPECT_EQ(APPMANAGER_APP_VERSION, event["appVersion"].String());
+                EXPECT_EQ(state, event["lifecycleState"].String());
+                JsonObject expected;
+                expected["appId"] = APPMANAGER_APP_ID;
+                expected["appVersion"] = APPMANAGER_APP_VERSION;
+                expected["lifecycleState"] = state;
+                string expectedPayload;
+                expected.ToString(expectedPayload);
+                EXPECT_EQ(expectedPayload, payload);
+                return status;
+            });
+    }
+};
+
+TEST_F(AppCrashedTelemetryTest, ForegroundAndBackgroundCrashesPublishWithoutVerboseGating)
+{
+    const struct {
+        Exchange::ILifecycleManager::LifecycleState state;
+        const char* reportedState;
+    } cases[] = {
+        { Exchange::ILifecycleManager::ACTIVE, "ACTIVE" },
+        { Exchange::ILifecycleManager::PAUSED, "INACTIVE" },
+        { Exchange::ILifecycleManager::SUSPENDED, "INACTIVE" },
+        { Exchange::ILifecycleManager::HIBERNATED, "INACTIVE" },
+    };
+    for (const auto& test : cases) {
+        ExpectCrashPayload(test.reportedState);
+        AppManagerTelemetryReporting::getInstance().reportAppCrashedTelemetry(
+            APPMANAGER_APP_ID, APPMANAGER_APP_VERSION, test.state);
+    }
+}
+
+TEST_F(AppCrashedTelemetryTest, StartupFailuresAndIncompleteIdentityDoNotPublish)
+{
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, ::testing::_, ::testing::_)).Times(0);
+    for (const auto state : { Exchange::ILifecycleManager::UNLOADED, Exchange::ILifecycleManager::LOADING,
+        Exchange::ILifecycleManager::INITIALIZING, Exchange::ILifecycleManager::TERMINATING }) {
+        AppManagerTelemetryReporting::getInstance().reportAppCrashedTelemetry(
+            APPMANAGER_APP_ID, APPMANAGER_APP_VERSION, state);
+    }
+    AppManagerTelemetryReporting::getInstance().reportAppCrashedTelemetry(
+        "", APPMANAGER_APP_VERSION, Exchange::ILifecycleManager::ACTIVE);
+    AppManagerTelemetryReporting::getInstance().reportAppCrashedTelemetry(
+        APPMANAGER_APP_ID, "", Exchange::ILifecycleManager::ACTIVE);
+}
+
+class AppCrashedCompletionTest : public AppCrashedTelemetryTest, public ::testing::WithParamInterface<Core::hresult> {
+};
+
+TEST_P(AppCrashedCompletionTest, UnexpectedCrashCapturesVersionBeforeCleanupAndPublishesOnce)
+{
+    AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [](AppInfo& app) {
+        app.setAppInstanceId(APPMANAGER_APP_INSTANCE);
+        app.setAppNewState(Exchange::IAppManager::APP_STATE_ACTIVE);
+        app.getPackageInfoMutable().version = APPMANAGER_APP_VERSION;
+    });
+    ExpectCrashPayload("ACTIVE", GetParam());
+    ASSERT_NE(nullptr, mLifecycleManagerStateNotification_cb);
+    Core::Sink<NotificationHandler> notification;
+    ExpectedAppLifecycleEvent expectedEvent;
+    expectedEvent.appId = APPMANAGER_APP_ID;
+    expectedEvent.appInstanceId = APPMANAGER_APP_INSTANCE;
+    expectedEvent.newState = Exchange::IAppManager::APP_STATE_UNLOADED;
+    expectedEvent.oldState = Exchange::IAppManager::APP_STATE_ACTIVE;
+    expectedEvent.errorReason = Exchange::IAppManager::APP_ERROR_ABORT;
+    notification.SetExpectedEvent(expectedEvent);
+    mAppManagerImpl->Register(&notification);
+    mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
+        APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::ACTIVE,
+        Exchange::ILifecycleManager::UNLOADED, "unexpectedTermination");
+    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppUnloaded) & AppManager_onAppUnloaded);
+    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged) &
+        AppManager_onAppLifecycleStateChanged);
+    mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
+        APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::ACTIVE,
+        Exchange::ILifecycleManager::UNLOADED, "unexpectedTermination");
+    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged) &
+        AppManager_onAppLifecycleStateChanged);
+    mAppManagerImpl->Unregister(&notification);
+}
+
+INSTANTIATE_TEST_SUITE_P(PublishSuccessAndFailure, AppCrashedCompletionTest,
+    ::testing::Values(Core::ERROR_NONE, Core::ERROR_GENERAL));
+
+class AppCrashCleanupTest : public AppCrashedTelemetryTest,
+    public ::testing::WithParamInterface<Exchange::ILifecycleManager::LifecycleState> {
+};
+
+TEST_P(AppCrashCleanupTest, CleanupRetainsCrashStateWithoutReportingCompletedLaunchAsAbort)
+{
+    const auto crashState = GetParam();
+    AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [&](AppInfo& app) {
+        app.setAppInstanceId(APPMANAGER_APP_INSTANCE);
+        app.setAppNewState(Exchange::IAppManager::APP_STATE_ACTIVE);
+        app.setLaunchTelemetryContext(Exchange::IAppManager::APP_STATE_UNLOADED, "intent", APPMANAGER_APP_VERSION);
+        app.setLaunchReachedActive(true);
+        app.setCurrentAction(AppManagerImplementation::APP_ACTION_LAUNCH);
+        app.getPackageInfoMutable().version = APPMANAGER_APP_VERSION;
+    });
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppLaunchError", false)).Times(0);
+    ExpectCrashPayload(crashState == Exchange::ILifecycleManager::ACTIVE ? "ACTIVE" : "INACTIVE");
+
+    ASSERT_NE(nullptr, mLifecycleManagerStateNotification_cb);
+    Core::Sink<NotificationHandler> notification;
+    ExpectedAppLifecycleEvent expected;
+    expected.appId = APPMANAGER_APP_ID;
+    expected.appInstanceId = APPMANAGER_APP_INSTANCE;
+    if (crashState == Exchange::ILifecycleManager::ACTIVE) {
+        expected.oldState = Exchange::IAppManager::APP_STATE_ACTIVE;
+        expected.newState = Exchange::IAppManager::APP_STATE_PAUSED;
+        expected.errorReason = Exchange::IAppManager::APP_ERROR_NONE;
+        notification.SetExpectedEvent(expected);
+        mAppManagerImpl->Register(&notification);
+        mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
+            APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::ACTIVE,
+            Exchange::ILifecycleManager::PAUSED, "unexpectedTermination");
+        ASSERT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged) &
+            AppManager_onAppLifecycleStateChanged);
+        mAppManagerImpl->Unregister(&notification);
+    }
+    expected.oldState = Exchange::IAppManager::APP_STATE_TERMINATING;
+    expected.newState = Exchange::IAppManager::APP_STATE_UNLOADED;
+    expected.errorReason = Exchange::IAppManager::APP_ERROR_ABORT;
+    notification.SetExpectedEvent(expected);
+    mAppManagerImpl->Register(&notification);
+    mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
+        APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE,
+        crashState == Exchange::ILifecycleManager::ACTIVE ? Exchange::ILifecycleManager::PAUSED : crashState,
+        Exchange::ILifecycleManager::TERMINATING, "unexpectedTermination");
+    mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
+        APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::TERMINATING,
+        Exchange::ILifecycleManager::UNLOADED, "unexpectedTermination");
+    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppUnloaded) & AppManager_onAppUnloaded);
+    mAppManagerImpl->Unregister(&notification);
+}
+
+INSTANTIATE_TEST_SUITE_P(ForegroundAndBackground, AppCrashCleanupTest,
+    ::testing::Values(Exchange::ILifecycleManager::ACTIVE, Exchange::ILifecycleManager::PAUSED,
+        Exchange::ILifecycleManager::SUSPENDED, Exchange::ILifecycleManager::HIBERNATED));
+
+TEST_F(AppCrashedTelemetryTest, StartupCleanupReportsLaunchAbortButNotAppCrash)
+{
+    AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [](AppInfo& app) {
+        app.setAppInstanceId(APPMANAGER_APP_INSTANCE);
+        app.setAppNewState(Exchange::IAppManager::APP_STATE_INITIALIZING);
+        app.setLaunchTelemetryContext(Exchange::IAppManager::APP_STATE_UNLOADED, "intent", APPMANAGER_APP_VERSION);
+        app.setCurrentAction(AppManagerImplementation::APP_ACTION_LAUNCH);
+        app.getPackageInfoMutable().version = APPMANAGER_APP_VERSION;
+    });
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppCrashed", false)).Times(0);
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppLaunchError", false))
+        .WillOnce([](const string& payload, const string&, bool) {
+            JsonObject event;
+            EXPECT_TRUE(event.FromString(payload));
+            EXPECT_EQ(Exchange::IAppManager::APP_ERROR_ABORT, event["errorCode"].Number());
+            return Core::ERROR_NONE;
+        });
+    ASSERT_NE(nullptr, mLifecycleManagerStateNotification_cb);
+    Core::Sink<NotificationHandler> notification;
+    ExpectedAppLifecycleEvent expected;
+    expected.appId = APPMANAGER_APP_ID;
+    expected.appInstanceId = APPMANAGER_APP_INSTANCE;
+    expected.oldState = Exchange::IAppManager::APP_STATE_TERMINATING;
+    expected.newState = Exchange::IAppManager::APP_STATE_UNLOADED;
+    expected.errorReason = Exchange::IAppManager::APP_ERROR_ABORT;
+    notification.SetExpectedEvent(expected);
+    mAppManagerImpl->Register(&notification);
+    mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
+        APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::INITIALIZING,
+        Exchange::ILifecycleManager::TERMINATING, "unexpectedTermination");
+    mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
+        APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::TERMINATING,
+        Exchange::ILifecycleManager::UNLOADED, "unexpectedTermination");
+    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppUnloaded) & AppManager_onAppUnloaded);
+    mAppManagerImpl->Unregister(&notification);
+}
+
+class AppCrashedSuppressionTest : public AppCrashedTelemetryTest, public ::testing::WithParamInterface<bool> {
+};
+
+TEST_P(AppCrashedSuppressionTest, IntentionalUnloadOrStaleInstanceDoesNotPublish)
+{
+    const bool staleInstance = GetParam();
+    const string instance = staleInstance ? "stale-instance" : APPMANAGER_APP_INSTANCE;
+    AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [](AppInfo& app) {
+        app.setAppInstanceId(APPMANAGER_APP_INSTANCE);
+        app.setAppNewState(Exchange::IAppManager::APP_STATE_ACTIVE);
+        app.getPackageInfoMutable().version = APPMANAGER_APP_VERSION;
+    });
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, ::testing::_, ::testing::_)).Times(0);
+    ASSERT_NE(nullptr, mLifecycleManagerStateNotification_cb);
+    Core::Sink<NotificationHandler> notification;
+    ExpectedAppLifecycleEvent expectedEvent;
+    expectedEvent.appId = APPMANAGER_APP_ID;
+    expectedEvent.appInstanceId = instance;
+    expectedEvent.newState = Exchange::IAppManager::APP_STATE_UNLOADED;
+    expectedEvent.oldState = Exchange::IAppManager::APP_STATE_ACTIVE;
+    expectedEvent.errorReason = staleInstance ? Exchange::IAppManager::APP_ERROR_ABORT : Exchange::IAppManager::APP_ERROR_NONE;
+    notification.SetExpectedEvent(expectedEvent);
+    mAppManagerImpl->Register(&notification);
+    mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
+        APPMANAGER_APP_ID, instance, Exchange::ILifecycleManager::ACTIVE,
+        Exchange::ILifecycleManager::UNLOADED, staleInstance ? "unexpectedTermination" : "");
+    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged) &
+        AppManager_onAppLifecycleStateChanged);
+    if (staleInstance) {
+        /* Unload cleanup is skipped for a stale instance, so let the state-change telemetry path drain. */
+        std::this_thread::sleep_for(std::chrono::milliseconds(DRAIN_TIMEOUT));
+    } else {
+        EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppUnloaded) & AppManager_onAppUnloaded);
+    }
+    mAppManagerImpl->Unregister(&notification);
+}
+
+INSTANTIATE_TEST_SUITE_P(IntentionalAndStale, AppCrashedSuppressionTest, ::testing::Bool());
+
+class AppLaunchErrorTest : public AppCrashedTelemetryTest {
+protected:
+    void Seed(Exchange::IAppManager::AppLifecycleState initialState, const string& intent,
+        AppManagerTypes::ApplicationType type, const string& configMetadata = "")
+    {
+        AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [&](AppInfo& app) {
+            app.setCurrentAction(Plugin::AppManagerImplementation::APP_ACTION_LAUNCH);
+            app.setLaunchTelemetryContext(initialState, intent, APPMANAGER_APP_VERSION);
+            app.getPackageInfoMutable().version = APPMANAGER_APP_VERSION;
+            app.getPackageInfoMutable().type = type;
+            app.getPackageInfoMutable().configMetadata = configMetadata;
+        });
+    }
+
+    void ExpectLaunchError(const string& initialState, const string& type, int code, const string& intent)
+    {
+        EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppLaunchError", false))
+            .WillOnce([initialState, type, code, intent](const string& payload, const string&, bool) {
+                JsonObject expected;
+                expected["appId"] = APPMANAGER_APP_ID;
+                expected["appVersion"] = APPMANAGER_APP_VERSION;
+                expected["initialState"] = initialState;
+                expected["appType"] = type;
+                expected["errorCode"] = code;
+                expected["fireboltIntent"] = intent;
+                string expectedPayload;
+                expected.ToString(expectedPayload);
+                EXPECT_EQ(expectedPayload, payload);
+                return Core::ERROR_NONE;
+            });
+    }
+};
+
+TEST_F(AppLaunchErrorTest, InvalidLaunchEnvPublishesLaunchErrorWithRequestContext)
+{
+    PrimeLoadedAppPackageCache(APPMANAGER_APP_ID);
+    AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [&](AppInfo& app) {
+        app.setAppInstanceId(APPMANAGER_APP_INSTANCE);
+        app.setAppNewState(Exchange::IAppManager::APP_STATE_PAUSED);
+        app.setLaunchTelemetryContext(Exchange::IAppManager::APP_STATE_UNLOADED,
+            "running-intent", APPMANAGER_APP_VERSION);
+        app.setCurrentAction(AppManagerTypes::APP_ACTION_NONE);
+        app.setLaunchReachedActive(true);
+        app.setCompletionReported(true);
+    });
+
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillRepeatedly([&](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mLifecycleManagerMock, IsAppLoaded(::testing::_, ::testing::_))
+        .WillRepeatedly([&](const std::string&, bool& loaded) {
+            loaded = true;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+    EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+    EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+
+    ExpectLaunchError("PAUSED", "INTERACTIVE_APP",
+        Exchange::IAppManager::APP_ERROR_INVALID_PARAM, "replacement-intent");
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(
+        APPMANAGER_APP_ID, "replacement-intent", R"({"env":"invalid"})"));
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(JOB_DRAIN_TIMEOUT);
+    while ((AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID) != APPMANAGER_APP_VERSION) &&
+           (std::chrono::steady_clock::now() < deadline))
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(APPMANAGER_APP_VERSION, AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID));
+    std::this_thread::sleep_for(std::chrono::milliseconds(DRAIN_TIMEOUT));
+
+    AppInfo running;
+    ASSERT_TRUE(AppInfoManager::getInstance().get(APPMANAGER_APP_ID, running));
+    EXPECT_EQ(AppManagerTypes::APP_ACTION_NONE, running.getCurrentAction());
+    EXPECT_TRUE(running.hasLaunchReachedActive());
+    EXPECT_TRUE(running.isCompletionReported());
+    EXPECT_EQ("running-intent", running.getLaunchTelemetryIntent());
+}
+
+TEST_F(AppLaunchErrorTest, ColdInvalidLaunchEnvPublishesLockedPackageType)
+{
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillRepeatedly([&](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mLifecycleManagerMock, IsAppLoaded(::testing::_, ::testing::_))
+        .WillRepeatedly([&](const std::string&, bool& loaded) {
+            loaded = false;
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([&](const string&, const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
+            string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
+            lockId = 1;
+            unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
+            configMetadata = R"({"appType":"INTERACTIVE"})";
+            return Core::ERROR_NONE;
+        });
+    std::promise<void> unlocked;
+    auto unlockedFuture = unlocked.get_future();
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_, ::testing::_))
+        .WillOnce([&](const string&, const string&) {
+            unlocked.set_value();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+
+    ExpectLaunchError("COLD", "INTERACTIVE_APP",
+        Exchange::IAppManager::APP_ERROR_INVALID_PARAM, "cold-intent");
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(
+        APPMANAGER_APP_ID, "cold-intent", R"({"env":"invalid"})"));
+
+    ASSERT_EQ(std::future_status::ready,
+        unlockedFuture.wait_for(std::chrono::milliseconds(JOB_DRAIN_TIMEOUT)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(DRAIN_TIMEOUT));
+}
+
+TEST_F(AppLaunchErrorTest, PackageLockFailurePublishesFullHomeAppPayloadByDefault)
+{
+    Seed(Exchange::IAppManager::APP_STATE_SUSPENDED, "resume-intent",
+        AppManagerTypes::APPLICATION_TYPE_SYSTEM,
+        R"({"capabilities":"runtime-html,home-app=enabled"})");
+    ExpectLaunchError("SUSPENDED", "HOME_APP",
+        Exchange::IAppManager::APP_ERROR_PACKAGE_LOCK, "resume-intent");
+    AppManagerTelemetryReporting::getInstance().reportTelemetryErrorData(APPMANAGER_APP_ID,
+        Plugin::AppManagerImplementation::APP_ACTION_LAUNCH,
+        Plugin::AppManagerImplementation::ERROR_PACKAGE_LOCK);
+}
+
+TEST_F(AppLaunchErrorTest, DisplayFailureUsesAppErrorReasonAndInteractiveType)
+{
+    Seed(Exchange::IAppManager::APP_STATE_PAUSED, "open-intent",
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    ExpectLaunchError("PAUSED", "INTERACTIVE_APP",
+        Exchange::IAppManager::APP_ERROR_CREATE_DISPLAY, "open-intent");
+    AppManagerTelemetryReporting::getInstance().reportAppLaunchErrorTelemetry(APPMANAGER_APP_ID,
+        Exchange::IAppManager::APP_ERROR_CREATE_DISPLAY);
+}
+
+TEST_F(AppLaunchErrorTest, RejectedReplacementLockUsesRequestContextWithoutResettingRunningApp)
+{
+    const time_t runningActionTime = 12345;
+    Seed(Exchange::IAppManager::APP_STATE_UNLOADED, "running-intent",
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    AppInfoManager::getInstance().update(APPMANAGER_APP_ID, [&](AppInfo& app) {
+        app.setAppNewState(Exchange::IAppManager::APP_STATE_SUSPENDED);
+        app.setLaunchReachedActive(true);
+        app.setCompletionReported(true);
+        app.setCurrentActionTime(runningActionTime);
+    });
+    AppInfo requestContext;
+    ASSERT_TRUE(AppInfoManager::getInstance().get(APPMANAGER_APP_ID, requestContext));
+    requestContext.setLaunchTelemetryContext(Exchange::IAppManager::APP_STATE_SUSPENDED,
+        "replacement-intent", APPMANAGER_APP_VERSION);
+
+    ExpectLaunchError("SUSPENDED", "INTERACTIVE_APP",
+        Exchange::IAppManager::APP_ERROR_PACKAGE_LOCK, "replacement-intent");
+    AppManagerTelemetryReporting::getInstance().reportTelemetryErrorData(APPMANAGER_APP_ID,
+        Plugin::AppManagerImplementation::APP_ACTION_LAUNCH,
+        Plugin::AppManagerImplementation::ERROR_PACKAGE_LOCK, &requestContext);
+
+    AppInfo running;
+    ASSERT_TRUE(AppInfoManager::getInstance().get(APPMANAGER_APP_ID, running));
+    EXPECT_TRUE(running.hasLaunchReachedActive());
+    EXPECT_TRUE(running.isCompletionReported());
+    EXPECT_EQ("running-intent", running.getLaunchTelemetryIntent());
+    EXPECT_EQ(AppManagerTypes::APP_ACTION_LAUNCH, running.getCurrentAction());
+    EXPECT_EQ(runningActionTime, running.getCurrentActionTime());
+}
+
+TEST_F(AppLaunchErrorTest, PreloadFailuresAreNotPublishedAsAppLaunchErrors)
+{
+    EXPECT_CALL(*telemetry, Record(::testing::_, ::testing::_, ::testing::_)).Times(0);
+    EXPECT_CALL(*telemetry, Publish(::testing::_, ::testing::_)).Times(0);
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, ::testing::_, ::testing::_)).Times(0);
+    AppManagerTelemetryReporting::getInstance().reportTelemetryErrorData(APPMANAGER_APP_ID,
+        Plugin::AppManagerImplementation::APP_ACTION_PRELOAD,
+        Plugin::AppManagerImplementation::ERROR_SPAWN_APP);
+}
+
+class AppCloseErrorTest : public AppCrashedTelemetryTest {
+protected:
+    void ExpectCloseError(const string& type, int code)
+    {
+        EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppCloseError", false))
+            .WillOnce([type, code](const string& payload, const string&, bool) {
+                JsonObject expected;
+                expected["appId"] = APPMANAGER_APP_ID;
+                expected["appVersion"] = APPMANAGER_APP_VERSION;
+                expected["closeType"] = type;
+                expected["errorCode"] = code;
+                string expectedPayload;
+                expected.ToString(expectedPayload);
+                EXPECT_EQ(expectedPayload, payload);
+                return Core::ERROR_NONE;
+            });
+    }
+
+    void Seed(AppManagerTypes::CurrentAction action, Exchange::IAppManager::AppLifecycleState target)
+    {
+        AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [&](AppInfo& app) {
+            app.setAppInstanceId(APPMANAGER_APP_INSTANCE);
+            app.setCurrentAction(action);
+            app.setTargetAppState(target);
+            app.getPackageInfoMutable().version = APPMANAGER_APP_VERSION;
+        });
+    }
+};
+
+TEST_F(AppCloseErrorTest, CloseTypesAndErrorCodesArePublishedWithoutVerboseGating)
+{
+    using Act = Plugin::AppManagerImplementation;
+    const auto unloaded = Exchange::IAppManager::APP_STATE_UNLOADED;
+    const struct {
+        AppManagerTypes::CurrentAction action;
+        Exchange::IAppManager::AppLifecycleState target;
+        Act::CurrentActionError error;
+        const char* closeType;
+    } cases[] = {
+        { Act::APP_ACTION_CLOSE, unloaded, Act::ERROR_SET_TARGET_APP_STATE, "CLOSE" },
+        { Act::APP_ACTION_CLOSE, Exchange::IAppManager::APP_STATE_SUSPENDED, Act::ERROR_INTERNAL, "DEACTIVATE" },
+        { Act::APP_ACTION_CLOSE, Exchange::IAppManager::APP_STATE_HIBERNATED, Act::ERROR_INVALID_PARAMS, "DEACTIVATE" },
+        { Act::APP_ACTION_TERMINATE, unloaded, Act::ERROR_UNLOAD_APP, "TERMINATE" },
+        { Act::APP_ACTION_KILL, unloaded, Act::ERROR_KILL_APP, "KILL" },
+    };
+    for (const auto& test : cases) {
+        Seed(test.action, test.target);
+        ExpectCloseError(test.closeType, static_cast<int>(test.error));
+        AppManagerTelemetryReporting::getInstance().reportTelemetryErrorData(APPMANAGER_APP_ID, test.action, test.error);
+    }
+}
+
+TEST_F(AppCloseErrorTest, CleanupErrorUsesOutstandingTerminateAction)
+{
+    Seed(Plugin::AppManagerImplementation::APP_ACTION_TERMINATE, Exchange::IAppManager::APP_STATE_UNLOADED);
+    ExpectCloseError("TERMINATE", Plugin::AppManagerImplementation::ERROR_PACKAGE_UNLOCK);
+    AppManagerTelemetryReporting::getInstance().reportTelemetryErrorData(APPMANAGER_APP_ID,
+        Plugin::AppManagerImplementation::APP_ACTION_CLOSE, Plugin::AppManagerImplementation::ERROR_PACKAGE_UNLOCK);
+}
+
+TEST_F(AppCloseErrorTest, SuccessfulCloseDoesNotPublishCloseError)
+{
+    Seed(AppManagerImplementation::APP_ACTION_NONE, Exchange::IAppManager::APP_STATE_UNLOADED);
+    AppInfoManager::getInstance().setAppNewState(APPMANAGER_APP_ID, Exchange::IAppManager::APP_STATE_ACTIVE);
+    EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(
+        APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::PAUSED, ::testing::_))
+        .WillOnce([](const string&, Exchange::ILifecycleManager::LifecycleState, const string&) {
+            AppInfoManager::getInstance().setAppNewState(
+                APPMANAGER_APP_ID, Exchange::IAppManager::APP_STATE_PAUSED);
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*mPackageInstallerMock, ListPackages(::testing::_))
+        .WillOnce([this](Exchange::IPackageInstaller::IPackageIterator*& packages) {
+            packages = FillPackageIterator();
+            return Core::ERROR_NONE;
+        });
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, ::testing::_, ::testing::_))
+        .Times(::testing::AnyNumber())
+        .WillRepeatedly(::testing::Return(Core::ERROR_NONE));
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppCloseError", ::testing::_))
+        .Times(0);
+
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->CloseApp(APPMANAGER_APP_ID));
+}
+
+TEST_F(AppCloseErrorTest, FailedCloseStillPublishesTargetStateError)
+{
+    Seed(AppManagerImplementation::APP_ACTION_NONE, Exchange::IAppManager::APP_STATE_UNLOADED);
+    EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(
+        APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::PAUSED, ::testing::_))
+        .WillOnce(::testing::Return(Core::ERROR_GENERAL));
+    ExpectCloseError("CLOSE", AppManagerImplementation::ERROR_SET_TARGET_APP_STATE);
+
+    EXPECT_EQ(Core::ERROR_GENERAL, mAppManagerImpl->CloseApp(APPMANAGER_APP_ID));
+}
+
+TEST_F(AppCloseErrorTest, UnsupportedErrorCodeIsNotPublished)
+{
+    Seed(Plugin::AppManagerImplementation::APP_ACTION_CLOSE, Exchange::IAppManager::APP_STATE_UNLOADED);
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, ::testing::_, ::testing::_)).Times(0);
+    AppManagerTelemetryReporting::getInstance().reportTelemetryErrorData(APPMANAGER_APP_ID,
+        Plugin::AppManagerImplementation::APP_ACTION_CLOSE, Plugin::AppManagerImplementation::ERROR_SPAWN_APP);
+}
+
+class AppCloseCompleteTest : public AppCloseErrorTest {
+protected:
+    void ExpectComplete(const string& type)
+    {
+        EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppCloseComplete", true))
+            .WillOnce([type](const string& payload, const string&, bool) {
+                JsonObject event;
+                EXPECT_TRUE(event.FromString(payload));
+                EXPECT_EQ(APPMANAGER_APP_ID, event["appId"].String());
+                EXPECT_EQ(APPMANAGER_APP_VERSION, event["appVersion"].String());
+                EXPECT_EQ(type, event["closeType"].String());
+                EXPECT_GE(event["totalCloseTime"].Number(), 0);
+                EXPECT_FALSE(event.HasLabel("appInstanceId"));
+                return Core::ERROR_NONE;
+            });
+    }
+
+    void SeedAction(AppManagerTypes::CurrentAction action)
+    {
+        Seed(action, Exchange::IAppManager::APP_STATE_UNLOADED);
+        AppInfoManager::getInstance().update(APPMANAGER_APP_ID, [](AppInfo& app) {
+            app.setCurrentActionTime(AppManagerTelemetryReporting::getInstance().getCurrentTimestampMs());
+        });
+    }
+};
+
+TEST_F(AppCloseCompleteTest, CloseTerminateAndKillCompletionsArePublishedAsVerboseOnly)
+{
+    using Act = Plugin::AppManagerImplementation;
+    const struct { AppManagerTypes::CurrentAction action; const char* type; } cases[] = {
+        { Act::APP_ACTION_CLOSE, "DEACTIVATE" },
+        { Act::APP_ACTION_TERMINATE, "TERMINATE" },
+        { Act::APP_ACTION_KILL, "KILL" },
+    };
+    for (const auto& test : cases) {
+        SeedAction(test.action);
+        ExpectComplete(test.type);
+        AppManagerTelemetryReporting::getInstance().reportAppCloseCompleteTelemetry(APPMANAGER_APP_ID, test.action);
+    }
+}
+
+TEST_F(AppCloseCompleteTest, DuplicateUnloadedNotificationsPublishOnce)
+{
+    using Act = Plugin::AppManagerImplementation;
+    SeedAction(Act::APP_ACTION_TERMINATE);
+    ExpectComplete("TERMINATE");
+    AppManagerTelemetryReporting::getInstance().reportAppCloseCompleteTelemetry(APPMANAGER_APP_ID, Act::APP_ACTION_TERMINATE);
+    AppManagerTelemetryReporting::getInstance().reportAppCloseCompleteTelemetry(APPMANAGER_APP_ID, Act::APP_ACTION_TERMINATE);
+}
+
+TEST_F(AppCloseCompleteTest, SupersededOrUnrelatedActionsAreNotPublished)
+{
+    using Act = Plugin::AppManagerImplementation;
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, ::testing::_, ::testing::_)).Times(0);
+    SeedAction(Act::APP_ACTION_TERMINATE);
+    AppManagerTelemetryReporting::getInstance().reportAppCloseCompleteTelemetry(APPMANAGER_APP_ID, Act::APP_ACTION_CLOSE);
+    AppManagerTelemetryReporting::getInstance().reportAppCloseCompleteTelemetry(APPMANAGER_APP_ID, Act::APP_ACTION_LAUNCH);
+    AppManagerTelemetryReporting::getInstance().reportAppCloseCompleteTelemetry("unknown-app", Act::APP_ACTION_KILL);
+}
+
+class AppLaunchCompleteTest : public AppCrashedTelemetryTest {
+protected:
+    void SeedLaunch(Exchange::IAppManager::AppLifecycleState initialState,
+        Plugin::AppManagerImplementation::CurrentAction action,
+        AppManagerTypes::ApplicationType type, const string& configMetadata = "")
+    {
+        AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [&](AppInfo& app) {
+            app.setCurrentAction(action);
+            app.setCurrentActionTime(AppManagerTelemetryReporting::getInstance().getCurrentTimestampMs());
+            app.setAppNewState(Exchange::IAppManager::APP_STATE_ACTIVE);
+            app.setLaunchTelemetryContext(initialState, "launch-intent", APPMANAGER_APP_VERSION);
+            app.getPackageInfoMutable().version = APPMANAGER_APP_VERSION;
+            app.getPackageInfoMutable().type = type;
+            app.getPackageInfoMutable().configMetadata = configMetadata;
+        });
+    }
+};
+
+TEST_F(AppLaunchCompleteTest, ColdAndInactiveLaunchesPublishFullPayloadByDefault)
+{
+    using Act = Plugin::AppManagerImplementation;
+    const struct {
+        Exchange::IAppManager::AppLifecycleState initialState;
+        Act::CurrentAction action;
+        const char* initialStateName;
+        AppManagerTypes::ApplicationType appType;
+        const char* appTypeName;
+        const char* configMetadata;
+    } cases[] = {
+        { Exchange::IAppManager::APP_STATE_UNLOADED, Act::APP_ACTION_LAUNCH, "COLD",
+            AppManagerTypes::APPLICATION_TYPE_INTERACTIVE, "INTERACTIVE_APP", "" },
+        { Exchange::IAppManager::APP_STATE_HIBERNATED, Act::APP_ACTION_RESUME, "HIBERNATED",
+            AppManagerTypes::APPLICATION_TYPE_SYSTEM, "HOME_APP", R"({"capabilities":"home-app"})" },
+        { Exchange::IAppManager::APP_STATE_SUSPENDED, Act::APP_ACTION_RESUME, "SUSPENDED",
+            AppManagerTypes::APPLICATION_TYPE_SYSTEM, "SYSTEM_APP", "" },
+        { Exchange::IAppManager::APP_STATE_PAUSED, Act::APP_ACTION_RESUME, "PAUSED",
+            AppManagerTypes::APPLICATION_TYPE_INTERACTIVE, "INTERACTIVE_APP", "" },
+    };
+    constexpr size_t caseCount = sizeof(cases) / sizeof(cases[0]);
+    size_t eventIndex = 0;
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppLaunchComplete", false))
+        .Times(4)
+        .WillRepeatedly([&](const string& payload, const string&, bool) {
+            JsonObject event;
+            EXPECT_TRUE(event.FromString(payload));
+            if (eventIndex >= caseCount) {
+                ADD_FAILURE() << "Received more AppLaunchComplete events than expected";
+                return Core::ERROR_GENERAL;
+            }
+            const auto& expected = cases[eventIndex++];
+            EXPECT_EQ(APPMANAGER_APP_ID, event["appId"].String());
+            EXPECT_EQ(APPMANAGER_APP_VERSION, event["appVersion"].String());
+            EXPECT_EQ(expected.initialStateName, event["initialState"].String());
+            EXPECT_EQ(expected.appTypeName, event["appType"].String());
+            EXPECT_GE(event["totalLaunchTime"].Number(), 0);
+            EXPECT_FALSE(event.HasLabel("launchType"));
+            EXPECT_FALSE(event.HasLabel("markerName"));
+            return Core::ERROR_NONE;
+        });
+
+    for (const auto& test : cases) {
+        SeedLaunch(test.initialState, test.action, test.appType, test.configMetadata);
+        AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+            APPMANAGER_APP_ID, Exchange::ILifecycleManager::ACTIVE);
+    }
+    EXPECT_EQ(caseCount, eventIndex);
+}
+
+TEST_F(AppLaunchCompleteTest, ActiveNotificationPublishesEvenIfStoredStateMovedOn)
+{
+    using Act = Plugin::AppManagerImplementation;
+    SeedLaunch(Exchange::IAppManager::APP_STATE_UNLOADED, Act::APP_ACTION_LAUNCH,
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    AppInfoManager::getInstance().update(APPMANAGER_APP_ID, [](AppInfo& app) {
+        app.setAppNewState(Exchange::IAppManager::APP_STATE_PAUSED);
+    });
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppLaunchComplete", false))
+        .WillOnce(::testing::Return(Core::ERROR_NONE));
+    AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+        APPMANAGER_APP_ID, Exchange::ILifecycleManager::ACTIVE);
+}
+
+TEST_F(AppLaunchCompleteTest, NonLaunchActionsAndInvalidResumeOriginDoNotPublish)
+{
+    using Act = Plugin::AppManagerImplementation;
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, ::testing::_, ::testing::_)).Times(0);
+
+    SeedLaunch(Exchange::IAppManager::APP_STATE_UNLOADED, Act::APP_ACTION_PRELOAD,
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+        APPMANAGER_APP_ID, Exchange::ILifecycleManager::ACTIVE);
+
+    SeedLaunch(Exchange::IAppManager::APP_STATE_UNLOADED, Act::APP_ACTION_RESUME,
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+        APPMANAGER_APP_ID, Exchange::ILifecycleManager::ACTIVE);
+}
+
+class AppPreloadCompleteTest : public AppCrashedTelemetryTest {
+protected:
+    void SeedPreload(Exchange::IAppManager::AppLifecycleState initialState,
+        AppManagerTypes::ApplicationType type, const string& configMetadata = "")
+    {
+        AppInfoManager::getInstance().upsert(APPMANAGER_APP_ID, [&](AppInfo& app) {
+            app.setCurrentAction(Plugin::AppManagerImplementation::APP_ACTION_PRELOAD);
+            app.setCurrentActionTime(AppManagerTelemetryReporting::getInstance().getCurrentTimestampMs());
+            app.setAppNewState(Exchange::IAppManager::APP_STATE_PAUSED);
+            app.setLaunchTelemetryContext(initialState, "preload-intent", APPMANAGER_APP_VERSION);
+            app.getPackageInfoMutable().version = APPMANAGER_APP_VERSION;
+            app.getPackageInfoMutable().type = type;
+            app.getPackageInfoMutable().configMetadata = configMetadata;
+        });
+    }
+
+    void ExpectPreloadComplete(const string& type)
+    {
+        EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppPreloadComplete", false))
+            .WillOnce([type](const string& payload, const string&, bool) {
+                JsonObject event;
+                EXPECT_TRUE(event.FromString(payload));
+                EXPECT_EQ(APPMANAGER_APP_ID, event["appId"].String());
+                EXPECT_EQ(APPMANAGER_APP_VERSION, event["appVersion"].String());
+                EXPECT_EQ(type, event["appType"].String());
+                EXPECT_GE(event["totalPreloadTime"].Number(), 0);
+                EXPECT_FALSE(event.HasLabel("launchType"));
+                EXPECT_FALSE(event.HasLabel("markerName"));
+                return Core::ERROR_NONE;
+            });
+    }
+};
+
+TEST_F(AppPreloadCompleteTest, UnloadedToPausedPreloadPublishesInteractiveEventByDefault)
+{
+    SeedPreload(Exchange::IAppManager::APP_STATE_UNLOADED,
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    ExpectPreloadComplete("INTERACTIVE_APP");
+    AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+        APPMANAGER_APP_ID, Exchange::ILifecycleManager::PAUSED);
+}
+
+TEST_F(AppPreloadCompleteTest, HomeCapabilityIsReportedAsHomeApp)
+{
+    SeedPreload(Exchange::IAppManager::APP_STATE_UNLOADED,
+        AppManagerTypes::APPLICATION_TYPE_SYSTEM,
+        R"({"capabilities":"runtime-html,home-app=enabled"})");
+    ExpectPreloadComplete("HOME_APP");
+    AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+        APPMANAGER_APP_ID, Exchange::ILifecycleManager::PAUSED);
+}
+
+TEST_F(AppPreloadCompleteTest, SystemPackageIsReportedAsSystemApp)
+{
+    SeedPreload(Exchange::IAppManager::APP_STATE_UNLOADED,
+        AppManagerTypes::APPLICATION_TYPE_SYSTEM);
+    ExpectPreloadComplete("SYSTEM_APP");
+    AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+        APPMANAGER_APP_ID, Exchange::ILifecycleManager::PAUSED);
+}
+
+TEST_F(AppPreloadCompleteTest, NonColdOrNonPausedPreloadDoesNotPublish)
+{
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, ::testing::_, ::testing::_)).Times(0);
+    SeedPreload(Exchange::IAppManager::APP_STATE_SUSPENDED,
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+        APPMANAGER_APP_ID, Exchange::ILifecycleManager::PAUSED);
+
+    SeedPreload(Exchange::IAppManager::APP_STATE_UNLOADED,
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+        APPMANAGER_APP_ID, Exchange::ILifecycleManager::ACTIVE);
+}
+
+TEST_F(AppPreloadCompleteTest, CrashCleanupThroughPausedDoesNotPublish)
+{
+    SeedPreload(Exchange::IAppManager::APP_STATE_UNLOADED,
+        AppManagerTypes::APPLICATION_TYPE_INTERACTIVE);
+    EXPECT_CALL(*telemetry, PublishEvent(::testing::_, "ENTS_INFO_RDKAMAppPreloadComplete", ::testing::_)).Times(0);
+    EXPECT_CALL(*telemetry, Record(::testing::_, ::testing::_, ::testing::_)).Times(0);
+    EXPECT_CALL(*telemetry, Publish(::testing::_, ::testing::_)).Times(0);
+    AppManagerTelemetryReporting::getInstance().reportTelemetryDataOnStateChange(
+        APPMANAGER_APP_ID, Exchange::ILifecycleManager::PAUSED, "", true);
+}
