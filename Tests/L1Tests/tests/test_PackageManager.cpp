@@ -1903,7 +1903,7 @@ TEST_F(PackageManagerTest, lockAddsApplicationLifecycleusingComRpc) {
     string runtimeConfig;
     Exchange::IPackageHandler::ILockIterator* appMetadata = nullptr;
     EXPECT_EQ(Core::ERROR_NONE,
-              pkghandlerInterface->Lock("YouTube", "100.1.24", Exchange::IPackageHandler::LockReason::LAUNCH,
+              pkghandlerInterface->Lock("YouTube", Exchange::IPackageHandler::LockReason::LAUNCH,
                                         lockId, unpackedPath, runtimeConfig, appMetadata));
     if (appMetadata != nullptr) {
         appMetadata->Release();
@@ -1926,13 +1926,13 @@ TEST_F(PackageManagerTest, lockAddsApplicationLifecycleusingComRpc) {
     string gatewayMetadataPath;
     string lockedInfoConfig;
     EXPECT_EQ(Core::ERROR_NONE,
-              pkghandlerInterface->GetLockedInfo("YouTube", "100.1.24", unpackedPath, lockedInfoConfig, gatewayMetadataPath, locked));
+              pkghandlerInterface->GetLockedInfo("YouTube", unpackedPath, lockedInfoConfig, gatewayMetadataPath, locked));
     EXPECT_TRUE(locked);
     Json::Value lockedInfoJson;
     ASSERT_TRUE(reader.parse(lockedInfoConfig, lockedInfoJson));
     EXPECT_EQ(lifecycle, lockedInfoJson["applicationLifecycle"]);
 
-    EXPECT_EQ(Core::ERROR_NONE, pkghandlerInterface->Unlock("YouTube", "100.1.24"));
+    EXPECT_EQ(Core::ERROR_NONE, pkghandlerInterface->Unlock("YouTube"));
 
     deinitforComRpc();
 }
@@ -1956,7 +1956,7 @@ TEST_F(PackageManagerTest, lockWithoutApplicationLifecycleusingComRpc) {
     string runtimeConfig;
     Exchange::IPackageHandler::ILockIterator* appMetadata = nullptr;
     EXPECT_EQ(Core::ERROR_NONE,
-              pkghandlerInterface->Lock("YouTube", "100.1.24", Exchange::IPackageHandler::LockReason::LAUNCH,
+              pkghandlerInterface->Lock("YouTube", Exchange::IPackageHandler::LockReason::LAUNCH,
                                         lockId, unpackedPath, runtimeConfig, appMetadata));
     if (appMetadata != nullptr) {
         appMetadata->Release();
@@ -1969,7 +1969,7 @@ TEST_F(PackageManagerTest, lockWithoutApplicationLifecycleusingComRpc) {
     EXPECT_FALSE(lockJson.isMember("applicationLifecycle"));
     EXPECT_EQ(fixture.ListPath(), lockJson["ralfPkgPath"].asString());
 
-    EXPECT_EQ(Core::ERROR_NONE, pkghandlerInterface->Unlock("YouTube", "100.1.24"));
+    EXPECT_EQ(Core::ERROR_NONE, pkghandlerInterface->Unlock("YouTube"));
 
     deinitforComRpc();
 }

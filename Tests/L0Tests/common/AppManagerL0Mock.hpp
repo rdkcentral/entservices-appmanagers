@@ -206,6 +206,8 @@ public:
     using LockHandler = std::function<WPEFramework::Core::hresult(
         const string&, const LockReason&, uint32_t&, string&, std::string&, ILockIterator*&)>;
     using UnlockHandler = std::function<WPEFramework::Core::hresult(const string&)>;
+    using LockedInfoHandler = std::function<WPEFramework::Core::hresult(
+        const string&, string&, std::string&, string&, bool&)>;
 
     MockPackageHandler()
         : _refCount(1)
@@ -259,8 +261,12 @@ public:
         return WPEFramework::Core::ERROR_NONE;
     }
 
-    WPEFramework::Core::hresult GetLockedInfo(const string&, string&, std::string&, string&, bool&) override
+    WPEFramework::Core::hresult GetLockedInfo(const string& packageId, string& unpackedPath,
+        std::string& runtimeConfigPayload, string& gatewayMetadataPath, bool& locked) override
     {
+        if (lockedInfoHandler) {
+            return lockedInfoHandler(packageId, unpackedPath, runtimeConfigPayload, gatewayMetadataPath, locked);
+        }
         return WPEFramework::Core::ERROR_NONE;
     }
 
@@ -269,6 +275,7 @@ public:
     std::atomic<uint32_t> unlockCount { 0 };
     LockHandler lockHandler;
     UnlockHandler unlockHandler;
+    LockedInfoHandler lockedInfoHandler;
 };
 
 class MockPackageInstaller final : public WPEFramework::Exchange::IPackageInstaller {

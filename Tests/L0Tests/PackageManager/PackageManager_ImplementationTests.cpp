@@ -2188,7 +2188,7 @@ void LockDummyPackage(L0Test::TestResult& tr, std::string& lockPayload, std::str
     std::string unpackedPath;
     WPEFramework::Exchange::IPackageHandler::ILockIterator* appMetadata = nullptr;
     L0Test::ExpectEqU32(tr,
-                        fx.impl->Lock("YouTube", "100.1.24", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+                        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
                                       lockId, unpackedPath, lockPayload, appMetadata),
                         ERROR_NONE,
                         "Lock() returns ERROR_NONE regardless of lifecycle metadata");
@@ -2199,11 +2199,11 @@ void LockDummyPackage(L0Test::TestResult& tr, std::string& lockPayload, std::str
     std::string gatewayMetadataPath;
     bool locked = false;
     L0Test::ExpectEqU32(tr,
-                        fx.impl->GetLockedInfo("YouTube", "100.1.24", unpackedPath, lockedInfoPayload, gatewayMetadataPath, locked),
+                        fx.impl->GetLockedInfo("YouTube", unpackedPath, lockedInfoPayload, gatewayMetadataPath, locked),
                         ERROR_NONE,
                         "GetLockedInfo() returns ERROR_NONE");
     L0Test::ExpectTrue(tr, locked, "GetLockedInfo() reports the package as locked");
-    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube", "100.1.24"), ERROR_NONE, "Unlock() returns ERROR_NONE");
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "Unlock() returns ERROR_NONE");
 }
 
 bool PayloadMembersEqualExcept(const std::string& lhs, const std::string& rhs, const std::vector<std::string>& ignored)

@@ -412,6 +412,23 @@ uint32_t Test_RM_Lifecycle_ProductionSourceRequestLifetime()
             "Locked info lookup succeeds");
         L0Test::ExpectEqU32(tr, installer._refCount.load(), 1, "Installer reference released after request");
         L0Test::ExpectEqU32(tr, handler._refCount.load(), 1, "Handler reference released after request");
+        std::string returnedPayload = R"({"packageVersion":"1.0"})";
+        handler.lockedInfoHandler = [&returnedPayload](const std::string&, std::string&, std::string& configPayload, std::string&, bool& isLocked) {
+            configPayload = returnedPayload;
+            isLocked = true;
+            return ERROR_NONE;
+        };
+        L0Test::ExpectEqU32(tr, source.GetLockedInfo("app", "1.0", locked, payload), ERROR_NONE,
+            "Versionless handler lookup succeeds for the locked package version");
+        L0Test::ExpectTrue(tr, locked && payload == returnedPayload, "Matching packageVersion preserves the locked payload");
+        for (const auto* rejectedPayload : { R"({"packageVersion":"2.0"})", "{}", "invalid", R"({"packageVersion":4})" }) {
+            returnedPayload = rejectedPayload;
+            L0Test::ExpectEqU32(tr, source.GetLockedInfo("app", "1.0", locked, payload), ERROR_NONE,
+                "Versionless handler lookup does not fail the RPC for an unusable payload");
+            L0Test::ExpectTrue(tr, !locked && payload.empty(), "Missing, invalid or mismatched packageVersion is not used");
+        }
+        L0Test::ExpectEqU32(tr, handler._refCount.load(), 1, "Version filtering releases the handler reference");
+        handler.lockedInfoHandler = nullptr;
         installer.listHandler = [](WPEFramework::Exchange::IPackageInstaller::IPackageIterator*& iterator) {
             iterator = nullptr;
             return WPEFramework::Core::ERROR_GENERAL;

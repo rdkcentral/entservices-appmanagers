@@ -18,6 +18,7 @@
  **/
 
 #include "PackageLifecycleConfigProvider.h"
+#include "RuntimeConfigPayload.h"
 #include "UtilsLogging.h"
 
 namespace WPEFramework {
@@ -85,9 +86,21 @@ namespace Plugin {
 
         std::string unpackedPath;
         std::string gatewayMetadataPath;
-        const Core::hresult result = handler->GetLockedInfo(packageId, version, unpackedPath, runtimeConfigPayload,
+        const Core::hresult result = handler->GetLockedInfo(packageId, unpackedPath, runtimeConfigPayload,
             gatewayMetadataPath, locked);
         handler->Release();
+        if ((result == Core::ERROR_NONE) && locked && !version.empty()) {
+            Utils::RuntimeConfigPayload payload;
+            std::string lockedVersion;
+            std::string error;
+            bool present = false;
+            if (!payload.Parse(runtimeConfigPayload, error) ||
+                !payload.GetString("packageVersion", lockedVersion, present, error) ||
+                !present || (lockedVersion != version)) {
+                locked = false;
+                runtimeConfigPayload.clear();
+            }
+        }
         return result;
     }
 

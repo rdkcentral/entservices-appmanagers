@@ -22,6 +22,8 @@
 #include "ResourceMonitor.h"
 #include "ResourceMonitorConfig.h"
 #include "PackageLifecycleConfigProvider.h"
+#include "RuntimeConfigPayload.h"
+#include "../../L0Tests/ResourceMonitor/ResourceMonitorL0Fakes.hpp"
 #include <queue>
 #include <condition_variable>
 #define private public
@@ -1130,7 +1132,7 @@ namespace {
 
     string RuntimePayload(const string& ralfPkgPath, const string& lifecycle)
     {
-        string payload = "{\"appPath\":\"/apps/test\",\"command\":\"run\"";
+        string payload = "{\"appPath\":\"/apps/test\",\"command\":\"run\",\"packageVersion\":\"1.0.0\"";
         if (!ralfPkgPath.empty()) {
             payload += ",\"ralfPkgPath\":\"" + ralfPkgPath + "\"";
         }
@@ -1216,18 +1218,29 @@ public:
                 return Core::ERROR_NONE;
             });
 
-        ON_CALL(packageHandler, GetLockedInfo(_, _, _, _, _, _))
-            .WillByDefault([this](const string& packageId, const string& version, string& unpackedPath,
+        ON_CALL(packageHandler, GetLockedInfo(_, _, _, _, _))
+            .WillByDefault([this](const string& packageId, string& unpackedPath,
                                string& runtimeConfigPayload, string& gatewayMetadataPath, bool& locked) -> Core::hresult {
-                const auto it = lockState.find(std::make_pair(packageId, version));
-                if (it == lockState.end()) {
+                auto it = lockState.lower_bound(std::make_pair(packageId, string()));
+                if (it == lockState.end() || it->first.first != packageId) {
                     return Core::ERROR_INVALID_PARAMETER;
+                }
+                for (auto candidate = it; candidate != lockState.end() && candidate->first.first == packageId; ++candidate) {
+                    if (candidate->second.first) {
+                        it = candidate;
+                        break;
+                    }
                 }
                 unpackedPath = "/apps/" + packageId;
                 gatewayMetadataPath.clear();
                 locked = it->second.first;
-                runtimeConfigPayload = it->second.second;
-                return Core::ERROR_NONE;
+                Plugin::Utils::RuntimeConfigPayload payload;
+                string error;
+                if (!payload.Parse(it->second.second, error)) {
+                    return Core::ERROR_GENERAL;
+                }
+                payload.SetString("packageVersion", it->first.second);
+                return payload.Serialize(runtimeConfigPayload, error) ? Core::ERROR_NONE : Core::ERROR_GENERAL;
             });
 
         initResult = plugin->Initialize(&service);
@@ -1267,7 +1280,7 @@ TEST_F(ResourceMonitorLifecycleTest, PackageManagerReplacementUsesFreshInterface
     installerInterface = &replacementPackageInstaller;
     handlerInterface = &replacementPackageHandler;
     EXPECT_CALL(packageInstaller, ListPackages(_)).Times(0);
-    EXPECT_CALL(packageHandler, GetLockedInfo(_, _, _, _, _, _)).Times(0);
+    EXPECT_CALL(packageHandler, GetLockedInfo(_, _, _, _, _)).Times(0);
     EXPECT_CALL(replacementPackageInstaller, ListPackages(_))
         .WillOnce([](Exchange::IPackageInstaller::IPackageIterator*& iterator) {
             Exchange::IPackageInstaller::Package package {};
@@ -1278,8 +1291,8 @@ TEST_F(ResourceMonitorLifecycleTest, PackageManagerReplacementUsesFreshInterface
                 Exchange::IPackageInstaller::IPackageIterator>(packages);
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(replacementPackageHandler, GetLockedInfo("com.example.app", "1.0.0", _, _, _, _))
-        .WillOnce([](const string&, const string&, string&, string& payload, string&, bool& locked) {
+    EXPECT_CALL(replacementPackageHandler, GetLockedInfo("com.example.app", _, _, _, _))
+        .WillOnce([](const string&, string&, string& payload, string&, bool& locked) {
             locked = true;
             payload = RalfPayload(kPausedSuspendedBlock);
             return Core::ERROR_NONE;
@@ -1301,7 +1314,7 @@ TEST_F(ResourceMonitorLifecycleTest, PackageManagerReferencesReleasedOnRpcFailur
     EXPECT_EQ(0, installerReferences.load());
     EXPECT_EQ(0, handlerReferences.load());
 
-    ON_CALL(packageHandler, GetLockedInfo(_, _, _, _, _, _)).WillByDefault(Return(Core::ERROR_GENERAL));
+    ON_CALL(packageHandler, GetLockedInfo(_, _, _, _, _)).WillByDefault(Return(Core::ERROR_GENERAL));
     EXPECT_EQ(Core::ERROR_NONE, Impl().GetAppLifecycleCapabilities("com.example.app", caps, "1.0.0"));
     EXPECT_EQ(Plugin::LifecycleConfigStatus::UNAVAILABLE, caps.status);
     EXPECT_EQ(0, installerReferences.load());
@@ -1432,27 +1445,61 @@ TEST_F(ResourceMonitorLifecycleTest, PackageManagerUnavailableThenAvailable)
     EXPECT_TRUE(result == Core::ERROR_NONE || result == Core::ERROR_GENERAL);
 }
 
-// The locked version is used; ambiguous locks need an explicit version; empty appId is rejected.
-TEST_F(ResourceMonitorLifecycleTest, VersionResolution)
+TEST_F(ResourceMonitorLifecycleTest, VersionlessHandlerSelectsLockedVersion)
 {
     AddPackage("com.example.app", "1.0.0", false, RalfPayload(kAllStatesBlock));
     AddPackage("com.example.app", "1.1.0", true, RalfPayload(kPausedSuspendedBlock));
-    AddPackage("com.twice.app", "1.0.0", true, RalfPayload(kAllStatesBlock));
-    AddPackage("com.twice.app", "2.0.0", true, RalfPayload(kPausedSuspendedBlock));
 
     Plugin::AppLifecycleCapabilities caps;
-    Impl().GetAppLifecycleCapabilities("com.example.app", caps);
+    for (const auto* version : { "", "1.1.0" }) {
+        ASSERT_EQ(Core::ERROR_NONE, Impl().GetAppLifecycleCapabilities("com.example.app", caps, version));
+        EXPECT_EQ(Plugin::LifecycleConfigStatus::CONFIGURED, caps.status);
+        EXPECT_FALSE(caps.IsSupported(Plugin::AppLifecycleState::HIBERNATED));
+    }
+    EXPECT_EQ(Core::ERROR_NONE, Impl().GetAppLifecycleCapabilities("com.example.app", caps, "1.0.0"));
+    EXPECT_EQ(Plugin::LifecycleConfigStatus::UNAVAILABLE, caps.status);
+    EXPECT_EQ(0, handlerReferences.load());
+}
+
+TEST_F(ResourceMonitorLifecycleTest, VersionlessHandlerKeepsRunningVersionAfterUpgrade)
+{
+    AddPackage("com.example.app", "1.0.0", true, RalfPayload(kAllStatesBlock));
+    AddPackage("com.example.app", "2.0.0", false, RalfPayload(kPausedSuspendedBlock));
+
+    Plugin::AppLifecycleCapabilities caps;
+    for (const auto* version : { "", "1.0.0" }) {
+        ASSERT_EQ(Core::ERROR_NONE, Impl().GetAppLifecycleCapabilities("com.example.app", caps, version));
+        EXPECT_EQ(Plugin::LifecycleConfigStatus::CONFIGURED, caps.status);
+        EXPECT_TRUE(caps.IsSupported(Plugin::AppLifecycleState::HIBERNATED));
+    }
+    EXPECT_EQ(Core::ERROR_NONE, Impl().GetAppLifecycleCapabilities("com.example.app", caps, "2.0.0"));
+    EXPECT_EQ(Plugin::LifecycleConfigStatus::UNAVAILABLE, caps.status);
+    EXPECT_EQ(0, handlerReferences.load());
+}
+
+// The locked version is used; ambiguous locks need an explicit version; empty appId is rejected.
+TEST_F(ResourceMonitorLifecycleTest, VersionResolution)
+{
+    std::unique_ptr<L0Test::FakePackageLifecycleSource> source(new L0Test::FakePackageLifecycleSource());
+    source->Add("com.example.app", "1.0.0", { false, RalfPayload(kAllStatesBlock) });
+    source->Add("com.example.app", "1.1.0", { true, RalfPayload(kPausedSuspendedBlock) });
+    source->Add("com.twice.app", "1.0.0", { true, RalfPayload(kAllStatesBlock) });
+    source->Add("com.twice.app", "2.0.0", { true, RalfPayload(kPausedSuspendedBlock) });
+    Plugin::PackageLifecycleConfigProvider provider(std::move(source));
+
+    Plugin::AppLifecycleCapabilities caps;
+    provider.GetLifecycleCapabilities("com.example.app", caps);
     EXPECT_EQ(Plugin::LifecycleConfigStatus::CONFIGURED, caps.status);
     EXPECT_FALSE(caps.IsSupported(Plugin::AppLifecycleState::HIBERNATED));
 
-    Impl().GetAppLifecycleCapabilities("com.twice.app", caps);
+    provider.GetLifecycleCapabilities("com.twice.app", caps);
     EXPECT_EQ(Plugin::LifecycleConfigStatus::UNAVAILABLE, caps.status);
 
-    Impl().GetAppLifecycleCapabilities("com.twice.app", caps, "1.0.0");
+    provider.GetLifecycleCapabilities("com.twice.app", caps, "1.0.0");
     EXPECT_EQ(Plugin::LifecycleConfigStatus::CONFIGURED, caps.status);
     EXPECT_TRUE(caps.IsSupported(Plugin::AppLifecycleState::HIBERNATED));
 
-    EXPECT_EQ(Core::ERROR_INVALID_PARAMETER, Impl().GetAppLifecycleCapabilities("", caps));
+    EXPECT_EQ(Core::ERROR_INVALID_PARAMETER, provider.GetLifecycleCapabilities("", caps));
 }
 
 TEST(ResourceMonitorImplementationTest, RegisterNotificationForReconcile)
