@@ -432,9 +432,9 @@ protected:
             return Core::ERROR_NONE;
         });
 
-        EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(::testing::AnyNumber())
-        .WillRepeatedly([&](const string &packageId, const string &version, const Exchange::IPackageHandler::LockReason &lockReason, uint32_t &lockId /* @out */, string &unpackedPath /* @out */, std::string &configMetadata /* @out */, Exchange::IPackageHandler::ILockIterator*& appMetadata /* @out */) {
+        .WillRepeatedly([&](const string &packageId, const Exchange::IPackageHandler::LockReason &lockReason, uint32_t &lockId /* @out */, string &unpackedPath /* @out */, std::string &configMetadata /* @out */, Exchange::IPackageHandler::ILockIterator*& appMetadata /* @out */) {
             lockId = 1;
             unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
             configMetadata = runtimeConfigPayload;
@@ -477,9 +477,9 @@ protected:
             return Core::ERROR_NONE;
         });
 
-        EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(::testing::AnyNumber())
-        .WillRepeatedly([&](const string &packageId, const string &version, const Exchange::IPackageHandler::LockReason &lockReason, uint32_t &lockId /* @out */, string &unpackedPath /* @out */, std::string &configMetadata /* @out */, Exchange::IPackageHandler::ILockIterator*& appMetadata /* @out */) {
+        .WillRepeatedly([&](const string &packageId, const Exchange::IPackageHandler::LockReason &lockReason, uint32_t &lockId /* @out */, string &unpackedPath /* @out */, std::string &configMetadata /* @out */, Exchange::IPackageHandler::ILockIterator*& appMetadata /* @out */) {
             lockId = 1;
             unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
             configMetadata = runtimeConfigPayload;
@@ -1611,15 +1611,23 @@ TEST_F(AppManagerTest, CloseAppUsingComRpcSuccess)
         a.setAppNewState(Exchange::IAppManager::AppLifecycleState::APP_STATE_PAUSED);
     });
 
-    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->CloseApp(APPMANAGER_APP_ID));
-    // Simulate the app lifecycle state change event
-    mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
-        APPMANAGER_APP_ID,
+    ASSERT_NE(mLifecycleManagerStateNotification_cb, nullptr);
+    EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(
         APPMANAGER_APP_INSTANCE,
-        Exchange::ILifecycleManager::LifecycleState::ACTIVE,  // Old state
-        Exchange::ILifecycleManager::LifecycleState::PAUSED,     // New state
-        ""
-    );
+        Exchange::ILifecycleManager::LifecycleState::PAUSED,
+        APPMANAGER_APP_INTENT))
+        .WillOnce(::testing::Invoke([&](const string& appInstanceId,
+                                       const Exchange::ILifecycleManager::LifecycleState,
+                                       const string& intent) {
+            mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
+                APPMANAGER_APP_ID,
+                APPMANAGER_APP_INSTANCE,
+                Exchange::ILifecycleManager::LifecycleState::ACTIVE,
+                Exchange::ILifecycleManager::LifecycleState::PAUSED,
+                "");
+            return Core::ERROR_NONE;
+        }));
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->CloseApp(APPMANAGER_APP_ID));
     signalled = notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged);
     EXPECT_TRUE(signalled & AppManager_onAppLifecycleStateChanged);
     
@@ -1687,7 +1695,6 @@ TEST_F(AppManagerTest, CloseAppUsingJSONRpcSuccess)
 
     // Simulate the app lifecycle state change event
     EVENT_SUBSCRIBE(0, _T("onAppLifecycleStateChanged"), _T("org.rdk.AppManager"), message);
-    EXPECT_EQ(Core::ERROR_NONE, mJsonRpcHandler.Invoke(connection, _T("closeApp"), requestClose, mJsonRpcResponse));
     Core::Event onAppLifecycleStateChanged(false, true);
     EXPECT_CALL(*mServiceMock, Submit(::testing::_, ::testing::_))
         .Times(1)
@@ -1700,16 +1707,24 @@ TEST_F(AppManagerTest, CloseAppUsingJSONRpcSuccess)
                 onAppLifecycleStateChanged.SetEvent();
                 return Core::ERROR_NONE;
             }));
-    
     ASSERT_NE(mLifecycleManagerStateNotification_cb, nullptr)
-    << "LifecycleManagerState notification callback is not registered";
-    mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
-        APPMANAGER_APP_ID,
+        << "LifecycleManagerState notification callback is not registered";
+    EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(
         APPMANAGER_APP_INSTANCE,
-        Exchange::ILifecycleManager::LifecycleState::ACTIVE,  // Old state
-        Exchange::ILifecycleManager::LifecycleState::PAUSED,     // New state
-        ""
-    );
+        Exchange::ILifecycleManager::LifecycleState::PAUSED,
+        APPMANAGER_APP_INTENT))
+        .WillOnce(::testing::Invoke([&](const string&,
+                                       const Exchange::ILifecycleManager::LifecycleState,
+                                       const string&) {
+            mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
+                APPMANAGER_APP_ID,
+                APPMANAGER_APP_INSTANCE,
+                Exchange::ILifecycleManager::LifecycleState::ACTIVE,
+                Exchange::ILifecycleManager::LifecycleState::PAUSED,
+                "");
+            return Core::ERROR_NONE;
+        }));
+    EXPECT_EQ(Core::ERROR_NONE, mJsonRpcHandler.Invoke(connection, _T("closeApp"), requestClose, mJsonRpcResponse));
     EXPECT_EQ(Core::ERROR_NONE, onAppLifecycleStateChanged.Lock());
     EVENT_UNSUBSCRIBE(0, _T("onAppLifecycleStateChanged"), _T("org.rdk.AppManager"), message);
 
@@ -3928,8 +3943,8 @@ TEST_F(AppManagerTest, LaunchAppLockFailureLockReturnError)
             packages = mockIterator;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillRepeatedly([&](const string& packageId, const string& version,
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillRepeatedly([&](const string& packageId,
             const Exchange::IPackageHandler::LockReason& lockReason, uint32_t& lockId,
             string& unpackedPath, std::string& configMetadata,
             Exchange::IPackageHandler::ILockIterator*& appMetadata) {
@@ -3980,8 +3995,8 @@ TEST_P(AppManagerInvalidAppPathTest, LaunchAppRejectsInvalidAppPath)
             packages = FillPackageIterator();
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillOnce([&](const string&, const string&,
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([&](const string&,
             const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
             string& unpackedPath, std::string& configMetadata,
             Exchange::IPackageHandler::ILockIterator*& appMetadata) {
@@ -3991,7 +4006,7 @@ TEST_P(AppManagerInvalidAppPathTest, LaunchAppRejectsInvalidAppPath)
             appMetadata = nullptr;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID, APPMANAGER_APP_VERSION))
+    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID))
         .WillOnce(::testing::Return(Core::ERROR_NONE));
     EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
@@ -4027,8 +4042,8 @@ TEST_F(AppManagerTest, LaunchAppAcceptsRalfPkgPathWithoutAppPath)
             packages = FillPackageIterator();
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillOnce([](const string&, const string&,
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([](const string&,
             const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
             string& unpackedPath, std::string& configMetadata,
             Exchange::IPackageHandler::ILockIterator*& appMetadata) {
@@ -4038,7 +4053,7 @@ TEST_F(AppManagerTest, LaunchAppAcceptsRalfPkgPathWithoutAppPath)
             appMetadata = nullptr;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_, ::testing::_))
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_))
         .Times(0);
     EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(APPMANAGER_APP_ID, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .WillOnce([&](const string&, const string&, const Exchange::ILifecycleManager::LifecycleState,
@@ -4104,7 +4119,7 @@ TEST_F(AppManagerTest, LaunchAppInvalidEnvKeepsLoadedAppTelemetryContext)
             loaded = true;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
     EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(::testing::_, ::testing::_, ::testing::_))
         .Times(0);
@@ -4503,8 +4518,8 @@ TEST_F(AppManagerTest, PackageUnlockEntryFoundUnlockSuccess)
         a.getPackageInfoMutable().version = APPMANAGER_APP_VERSION;
     });
 
-    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID, APPMANAGER_APP_VERSION))
-        .WillOnce([&](const string& packageId, const string& version) {
+    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID))
+        .WillOnce([&](const string& packageId) {
             return Core::ERROR_NONE;
         });
 
@@ -4551,8 +4566,8 @@ TEST_F(AppManagerTest, PackageUnlockEntryFoundUnlockFails)
         a.getPackageInfoMutable().version = APPMANAGER_APP_VERSION;
     });
 
-    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID, APPMANAGER_APP_VERSION))
-        .WillOnce([&](const string& packageId, const string& version) {
+    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID))
+        .WillOnce([&](const string& packageId) {
             return Core::ERROR_GENERAL;
         });
 
@@ -5119,8 +5134,8 @@ TEST_F(AppManagerTest, AppManagerImplRemoveAppInfoByAppIdFound)
         a.getPackageInfoMutable().version = APPMANAGER_APP_VERSION;
     });
 
-    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID, APPMANAGER_APP_VERSION))
-        .WillOnce([&](const string& packageId, const string& version) {
+    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID))
+        .WillOnce([&](const string& packageId) {
             return Core::ERROR_NONE;
         });
 
@@ -5596,7 +5611,7 @@ TEST_F(AppLaunchErrorTest, InvalidLaunchEnvPublishesLaunchErrorWithRequestContex
             loaded = true;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
     EXPECT_CALL(*mLifecycleManagerMock, SetTargetAppState(::testing::_, ::testing::_, ::testing::_))
         .Times(0);
@@ -5637,8 +5652,8 @@ TEST_F(AppLaunchErrorTest, ColdInvalidLaunchEnvPublishesLockedPackageType)
             loaded = false;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillOnce([&](const string&, const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce([&](const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
             string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
             lockId = 1;
             unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
@@ -5647,8 +5662,8 @@ TEST_F(AppLaunchErrorTest, ColdInvalidLaunchEnvPublishesLockedPackageType)
         });
     std::promise<void> unlocked;
     auto unlockedFuture = unlocked.get_future();
-    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_, ::testing::_))
-        .WillOnce([&](const string&, const string&) {
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_))
+        .WillOnce([&](const string&) {
             unlocked.set_value();
             return Core::ERROR_NONE;
         });
