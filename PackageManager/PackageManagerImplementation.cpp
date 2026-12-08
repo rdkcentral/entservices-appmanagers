@@ -498,7 +498,6 @@ namespace Plugin {
 
         CHECK_CACHE()
         if (fileLocator.empty()) {
-            recordAndPublishTelemetryData(TELEMETRY_MARKER_INSTALL_ERROR, packageId, requestTime, PackageManagerImplementation::PackageFailureErrorCode::ERROR_SIGNATURE_VERIFICATION_FAILURE);
             PackageManagerTelemetryReporting::getInstance().publishAppPackageInstallErrorTelemetry(
                 packageId, string(), "SIGNATURE_INVALID");
             LOGERR("fileLocator is empty '%s'", packageId.c_str());
@@ -533,11 +532,8 @@ namespace Plugin {
             LOGERR("Failed to get valid artifact metadata for packageId: %s", packageId.c_str());
             const bool idMismatch = (metadataResult == packagemanager::SUCCESS) && !version.empty() && (attemptedPackageId != packageId);
             failReason = idMismatch ? FailReason::PACKAGE_MISMATCH_FAILURE : FailReason::INVALID_METADATA_FAILURE;
-            packageFailureErrorCode = idMismatch
-                ? PackageManagerImplementation::PackageFailureErrorCode::ERROR_PACKAGE_MISMATCH_FAILURE
-                : PackageManagerImplementation::PackageFailureErrorCode::ERROR_INVALID_METADATA_FAILURE;
-            recordAndPublishTelemetryData(TELEMETRY_MARKER_INSTALL_ERROR,
-                packageId, requestTime, packageFailureErrorCode);
+            PackageManagerTelemetryReporting::getInstance().publishAppPackageInstallErrorTelemetry(
+                packageId, version, idMismatch ? "VERSION_MISMATCH" : "METADATA_INVALID");
             State failure;
             failure.installState = InstallState::INSTALL_FAILURE;
             failure.failReason = failReason;
