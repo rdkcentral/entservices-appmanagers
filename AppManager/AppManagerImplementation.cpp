@@ -22,7 +22,6 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
-#include <utility>
 #include <sys/stat.h>
 #ifdef APP_MANAGER_RESOURCE_MONITOR
 #include <sys/statvfs.h>
@@ -686,34 +685,33 @@ void AppManagerImplementation::Dispatch(EventNames event, const JsonObject param
                 const string storedAppInstanceId = AppInfoManager::getInstance().getAppInstanceId(appId);
                 if (storedAppInstanceId == appInstanceId)
                 {
-                    Core::hresult unlockStatus = Core::ERROR_NONE;
                     mAdminLock.Lock();
+                    std::unique_lock<std::mutex> cleanupLock(mUnloadCleanupLock);
+                    auto& cleanup = mUnloadCleanupStates[appId];
+                    Core::hresult unlockStatus = Core::ERROR_NONE;
+                    if (!cleanup.instanceLockReleased)
                     {
-                        std::lock_guard<std::mutex> cleanupLock(mUnloadCleanupLock);
-                        auto& cleanup = mUnloadCleanupStates[appId];
-                        if (!cleanup.instanceLockReleased)
-                        {
-                            unlockStatus = packageUnLock(appId);
-                            cleanup.instanceLockReleased = (Core::ERROR_NONE == unlockStatus);
+                        unlockStatus = packageUnLock(appId);
+                        cleanup.instanceLockReleased = (Core::ERROR_NONE == unlockStatus);
 
-                            LOGINFO("Package unlock triggered for old instance appId=%s appInstanceId=%s status=%d",
-                                appId.c_str(), appInstanceId.c_str(), unlockStatus);
-                        }
-
-                        if (!cleanup.unloadedNotified)
-                        {
-                            cleanup.unloadedNotified = true;
-                            for (auto& notification : mAppManagerNotification)
-                            {
-                                notification->OnAppUnloaded(appId, appInstanceId);
-                            }
-                        }
-                        if (Core::ERROR_NONE == unlockStatus)
-                        {
-                            removeAppInfoByAppId(appId);
-                            mUnloadCleanupStates.erase(appId);
-                        }
+                        LOGINFO("Package unlock triggered for old instance appId=%s appInstanceId=%s status=%d",
+                            appId.c_str(), appInstanceId.c_str(), unlockStatus);
                     }
+
+                   if (!cleanup.unloadedNotified)
+                   {
+                       cleanup.unloadedNotified = true;
+                       for (auto& notification : mAppManagerNotification)
+                       {
+                           notification->OnAppUnloaded(appId, appInstanceId);
+                       }
+                   }
+                   if (Core::ERROR_NONE == unlockStatus)
+                   {
+                       removeAppInfoByAppId(appId);
+                       mUnloadCleanupStates.erase(appId);
+                   }
+                   cleanupLock.unlock();
                    mAdminLock.Unlock();
 
                    if (Core::ERROR_NONE != unlockStatus)
@@ -1549,7 +1547,7 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
                             {
                                 LOGWARN("Installed version of appId %s changed before lock (queued '%s', locked '%s')", appId.c_str(), packageData.version.c_str(), lockedVersion.c_str());
                             }
-                            packageData.version = std::move(lockedVersion);
+                            packageData.version = lockedVersion;
                         }
                         else
                         {
