@@ -39,6 +39,7 @@ PackageManagerImplementation
 - **HttpClient**: libcurl-based HTTP download client with pause/resume and rate-limit support
 - **PackageManagerTelemetryReporting**: Optional telemetry instrumentation
 - **Lock State Machine**: Reference-counted lock per `packageId` (single tracked version per package)
+- Installing an upgrade does not change the running version's locks or block installation. Public `Lock()` returns `ERROR_INPROGRESS` while a different version still has lock references; after those references are released, relaunch locks the currently installed version.
 
 ## External Interfaces
 

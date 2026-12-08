@@ -192,9 +192,21 @@ uint32_t Test_PM_Impl_UnlockReleasesUpgradedAwayVersionFirst()
         "Install() remains allowed while the original version is locked");
     L0Test::ExpectEqU32(tr,
         fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
-            lockId, path, config, dependencies), ERROR_NONE, "Lock() the newly installed version, as in develop");
+            lockId, path, config, dependencies), WPEFramework::Core::ERROR_INPROGRESS,
+        "Lock() cannot acquire the upgrade while the original version is locked");
     if (dependencies != nullptr) {
         dependencies->Release();
+        dependencies = nullptr;
+    }
+    L0Test::ExpectEqU32(tr, fx.impl->Install("YouTube", nullptr, "/tmp/youtube_300.pkg", reason), ERROR_NONE,
+        "A third version can be installed while the original version is locked");
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), WPEFramework::Core::ERROR_INPROGRESS,
+        "A third version cannot create a second stale locked version");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+        dependencies = nullptr;
     }
 
     L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "First Unlock() releases a locked version");
@@ -203,8 +215,17 @@ uint32_t Test_PM_Impl_UnlockReleasesUpgradedAwayVersionFirst()
     L0Test::ExpectTrue(tr, calls.size() == 1 && stale != calls.end() && stale->second == 1,
         "The upgraded-away version is released before the installed one");
 
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), ERROR_NONE,
+        "Relaunch locks the current installation after the original version is released");
+    L0Test::ExpectEqStr(tr, path, "/tmp/package-locks/YouTube/300.0.0",
+        "Relaunch selects the most recently installed version");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+    }
     L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "Second Unlock() releases the installed version");
-    const auto current = calls.find({"YouTube", "200.0.0"});
+    const auto current = calls.find({"YouTube", "300.0.0"});
     L0Test::ExpectTrue(tr, current != calls.end() && current->second == 1,
         "The installed version's backend lock is then released");
     return tr.failures;
@@ -232,7 +253,8 @@ uint32_t Test_PM_Impl_UnlockReleasesStaleLockAfterFailedReinstall()
         "Install() the upgrade while the original version is locked");
     L0Test::ExpectEqU32(tr,
         fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
-            lockId, path, config, dependencies), ERROR_NONE, "Lock() the newly installed version");
+            lockId, path, config, dependencies), WPEFramework::Core::ERROR_INPROGRESS,
+        "The newly installed version cannot be locked until the original version is released");
     if (dependencies != nullptr) {
         dependencies->Release();
     }

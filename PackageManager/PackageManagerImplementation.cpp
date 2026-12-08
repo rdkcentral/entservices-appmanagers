@@ -71,7 +71,7 @@ namespace Plugin {
 
     RDKAM_DEFINE_TELEMETRY_CLIENT(WPEFramework::Plugin::PackageManagerTelemetryReporting, "packageManagerBootstrapTime")
 
-    SERVICE_REGISTRATION(PackageManagerImplementation, 1, 0);
+    SERVICE_REGISTRATION(PackageManagerImplementation, 2, 0);
 
     #define CHECK_CACHE() { if ((!cacheInitialized) || (packageImpl.get() == nullptr)) { \
         LOGTRACE("Cache is not initialized!"); \
@@ -882,6 +882,14 @@ namespace Plugin {
         packagemanager::ConfigMetaData config;      // XXX: cleanup
         packagemanager::NameValues locks;
         const string installedVersion = GetInstalledVersion(packageId);
+        for (auto it = mState.lower_bound({packageId, string()});
+             it != mState.end() && it->first.first == packageId; ++it) {
+            if (it->second.mLockCount > 0 && it->first.second != installedVersion) {
+                LOGWARN("Cannot lock package %s:%s while version %s is still locked",
+                    packageId.c_str(), installedVersion.c_str(), it->first.second.c_str());
+                return Core::ERROR_INPROGRESS;
+            }
+        }
         result = LockPackage(packageId, installedVersion, lockReason, lockId, unpackedPath, config, locks);
         if (result == packagemanager::SUCCESS) {
             // Lock Runtime

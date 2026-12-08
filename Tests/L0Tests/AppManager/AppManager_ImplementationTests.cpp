@@ -4037,7 +4037,6 @@ uint32_t Test_AM_PackageLockNoStorageEmptyUnpackedPath()
 
     auto* handler = new L0Test::MockPackageHandler();
     handler->lockHandler = [](const std::string&,
-        const std::string&,
         const WPEFramework::Exchange::IPackageHandler::LockReason&,
         uint32_t& lockId,
         std::string& /*unpackedPath*/,
