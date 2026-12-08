@@ -381,14 +381,6 @@ namespace WPEFramework
                Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
 	       mPendingRelaunches.erase(suspendedAppInstanceId);
 
-               const Core::hresult releaseStatus = appManagerImplInstance->releaseDeferredReplacementLock(appId, requestedVersion);
-
-               if (Core::ERROR_NONE != releaseStatus)
-               {
-                   LOGERR("Failed to release deferred replacement lock after LifecycleManager unavailable for appId=%s requestedVersion=%s status=%d",
-                   appId.c_str(), requestedVersion.c_str(), releaseStatus);
-               }
-
                appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_INTERNAL);
 
                return Core::ERROR_GENERAL;
@@ -404,14 +396,6 @@ namespace WPEFramework
                     appId.c_str(), status, success, errorReason.c_str());
                 Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
                 mPendingRelaunches.erase(suspendedAppInstanceId);
-		const Core::hresult releaseStatus = appManagerImplInstance->releaseDeferredReplacementLock(
-                appId, requestedVersion);
-
-               if (Core::ERROR_NONE != releaseStatus)
-               {
-                  LOGERR("Failed to release deferred replacement lock after KillApp failure for appId=%s requestedVersion=%s status=%d",
-                  appId.c_str(), requestedVersion.c_str(), releaseStatus);
-               }
                appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_KILL_APP);
                if (Core::ERROR_NONE == status)
                {
@@ -420,8 +404,8 @@ namespace WPEFramework
             }
             else
             {
-                LOGINFO("Kill succeeded for appId=%s suspendedAppInstanceId=%s, waiting for UNLOADED event to process pending relaunch",
-                    appId.c_str(), suspendedAppInstanceId.c_str());
+                LOGINFO("Kill succeeded for appId=%s suspendedAppInstanceId=%s, waiting for UNLOADED event before locking version %s",
+                    appId.c_str(), suspendedAppInstanceId.c_str(), requestedVersion.c_str());
                 status = Core::ERROR_NONE;
             }
 
@@ -453,40 +437,23 @@ namespace WPEFramework
             }
             LOGINFO("Relaunching appId=%s after old-instance cleanup for suspendedAppInstanceId=%s",
             pendingRelaunch.appId.c_str(),suspendedAppInstanceId.c_str());
-            mAdminLock.Lock();
-            AppInfoManager::getInstance().upsert(pendingRelaunch.appId, [&](AppInfo& a) {
-                a.setPackageInfo(pendingRelaunch.packageInfo);
-                a.setRequestedLaunchVersion(pendingRelaunch.requestedVersion);
-                a.setLaunchTelemetryContext(pendingRelaunch.initialState, pendingRelaunch.intent,
-                    pendingRelaunch.requestedVersion);
-                a.setCurrentActionTime(pendingRelaunch.launchStartTime);
-            });
-            std::string runtimeConfigPayload = pendingRelaunch.runtimeConfigPayload;
-            Core::hresult status = launchRequestedPackage(pendingRelaunch.appId, pendingRelaunch.intent,
-                pendingRelaunch.launchArgs, runtimeConfigPayload);
-            mAdminLock.Unlock();
-
-            if (Core::ERROR_NONE != status)
+            AppManagerImplementation* appManagerImplInstance = AppManagerImplementation::getInstance();
+            if (nullptr == appManagerImplInstance)
             {
-                LOGERR("Failed to relaunch appId=%s after unload confirmation status=%d", pendingRelaunch.appId.c_str(), status);
-                AppManagerImplementation* appManagerImplInstance = AppManagerImplementation::getInstance();
-                if (nullptr != appManagerImplInstance)
-                {
-                   const Core::hresult releaseStatus = appManagerImplInstance->releaseDeferredReplacementLock(
-                    pendingRelaunch.appId, pendingRelaunch.requestedVersion);
-
-                   if (Core::ERROR_NONE != releaseStatus)
-                   {
-                      LOGERR("Failed to release deferred replacement lock after relaunch failure for appId=%s requestedVersion=%s status=%d",
-                      pendingRelaunch.appId.c_str(), pendingRelaunch.requestedVersion.c_str(), releaseStatus);
-                   }
-                }
-                else
-                {
-                   LOGERR("Cannot release deferred replacement lock because AppManagerImplementation instance is null for appId=%s requestedVersion=%s",
-                   pendingRelaunch.appId.c_str(), pendingRelaunch.requestedVersion.c_str());
-                }
+                LOGERR("Cannot relaunch appId=%s because AppManagerImplementation instance is null",
+                    pendingRelaunch.appId.c_str());
+                AppManagerTelemetryReporting::getInstance().reportTelemetryErrorData(
+                    pendingRelaunch.appId, AppManagerImplementation::APP_ACTION_LAUNCH,
+                    AppManagerImplementation::ERROR_INTERNAL);
+                return;
             }
+            AppInfo launchContext;
+            launchContext.setPackageInfo(pendingRelaunch.packageInfo);
+            launchContext.setRequestedLaunchVersion(pendingRelaunch.requestedVersion);
+            launchContext.setLaunchTelemetryContext(pendingRelaunch.initialState, pendingRelaunch.intent,
+                pendingRelaunch.requestedVersion);
+            appManagerImplInstance->relaunchAfterCleanup(pendingRelaunch.appId, pendingRelaunch.intent,
+                pendingRelaunch.launchArgs, launchContext, pendingRelaunch.launchStartTime);
         }
 
 
@@ -585,18 +552,7 @@ namespace WPEFramework
                                 {
                                     LOGWARN("Pending relaunch already queued for appId=%s ""suspendedAppInstanceId=%s; ignoring duplicate request",
 				             appId.c_str(),suspendedAppInstanceId.c_str());
-                                    const Core::hresult releaseStatus = appManagerImplInstance->releaseDeferredReplacementLock(appId, requestedVersion);
-                                    if (Core::ERROR_NONE != releaseStatus)
-                                    {
-                                        LOGERR("Failed to release duplicate replacement lock for appId=%s requestedVersion=%s status=%d",
-                                        appId.c_str(), requestedVersion.c_str(), releaseStatus);
-
-                                        status = releaseStatus;
-                                    }
-                                    else
-                                    {
-                                       status = Core::ERROR_NONE;
-                                    }
+                                    status = Core::ERROR_NONE;
                                 }
                                 else
                                 {
@@ -605,7 +561,6 @@ namespace WPEFramework
                                    pendingRelaunch.intent = intent;
                                    pendingRelaunch.launchArgs = launchArgs;
                                    pendingRelaunch.requestedVersion = requestedVersion;
-                                   pendingRelaunch.runtimeConfigPayload = runtimeConfigPayload;
                                    pendingRelaunch.packageInfo = appInfoSnap.getPackageInfo();
                                    pendingRelaunch.initialState = appInfoSnap.getLaunchInitialState();
                                    pendingRelaunch.launchStartTime = appInfoSnap.getCurrentActionTime();

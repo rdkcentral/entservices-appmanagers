@@ -2112,7 +2112,7 @@ uint32_t Test_AM_PackageUnlockFails()
     return tr.failures;
 }
 
-uint32_t Test_AM_ReplacementRollbackDefersUntilUnload()
+uint32_t Test_AM_ReplacementKillFailurePreservesRunningLock()
 {
     AppManagerTestFixture fixture(true, true);
     auto* handler = static_cast<L0Test::MockPackageHandler*>(fixture.impl->mPackageManagerHandlerObject);
@@ -2141,12 +2141,8 @@ uint32_t Test_AM_ReplacementRollbackDefersUntilUnload()
     L0Test::ExpectTrue(fixture.tr,
         WPEFramework::Plugin::AppInfoManager::getInstance().getAppInstanceId(appId) == "old-instance",
         "The old instance remains tracked after KillApp failure");
-    const auto deferred = fixture.impl->mDeferredReplacementUnlocks.find(appId);
-    L0Test::ExpectTrue(fixture.tr,
-        deferred != fixture.impl->mDeferredReplacementUnlocks.end() && deferred->second == 1U,
-        "KillApp failure queues the replacement release instead of unlocking the old version");
-    L0Test::ExpectEqU32(fixture.tr, fixture.impl->releaseDeferredReplacementLock(appId, "2.0.0"),
-        WPEFramework::Core::ERROR_NONE, "Duplicate replacement rollback is deferred");
+    L0Test::ExpectEqU32(fixture.tr, handler->lockCount.load(), 0U,
+        "KillApp failure does not acquire a replacement lock");
     L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), 0U,
         "Rollback does not unlock the running instance");
 
@@ -2155,65 +2151,127 @@ uint32_t Test_AM_ReplacementRollbackDefersUntilUnload()
     params["appInstanceId"] = std::string("old-instance");
     fixture.impl->Dispatch(WPEFramework::Plugin::AppManagerImplementation::APP_EVENT_UNLOADED, params);
 
-    L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), 3U,
-        "Unload releases the old lock followed by both deferred replacement locks");
-    L0Test::ExpectTrue(fixture.tr, fixture.impl->mDeferredReplacementUnlocks.empty(),
-        "Successful cleanup clears deferred unlocks");
+    L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), 1U,
+        "Unload releases only the original lock");
     return fixture.tr.failures;
 }
 
-uint32_t Test_AM_ReplacementRollbackAfterUnloadAndUnlockFailure()
+uint32_t Test_AM_ReplacementLocksAfterUnloadCleanup()
 {
     uint32_t failures = 0;
-    for (const uint32_t failedUnlock : {2U, 3U})
+    for (const bool spawnFails : {false, true})
     {
+        std::atomic<bool> oldLoaded{true};
+        std::atomic<bool> oldReleased{false};
+        std::atomic<bool> spawnedNewVersion{false};
+        std::atomic<bool> replacementReleased{false};
+        std::atomic<uint32_t> kills{0};
         AppManagerTestFixture fixture(true, true);
         auto* handler = static_cast<L0Test::MockPackageHandler*>(fixture.impl->mPackageManagerHandlerObject);
         auto* connector = fixture.impl->mLifecycleInterfaceConnector;
+        auto* lifecycle = static_cast<L0Test::MockLifecycleManager*>(connector->mLifecycleManagerRemoteObject);
         const std::string appId = "app.replacement.failure";
-        WPEFramework::Plugin::AppInfoManager::getInstance().setPackageInfoVersion(appId, "1.0.0");
-
-        L0Test::ExpectEqU32(fixture.tr, fixture.impl->releaseDeferredReplacementLock(appId, "2.0.0"),
-            WPEFramework::Core::ERROR_NONE, "Relaunch failure releases the replacement immediately after old-version cleanup");
-        L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), 1U,
-            "Replacement unlock is immediate when the old instance has been removed");
-
-        WPEFramework::Plugin::AppInfoManager::getInstance().setAppInstanceId(appId, "old-instance");
-        fixture.impl->releaseDeferredReplacementLock(appId, "2.0.0");
-        WPEFramework::Plugin::LifecycleInterfaceConnector::PendingRelaunchRequest relaunch;
-        relaunch.appId = appId;
-        relaunch.requestedVersion = "2.0.0";
-        relaunch.packageInfo.version = "2.0.0";
-        relaunch.runtimeConfigPayload = "{}";
-        connector->mPendingRelaunches["old-instance"] = relaunch;
-        handler->unlockHandler = [handler, failedUnlock](const std::string&) {
-            return handler->unlockCount.load() == failedUnlock
-                ? WPEFramework::Core::ERROR_GENERAL : WPEFramework::Core::ERROR_NONE;
+        lifecycle->isAppLoadedHandler = [&oldLoaded](const std::string&, bool& loaded) {
+            loaded = oldLoaded.load();
+            return WPEFramework::Core::ERROR_NONE;
         };
+        lifecycle->killAppHandler = [&kills](const std::string&, std::string&, bool& success) {
+            ++kills;
+            success = true;
+            return WPEFramework::Core::ERROR_NONE;
+        };
+        handler->lockHandler = [&oldReleased](const std::string&,
+            const WPEFramework::Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
+            std::string& path, std::string& config,
+            WPEFramework::Exchange::IPackageHandler::ILockIterator*& dependencies) {
+            if (!oldReleased.load()) {
+                return WPEFramework::Core::ERROR_INPROGRESS;
+            }
+            lockId = 1;
+            path = "/tmp/replacement-B";
+            config = R"({"appPath":"/tmp/replacement-B","packageVersion":"2.0.0","envVariables":["VERSION=B"]})";
+            dependencies = nullptr;
+            return WPEFramework::Core::ERROR_NONE;
+        };
+        handler->unlockHandler = [handler, &oldReleased, &replacementReleased](const std::string&) {
+            if (handler->unlockCount.load() == 1U) {
+                return WPEFramework::Core::ERROR_GENERAL;
+            }
+            if (!oldReleased.exchange(true)) {
+                return WPEFramework::Core::ERROR_NONE;
+            }
+            replacementReleased.store(true);
+            return WPEFramework::Core::ERROR_NONE;
+        };
+        lifecycle->spawnAppHandler = [&spawnedNewVersion, spawnFails](
+            const std::string&, const std::string&,
+            const WPEFramework::Exchange::ILifecycleManager::LifecycleState,
+            const std::string& payload, const std::string&,
+            std::string& instance, std::string&, bool& success) {
+            JsonObject config;
+            const bool valid = config.FromString(payload);
+            spawnedNewVersion.store(valid &&
+                config["appPath"].String() == "/tmp/replacement-B" &&
+                config["packageVersion"].String() == "2.0.0");
+            instance = "instance-1";
+            success = !spawnFails;
+            return spawnFails ? WPEFramework::Core::ERROR_GENERAL : WPEFramework::Core::ERROR_NONE;
+        };
+
+        WPEFramework::Plugin::AppInfo running;
+        running.setAppInstanceId("old-instance");
+        running.setAppNewState(WPEFramework::Exchange::IAppManager::APP_STATE_SUSPENDED);
+        WPEFramework::Plugin::AppManagerTypes::PackageInfo oldPackage;
+        oldPackage.version = "1.0.0";
+        oldPackage.configMetadata = R"({"appPath":"/tmp/running-A"})";
+        running.setPackageInfo(oldPackage);
+        running.setRequestedLaunchVersion("2.0.0");
+        WPEFramework::Plugin::AppInfoManager::getInstance().upsert(appId,
+            [&](WPEFramework::Plugin::AppInfo& app) { app = running; });
+        WPEFramework::Plugin::AppManagerTypes::PackageInfo packageData;
+        packageData.version = "2.0.0";
+        bool acquired = true;
+        L0Test::ExpectEqU32(fixture.tr,
+            fixture.impl->packageLock(appId, packageData,
+                WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH, &acquired),
+            WPEFramework::Core::ERROR_NONE, "Replacement preparation succeeds without locking B");
+        L0Test::ExpectTrue(fixture.tr, !acquired && handler->lockCount.load() == 0U,
+            "The original lock stays unchanged while preparing replacement");
+        L0Test::ExpectEqStr(fixture.tr,
+            WPEFramework::Plugin::AppInfoManager::getInstance().getPackageInfoVersion(appId), "1.0.0",
+            "Preparing replacement preserves the running package metadata");
+        L0Test::ExpectEqU32(fixture.tr,
+            connector->launch(appId, "replacement-intent", "{}", packageData.configMetadata),
+            WPEFramework::Core::ERROR_NONE, "Suspended replacement reaches KillApp");
+        L0Test::ExpectEqU32(fixture.tr, kills.load(), 1U, "The old instance is killed");
+        L0Test::ExpectEqU32(fixture.tr, handler->lockCount.load(), 0U,
+            "No replacement reference is acquired before unload");
+        L0Test::ExpectEqU32(fixture.tr,
+            connector->launch(appId, "duplicate-intent", "{}", packageData.configMetadata),
+            WPEFramework::Core::ERROR_NONE, "Duplicate replacement requests reuse the pending relaunch");
+        L0Test::ExpectTrue(fixture.tr, kills.load() == 1U && handler->unlockCount.load() == 0U,
+            "A duplicate request neither kills again nor unlocks the original version");
+
         auto* notification = new RefNotification();
         fixture.impl->Register(notification);
         WPEFramework::Core::JSON::VariantContainer params;
         params["appId"] = appId;
         params["appInstanceId"] = std::string("old-instance");
+        oldLoaded.store(false);
         fixture.impl->Dispatch(WPEFramework::Plugin::AppManagerImplementation::APP_EVENT_UNLOADED, params);
 
-        L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), failedUnlock,
-            "Cleanup stops at the failed old-instance or deferred unlock");
+        L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), 1U,
+            "Cleanup reports the failed old-instance unlock");
         L0Test::ExpectTrue(fixture.tr,
             WPEFramework::Plugin::AppInfoManager::getInstance().getAppInstanceId(appId) == "old-instance",
             "Failed cleanup retains the old instance so another unload can retry");
-        const auto deferred = fixture.impl->mDeferredReplacementUnlocks.find(appId);
-        L0Test::ExpectTrue(fixture.tr,
-            deferred != fixture.impl->mDeferredReplacementUnlocks.end() && deferred->second == 1U,
-            "Failed cleanup retains the deferred replacement release");
+        L0Test::ExpectEqU32(fixture.tr, handler->lockCount.load(), 0U,
+            "Failed old-instance cleanup cannot acquire the replacement lock");
         L0Test::ExpectTrue(fixture.tr, connector->mPendingRelaunches.count("old-instance") == 1U,
             "Failed cleanup retains the pending relaunch");
         L0Test::ExpectEqU32(fixture.tr, notification->unloaded, 1U,
             "Unload is notified even when package cleanup fails");
 
-        WPEFramework::Plugin::AppManagerTypes::PackageInfo packageData;
-        packageData.version = "2.0.0";
-        bool acquired = true;
         const uint32_t lockCount = handler->lockCount.load();
         L0Test::ExpectEqU32(fixture.tr,
             fixture.impl->packageLock(appId, packageData, WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH, &acquired),
@@ -2222,16 +2280,24 @@ uint32_t Test_AM_ReplacementRollbackAfterUnloadAndUnlockFailure()
             "Pending cleanup prevents another package reference from being acquired");
 
         fixture.impl->Dispatch(WPEFramework::Plugin::AppManagerImplementation::APP_EVENT_UNLOADED, params);
-        L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), 4U,
-            "Retry releases only the remaining references, without repeating a successful old-instance unlock");
-        L0Test::ExpectTrue(fixture.tr,
-            fixture.impl->mDeferredReplacementUnlocks.empty() && fixture.impl->mUnloadCleanupStates.empty(),
-            "Successful retry clears deferred releases and cleanup progress");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (spawnFails ? replacementReleased.load() :
+                WPEFramework::Plugin::AppInfoManager::getInstance().getAppInstanceId(appId) == "instance-1") {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), spawnFails ? 3U : 2U,
+            "Cleanup releases A; a failed replacement spawn releases only B's newly acquired reference");
+        L0Test::ExpectTrue(fixture.tr, fixture.impl->mUnloadCleanupStates.empty(),
+            "Successful retry clears cleanup progress");
         L0Test::ExpectTrue(fixture.tr, connector->mPendingRelaunches.empty(),
             "Successful cleanup resumes the pending relaunch");
-        L0Test::ExpectTrue(fixture.tr,
-            WPEFramework::Plugin::AppInfoManager::getInstance().getAppInstanceId(appId) == "instance-1",
-            "The replacement is launched after cleanup succeeds");
+        L0Test::ExpectEqU32(fixture.tr, handler->lockCount.load(), 1U,
+            "The replacement lock is acquired exactly once after cleanup");
+        L0Test::ExpectTrue(fixture.tr, spawnedNewVersion.load(),
+            "The replacement uses B's freshly locked runtime configuration");
         L0Test::ExpectEqU32(fixture.tr, notification->unloaded, 1U,
             "Cleanup retry does not duplicate the unloaded notification");
         fixture.impl->Unregister(notification);
