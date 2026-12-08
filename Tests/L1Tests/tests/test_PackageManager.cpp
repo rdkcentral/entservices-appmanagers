@@ -1140,15 +1140,15 @@ TEST_F(PackageManagerTest, getStorageInformationusingJsonRpc) {
 
     // GetStorageInformation() inspects the packages partition, which does not exist on the test host.
     NiceMock<WrapsImplMock> wrapsImplMock;
-    ON_CALL(wrapsImplMock, statvfs(::testing::_, ::testing::_))
-        .WillByDefault([](const char*, struct statvfs* buf) {
+    EXPECT_CALL(wrapsImplMock, statvfs(::testing::StrEq("/media/apps/sky/packages"), ::testing::_))
+        .WillOnce([](const char*, struct statvfs* buf) {
             memset(buf, 0, sizeof(*buf));
             buf->f_frsize = 4096;
             buf->f_bavail = 1024;
             return 0;
         });
-    ON_CALL(wrapsImplMock, nftw(::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillByDefault(::testing::Return(0));
+    EXPECT_CALL(wrapsImplMock, nftw(::testing::StrEq("/media/apps/sky/packages"), ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce(::testing::Return(0));
     Wraps::setImpl(&wrapsImplMock);
 
     // TC-26: Get Storage Details using JsonRpc
@@ -1172,15 +1172,15 @@ TEST_F(PackageManagerTest, getStorageInformationusingComRpc) {
 
     // GetStorageInformation() inspects the packages partition, which does not exist on the test host.
     NiceMock<WrapsImplMock> wrapsImplMock;
-    ON_CALL(wrapsImplMock, statvfs(::testing::_, ::testing::_))
-        .WillByDefault([](const char*, struct statvfs* buf) {
+    EXPECT_CALL(wrapsImplMock, statvfs(::testing::StrEq("/media/apps/sky/packages"), ::testing::_))
+        .WillOnce([](const char*, struct statvfs* buf) {
             memset(buf, 0, sizeof(*buf));
             buf->f_frsize = 4096;
             buf->f_bavail = 1024;
             return 0;
         });
-    ON_CALL(wrapsImplMock, nftw(::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillByDefault(::testing::Return(0));
+    EXPECT_CALL(wrapsImplMock, nftw(::testing::StrEq("/media/apps/sky/packages"), ::testing::_, ::testing::_, ::testing::_))
+        .WillOnce(::testing::Return(0));
     Wraps::setImpl(&wrapsImplMock);
 
     uint32_t quotaKB = 1024;
