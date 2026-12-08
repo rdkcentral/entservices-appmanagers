@@ -1074,7 +1074,6 @@ namespace Plugin {
         payload.SetUnsigned("groupId", config.groupId ? config.groupId : groupId);
         payload.SetUnsigned("dataImageSize", config.dataImageSize);
         payload.SetStringArray("fkpsFiles", std::vector<string>(config.fkpsFiles.begin(), config.fkpsFiles.end()));
-
         string capabilities = config.capabilities;
         // Preserve legacy runtimePackage->runtime()=="runtime/html" intent without schema changes.
         if ("html" == config.runtimeType)
