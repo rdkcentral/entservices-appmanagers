@@ -19,8 +19,14 @@ The **RuntimeManager** plugin manages application execution through OCI-complian
 
 The `RUNTIMEMANAGER_ENABLE_DIALCONFIG` CMake option (default `ON`) enables DIAL
 environment-variable generation in `DobbySpecGenerator` for DIAL-enabled
-applications. Set `-DRUNTIMEMANAGER_ENABLE_DIALCONFIG=ON` when configuring both
+applications. Set `-DRUNTIMEMANAGER_ENABLE_DIALCONFIG=ON` when configuring
 RuntimeManager and its standalone L0 tests to build and test this behavior.
+
+The `RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST` CMake option (default `OFF`)
+independently enables the XCast additional-data lookup. Set
+`-DRUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST=ON` to compile and use the XCast
+integration. DIAL configuration is enabled by default; XCast integration is
+disabled by default.
 
 ### Vendor Bind Mounts
 
