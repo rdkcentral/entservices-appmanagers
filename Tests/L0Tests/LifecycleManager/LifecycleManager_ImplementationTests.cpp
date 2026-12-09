@@ -174,11 +174,16 @@ private:
 class RespawnTrackingLifecycleManagerImpl : public LifecycleManagerImplementation {
 public:
     int killCallCount = 0;
+    int setTargetStateCallCount = 0;
     int spawnCallCount = 0;
     std::string killedAppInstanceId;
+    std::string pausedAppInstanceId;
+    std::string pausedLaunchIntent;
     std::string spawnedAppId;
     std::string spawnedRuntimeConfigPayload;
     Exchange::ILifecycleManager::LifecycleState spawnedTargetState =
+        Exchange::ILifecycleManager::LifecycleState::UNLOADED;
+    Exchange::ILifecycleManager::LifecycleState requestedTargetState =
         Exchange::ILifecycleManager::LifecycleState::UNLOADED;
 
     uint32_t AddRef() const override { return Core::ERROR_NONE; }
@@ -190,6 +195,18 @@ public:
         killedAppInstanceId = appInstanceId;
         errorReason.clear();
         success = true;
+        return Core::ERROR_NONE;
+    }
+
+    Core::hresult SetTargetAppState(
+        const std::string& appInstanceId,
+        const Exchange::ILifecycleManager::LifecycleState targetLifecycleState,
+        const std::string& launchIntent) override
+    {
+        ++setTargetStateCallCount;
+        pausedAppInstanceId = appInstanceId;
+        requestedTargetState = targetLifecycleState;
+        pausedLaunchIntent = launchIntent;
         return Core::ERROR_NONE;
     }
 
@@ -1345,6 +1362,52 @@ uint32_t Test_Impl_CloseAppKillAndRunDefersRespawnUntilUnloaded()
         static_cast<uint32_t>(LifecycleManagerImplementationTest::getPendingRespawnCount(impl)),
         0u,
         "pending respawn is cleared after unload confirmation");
+
+    return tr.failures;
+}
+
+uint32_t Test_Impl_CloseAppSuspendModeRequestsPausedState()
+{
+    L0Test::TestResult tr;
+
+    RespawnTrackingLifecycleManagerImpl impl;
+
+    auto ctx = std::make_shared<WPEFramework::Plugin::ApplicationContext>("com.test.suspend-mode");
+    std::string inst = "inst-suspend-mode-001";
+    const std::string appId = "com.test.suspend-mode";
+    const std::string launchIntent = "intent://suspend-mode";
+    ctx->setAppInstanceId(inst);
+    ctx->setMostRecentIntent(launchIntent);
+    ctx->setApplicationLaunchParams(
+        appId,
+        launchIntent,
+        "",
+        WPEFramework::Exchange::ILifecycleManager::LifecycleState::ACTIVE,
+        R"({"capabilities":"dial-app, suspend-mode"})");
+    LifecycleManagerImplementationTest::getLoadedApps(impl).push_back(ctx);
+
+    const WPEFramework::Core::hresult result = impl.CloseApp(
+        appId,
+        WPEFramework::Exchange::ILifecycleManagerState::AppCloseReason::KILL_AND_RUN);
+
+    L0Test::ExpectEqU32(tr, result, WPEFramework::Core::ERROR_NONE,
+        "CloseApp succeeds for suspend-mode apps");
+    L0Test::ExpectEqU32(tr, static_cast<uint32_t>(impl.setTargetStateCallCount), 1u,
+        "CloseApp requests a lifecycle state transition for suspend-mode apps");
+    L0Test::ExpectTrue(tr, impl.pausedAppInstanceId == inst,
+        "PAUSED state is requested for the current app instance");
+    L0Test::ExpectEqU32(tr,
+        static_cast<uint32_t>(impl.requestedTargetState),
+        static_cast<uint32_t>(WPEFramework::Exchange::ILifecycleManager::LifecycleState::PAUSED),
+        "suspend-mode apps follow the same PAUSED close path");
+    L0Test::ExpectTrue(tr, impl.pausedLaunchIntent == launchIntent,
+        "PAUSED transition preserves the app intent");
+    L0Test::ExpectEqU32(tr, static_cast<uint32_t>(impl.killCallCount), 0u,
+        "suspend-mode apps are not killed");
+    L0Test::ExpectEqU32(tr,
+        static_cast<uint32_t>(LifecycleManagerImplementationTest::getPendingRespawnCount(impl)),
+        0u,
+        "suspend-mode apps do not queue a respawn");
 
     return tr.failures;
 }

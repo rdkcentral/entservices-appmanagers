@@ -23,6 +23,9 @@
 #include <interfaces/json/JsonData_LifecycleManagerState.h>
 #include <interfaces/json/JLifecycleManagerState.h>
 #include <semaphore.h>
+#include <algorithm>
+#include <cctype>
+#include <sstream>
 #include "LifecycleManagerTelemetryReporting.h"
 #include "UtilsAppManagerTelemetry.h"
 #include "RuntimeConfigPayload.h"
@@ -31,6 +34,55 @@ namespace WPEFramework
 {
     namespace Plugin
     {
+        namespace
+        {
+            bool hasRuntimeCapability(const std::string& capabilities, const std::string& expectedCapability)
+            {
+                std::istringstream stream(capabilities);
+                std::string token;
+                while (std::getline(stream, token, ','))
+                {
+                    const size_t parameterStart = token.find('=');
+                    if (parameterStart != std::string::npos)
+                    {
+                        token.erase(parameterStart);
+                    }
+
+                    const auto notSpace = [](unsigned char ch) { return !std::isspace(ch); };
+                    token.erase(token.begin(), std::find_if(token.begin(), token.end(), notSpace));
+                    token.erase(std::find_if(token.rbegin(), token.rend(), notSpace).base(), token.end());
+                    std::transform(token.begin(), token.end(), token.begin(),
+                        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                    if (expectedCapability == token)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            bool hasSuspendModeCapability(const std::string& runtimeConfigPayload)
+            {
+                Utils::RuntimeConfigPayload payload;
+                std::string error;
+                if (!payload.Parse(runtimeConfigPayload, error))
+                {
+                    LOGWARN("Unable to parse runtime configuration while checking suspend-mode: %s", error.c_str());
+                    return false;
+                }
+
+                std::string capabilities;
+                bool present = false;
+                if (!payload.GetString("capabilities", capabilities, present, error))
+                {
+                    LOGWARN("Unable to read runtime capabilities while checking suspend-mode: %s", error.c_str());
+                    return false;
+                }
+
+                return present && hasRuntimeCapability(capabilities, "suspend-mode");
+            }
+        }
+
         RDKAM_DEFINE_TELEMETRY_CLIENT(WPEFramework::Plugin::LifecycleManagerTelemetryReporting, "lifecycleManagerBootstrapTime")
 
         SERVICE_REGISTRATION(LifecycleManagerImplementation, 1, 0);
@@ -726,6 +778,22 @@ namespace WPEFramework
 	    bool success = false;
             bool activate = false;
             string errorReason("");
+        if (true == hasSuspendModeCapability(context->getApplicationLaunchParams().mRuntimeConfigPayload))
+        {
+                LOGINFO("App %s has suspend-mode capability; requesting PAUSED state", appId.c_str());
+                status = SetTargetAppState(
+                    appInstanceId,
+                    Exchange::ILifecycleManager::LifecycleState::PAUSED,
+                    context->getMostRecentIntent());
+                mAdminLock.Lock();
+                mPendingRespawns.erase(appInstanceId);
+                mAdminLock.Unlock();
+                if (Core::ERROR_NONE != status)
+                {
+                    LOGERR("Failed to pause suspendable app appId=%s status=%d", appId.c_str(), status);
+                }
+                return status;
+        }
 	    status = KillApp(appInstanceId, errorReason, success); 
 	    if ((Core::ERROR_NONE != status) || (false == success))
 	    {
