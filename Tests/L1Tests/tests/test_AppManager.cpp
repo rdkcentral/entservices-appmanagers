@@ -1094,8 +1094,8 @@ TEST_F(AppManagerTest, LaunchAppWithLaunchArgsEnvUpsertsRuntimeConfig)
             packages = FillPackageIterator();
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillRepeatedly([&](const string&, const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId, string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillRepeatedly([&](const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId, string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
             lockId = 1;
             unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
             configMetadata = runtimeConfigPayload;
@@ -1180,14 +1180,14 @@ TEST_P(AppManagerInvalidLaunchArgsEnvTest, LaunchAppWithInvalidLaunchArgsEnvIsRe
             packages = FillPackageIterator();
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillRepeatedly([&](const string&, const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId, string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillRepeatedly([&](const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId, string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
             lockId = 1;
             unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
             configMetadata = runtimeConfigPayload;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_, ::testing::_))
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_))
         .WillRepeatedly(::testing::Return(Core::ERROR_NONE));
     EXPECT_CALL(*mLifecycleManagerMock, IsAppLoaded(::testing::_, ::testing::_))
         .WillRepeatedly([&](const std::string&, bool& loaded) {
@@ -1240,8 +1240,8 @@ TEST_F(AppManagerTest, LaunchAppWithEncodedLaunchArgsEnvUpsertsRuntimeConfig)
             packages = FillPackageIterator();
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillRepeatedly([&](const string&, const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId, string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillRepeatedly([&](const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId, string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
             lockId = 1;
             unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
             configMetadata = runtimeConfigPayload;
@@ -1323,9 +1323,9 @@ TEST_F(AppManagerTest, LaunchAppWithInvalidLaunchArgsEnvOnLoadedAppPreservesRunn
             loaded = true;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
-    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_, ::testing::_))
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_))
         .Times(0);
     EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
@@ -1381,9 +1381,9 @@ TEST_F(AppManagerTest, LaunchAppWithInvalidLaunchArgsEnvOnLoadingAppDoesNotKillA
             loaded = true;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
-    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_, ::testing::_))
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_))
         .Times(0);
     EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
@@ -1406,12 +1406,12 @@ TEST_F(AppManagerTest, LaunchAppWithInvalidLaunchArgsEnvOnLoadingAppDoesNotKillA
     releaseResources();
 }
 
-/* * Test Case for LaunchAppWithInvalidLaunchArgsEnvReleasesDeferredReplacementLock
- * Invalid launchArgs.env for a suspended app whose newer version was locked as a deferred
- * replacement releases only that deferred lock and reports APP_ERROR_INVALID_PARAM,
- * leaving the running app's state and package record intact
+/* * Test Case for LaunchAppWithInvalidLaunchArgsEnvOnSuspendedAppPreservesRunningPackageLock
+ * Invalid launchArgs.env for a suspended app is rejected with APP_ERROR_INVALID_PARAM before
+ * the replacement flow starts, so the running package lock is preserved: no Lock or Unlock
+ * is issued and the running app's state and package record stay intact
  */
-TEST_F(AppManagerTest, LaunchAppWithInvalidLaunchArgsEnvReleasesDeferredReplacementLock)
+TEST_F(AppManagerTest, LaunchAppWithInvalidLaunchArgsEnvOnSuspendedAppPreservesRunningPackageLock)
 {
     Core::hresult status = createResources();
     EXPECT_EQ(Core::ERROR_NONE, status);
@@ -1444,17 +1444,9 @@ TEST_F(AppManagerTest, LaunchAppWithInvalidLaunchArgsEnvReleasesDeferredReplacem
             loaded = true;
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(APPMANAGER_APP_ID, APPMANAGER_APP_VERSION, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillOnce([&](const string&, const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId, string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*& appMetadata) {
-            lockId = 2;
-            unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
-            configMetadata = runtimeConfigPayload;
-            appMetadata = nullptr;
-            return Core::ERROR_NONE;
-        });
-    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID, APPMANAGER_APP_VERSION))
-        .WillOnce(::testing::Return(Core::ERROR_NONE));
-    EXPECT_CALL(*mPackageManagerMock, Unlock(APPMANAGER_APP_ID, runningVersion))
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(0);
+    EXPECT_CALL(*mPackageManagerMock, Unlock(::testing::_))
         .Times(0);
     EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
@@ -1491,8 +1483,8 @@ TEST_F(AppManagerTest, LaunchAppWithIntentIgnoresLaunchArgsEnv)
             packages = FillPackageIterator();
             return Core::ERROR_NONE;
         });
-    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
-        .WillRepeatedly([&](const string&, const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId, string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
+    EXPECT_CALL(*mPackageManagerMock, Lock(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillRepeatedly([&](const string&, const Exchange::IPackageHandler::LockReason&, uint32_t& lockId, string& unpackedPath, std::string& configMetadata, Exchange::IPackageHandler::ILockIterator*&) {
             lockId = 1;
             unpackedPath = APPMANAGER_APP_UNPACKEDPATH;
             configMetadata = runtimeConfigPayload;
@@ -4597,16 +4589,21 @@ TEST_F(AppManagerTest, LaunchAppInvalidEnvKeepsLoadedAppTelemetryContext)
     EXPECT_CALL(*mLifecycleManagerMock, SpawnApp(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
         .Times(0);
 
-    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(APPMANAGER_APP_ID, "replacement-intent", R"({"env":"invalid"})"));
+    Core::Sink<NotificationHandler> notification;
+    ExpectedAppLifecycleEvent expectedEvent;
+    expectedEvent.appId = APPMANAGER_APP_ID;
+    expectedEvent.appInstanceId = APPMANAGER_APP_INSTANCE;
+    expectedEvent.newState = Exchange::IAppManager::AppLifecycleState::APP_STATE_PAUSED;
+    expectedEvent.oldState = Exchange::IAppManager::AppLifecycleState::APP_STATE_PAUSED;
+    expectedEvent.errorReason = Exchange::IAppManager::AppErrorReason::APP_ERROR_INVALID_PARAM;
+    mAppManagerImpl->Register(&notification);
+    notification.SetExpectedEvent(expectedEvent);
 
-    /* The worker records the requested version just before validating launchArgs.env. */
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(JOB_DRAIN_TIMEOUT);
-    while ((AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID) != APPMANAGER_APP_VERSION) &&
-           (std::chrono::steady_clock::now() < deadline))
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    ASSERT_EQ(APPMANAGER_APP_VERSION, AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID));
+    EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(APPMANAGER_APP_ID, "", R"({"env":"invalid"})"));
+    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged) &
+        AppManager_onAppLifecycleStateChanged);
+    mAppManagerImpl->Unregister(&notification);
+
     std::this_thread::sleep_for(std::chrono::milliseconds(DRAIN_TIMEOUT));
 
     Plugin::AppInfo running;
@@ -6090,17 +6087,22 @@ TEST_F(AppLaunchErrorTest, InvalidLaunchEnvPublishesLaunchErrorWithRequestContex
         .Times(0);
 
     ExpectLaunchError("PAUSED", "INTERACTIVE_APP",
-        Exchange::IAppManager::APP_ERROR_INVALID_PARAM, "replacement-intent");
+        Exchange::IAppManager::APP_ERROR_INVALID_PARAM, "");
+    Core::Sink<NotificationHandler> notification;
+    ExpectedAppLifecycleEvent expectedEvent;
+    expectedEvent.appId = APPMANAGER_APP_ID;
+    expectedEvent.appInstanceId = APPMANAGER_APP_INSTANCE;
+    expectedEvent.newState = Exchange::IAppManager::APP_STATE_PAUSED;
+    expectedEvent.oldState = Exchange::IAppManager::APP_STATE_PAUSED;
+    expectedEvent.errorReason = Exchange::IAppManager::APP_ERROR_INVALID_PARAM;
+    mAppManagerImpl->Register(&notification);
+    notification.SetExpectedEvent(expectedEvent);
     EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(
-        APPMANAGER_APP_ID, "replacement-intent", R"({"env":"invalid"})"));
+        APPMANAGER_APP_ID, "", R"({"env":"invalid"})"));
+    EXPECT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged) &
+        AppManager_onAppLifecycleStateChanged);
+    mAppManagerImpl->Unregister(&notification);
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(JOB_DRAIN_TIMEOUT);
-    while ((AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID) != APPMANAGER_APP_VERSION) &&
-           (std::chrono::steady_clock::now() < deadline))
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    ASSERT_EQ(APPMANAGER_APP_VERSION, AppInfoManager::getInstance().getRequestedLaunchVersion(APPMANAGER_APP_ID));
     std::this_thread::sleep_for(std::chrono::milliseconds(DRAIN_TIMEOUT));
 
     AppInfo running;
@@ -6142,9 +6144,9 @@ TEST_F(AppLaunchErrorTest, ColdInvalidLaunchEnvPublishesLockedPackageType)
         .Times(0);
 
     ExpectLaunchError("COLD", "INTERACTIVE_APP",
-        Exchange::IAppManager::APP_ERROR_INVALID_PARAM, "cold-intent");
+        Exchange::IAppManager::APP_ERROR_INVALID_PARAM, "");
     EXPECT_EQ(Core::ERROR_NONE, mAppManagerImpl->LaunchApp(
-        APPMANAGER_APP_ID, "cold-intent", R"({"env":"invalid"})"));
+        APPMANAGER_APP_ID, "", R"({"env":"invalid"})"));
 
     ASSERT_EQ(std::future_status::ready,
         unlockedFuture.wait_for(std::chrono::milliseconds(JOB_DRAIN_TIMEOUT)));

@@ -452,6 +452,7 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                                     });
                                     updateCurrentAction(appId, action);
                                     updateCurrentActionTime(appId, actualStartTime, action);
+                                    AppInfoManager::getInstance().setRequestedLaunchVersion(appId, packageData.version);
                                     mAdminLock.Lock();
                                     if (nullptr == mLifecycleInterfaceConnector)
                                     {
