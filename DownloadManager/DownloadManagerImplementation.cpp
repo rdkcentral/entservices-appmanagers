@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cerrno>
 #include <cstring>
+#include <system_error>
 #include <sys/stat.h>
 
 #include "DownloadManagerImplementation.h"
@@ -43,7 +44,7 @@ namespace Plugin {
 
     DownloadManagerImplementation::DownloadManagerImplementation()
         : mDownloadManagerNotification()
-        , mDownloaderRunFlag(true)
+        , mDownloaderRunFlag(false)
         , mDownloadId(DOWNLOADER_DOWNLOAD_ID_START)
         , mDownloadPath("")
         , mCurrentservice(nullptr)
@@ -70,26 +71,39 @@ namespace Plugin {
     Core::hresult DownloadManagerImplementation::Register(Exchange::IDownloadManager::INotification* notification)
     {
         LOGINFO("entry");
-        ASSERT(notification != nullptr);
+        if (nullptr == notification)
+        {
+            LOGERR("DM: Failed to register - notification is null!");
+            return Core::ERROR_BAD_REQUEST;
+        }
 
+        Core::hresult result = Core::ERROR_NONE;
         mAdminLock.Lock();
-        ASSERT(std::find(mDownloadManagerNotification.begin(), mDownloadManagerNotification.end(), notification) == mDownloadManagerNotification.end());
         if (std::find(mDownloadManagerNotification.begin(), mDownloadManagerNotification.end(), notification) == mDownloadManagerNotification.end())
         {
             mDownloadManagerNotification.push_back(notification);
             notification->AddRef();
         }
+        else
+        {
+            LOGERR("DM: Failed to register - notification already registered!");
+            result = Core::ERROR_GENERAL;
+        }
 
         mAdminLock.Unlock();
         LOGINFO("exit");
 
-        return Core::ERROR_NONE;
+        return result;
     }
 
     Core::hresult DownloadManagerImplementation::Unregister(Exchange::IDownloadManager::INotification* notification)
     {
         LOGINFO();
-        ASSERT(notification != nullptr);
+        if (nullptr == notification)
+        {
+            LOGERR("DM: Failed to unregister - notification is null!");
+            return Core::ERROR_BAD_REQUEST;
+        }
         Core::hresult result = Core::ERROR_NONE;
 
         /* Remove the notification from the list */
@@ -113,9 +127,14 @@ namespace Plugin {
     Core::hresult DownloadManagerImplementation::Initialize(PluginHost::IShell* service)
     {
         Core::hresult result = Core::ERROR_NONE;
-        LOGINFO("entry");
+        SYSLOG(Logging::Notification, (_T("DownloadManagerImplementation Initialize entry")));
 
-        if (service != nullptr)
+        if (nullptr != mCurrentservice || mDownloadThreadPtr)
+        {
+            LOGERR("DM: Initialization failed - already initialized!");
+            result = Core::ERROR_GENERAL;
+        }
+        else if (nullptr != service)
         {
             mCurrentservice = service;
             mCurrentservice->AddRef();
@@ -149,10 +168,27 @@ namespace Plugin {
             {
                 LOGINFO("DM: Download path ready at '%s'", mDownloadPath.c_str());
                 mDownloaderRunFlag.store(true, std::memory_order_relaxed);
-                mDownloadThreadPtr = std::unique_ptr<std::thread>(new std::thread(&DownloadManagerImplementation::downloaderRoutine, this, 1));
+                try
+                {
+                    mDownloadThreadPtr = std::unique_ptr<std::thread>(new std::thread(&DownloadManagerImplementation::downloaderRoutine, this, 1));
+                }
+                catch (const std::system_error& error)
+                {
+                    LOGERR("DM: Failed to create download thread: %s", error.what());
+                    result = Core::ERROR_GENERAL;
+                }
             }
 
-            RDKAM_TELEMETRY_INIT(service);
+            if (Core::ERROR_NONE == result)
+            {
+                RDKAM_TELEMETRY_INIT(service);
+            }
+            else
+            {
+                mDownloaderRunFlag.store(false, std::memory_order_release);
+                mCurrentservice->Release();
+                mCurrentservice = nullptr;
+            }
         }
         else
         {
@@ -160,14 +196,14 @@ namespace Plugin {
             result = Core::ERROR_GENERAL;
         }
 
-        LOGINFO("exit");
+        SYSLOG(Logging::Notification, (_T("DownloadManagerImplementation Initialize exit")));
         return result;
     }
 
     Core::hresult DownloadManagerImplementation::Deinitialize(PluginHost::IShell* service)
     {
         Core::hresult result = Core::ERROR_NONE;
-        LOGINFO();
+        SYSLOG(Logging::Notification, (_T("DownloadManagerImplementation Deinitialize entry")));
 
         /*  Added lock to avoid race condition with downloader
             Stop the downloader thread */
@@ -198,11 +234,15 @@ namespace Plugin {
             }
         }
 
-        mCurrentservice->Release();
-        mCurrentservice = nullptr;
+        if (nullptr != mCurrentservice)
+        {
+            mCurrentservice->Release();
+            mCurrentservice = nullptr;
+        }
 
         DownloadManagerTelemetryReporting::getInstance().reset();
 
+        SYSLOG(Logging::Notification, (_T("DownloadManagerImplementation Deinitialize exit")));
         return result;
     }
 
@@ -215,7 +255,12 @@ namespace Plugin {
         Core::hresult result = Core::ERROR_GENERAL;
 
         mAdminLock.Lock();
-        if (!mCurrentservice->SubSystems()->IsActive(PluginHost::ISubSystem::INTERNET))
+        if (nullptr == mCurrentservice || !mDownloaderRunFlag.load(std::memory_order_acquire))
+        {
+            LOGERR("DM: Download failed - downloader is not initialized!");
+            result = Core::ERROR_UNAVAILABLE;
+        }
+        else if (!mCurrentservice->SubSystems()->IsActive(PluginHost::ISubSystem::INTERNET))
         {
             LOGERR("DM: Download failed - no internet! url=%s priority=%d retries=%u rateLimit=%u",
                    url.c_str(), options.priority, options.retries, options.rateLimit);

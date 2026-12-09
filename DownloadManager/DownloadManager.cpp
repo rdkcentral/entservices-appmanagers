@@ -50,13 +50,25 @@ namespace Plugin
 
     const string DownloadManager::Initialize(PluginHost::IShell * service)
     {
+        SYSLOG(Logging::Notification, (_T("DownloadManager Initialize entry")));
         string message;
-        RDKAM_RECORD_BOOTSTRAP_TIME(service);
 
-        ASSERT(service != nullptr);
-        ASSERT(mService == nullptr);
-        ASSERT(mConnectionId == 0);
-        ASSERT(mDownloadManagerImpl == nullptr);
+        if (nullptr == service)
+        {
+            message = _T("DownloadManager initialization failed: service is null.");
+        }
+        else if (nullptr != mService || 0 != mConnectionId || nullptr != mDownloadManagerImpl)
+        {
+            message = _T("DownloadManager is already initialized.");
+        }
+        if (!message.empty())
+        {
+            LOGERR("%s", message.c_str());
+            SYSLOG(Logging::Notification, (_T("DownloadManager Initialize exit")));
+            return message;
+        }
+
+        RDKAM_RECORD_BOOTSTRAP_TIME(service);
         mService = service;
         mService->AddRef();
 
@@ -68,26 +80,66 @@ namespace Plugin
         mDownloadManagerImpl = service->Root<Exchange::IDownloadManager>(mConnectionId, RPC::CommunicationTimeOut, _T("DownloadManagerImplementation"));
         if (mDownloadManagerImpl != nullptr)
         {
-            mDownloadManagerImpl->Initialize(service);
-
-            mDownloadManagerImpl->Register(&mNotificationSink);
-            Exchange::JDownloadManager::Register(*this, mDownloadManagerImpl);
+            const Core::hresult result = mDownloadManagerImpl->Initialize(service);
+            if (Core::ERROR_NONE != result)
+            {
+                LOGERR("DownloadManager implementation initialization failed: %u", result);
+                message = _T("DownloadManager implementation could not be initialized.");
+            }
+            else if (Core::ERROR_NONE != mDownloadManagerImpl->Register(&mNotificationSink))
+            {
+                message = _T("DownloadManager notification registration failed.");
+                mDownloadManagerImpl->Deinitialize(service);
+            }
+            else
+            {
+                Exchange::JDownloadManager::Register(*this, mDownloadManagerImpl);
+            }
         }
         else
         {
             message = _T("DownloadManager could not be instantiated.");
         }
 
+        if (!message.empty())
+        {
+            LOGERR("%s", message.c_str());
+            mService->Unregister(&mNotificationSink);
+            RPC::IRemoteConnection* connection = mService->RemoteConnection(mConnectionId);
+            if (nullptr != mDownloadManagerImpl)
+            {
+                if (Core::ERROR_DESTRUCTION_SUCCEEDED != mDownloadManagerImpl->Release())
+                {
+                    LOGERR("DownloadManager Plugin is not properly destructed. %d", mConnectionId);
+                }
+                mDownloadManagerImpl = nullptr;
+            }
+            if (nullptr != connection)
+            {
+                connection->Terminate();
+                connection->Release();
+            }
+            mService->Release();
+            mService = nullptr;
+            mConnectionId = 0;
+        }
+
         // On success return empty, to indicate there is no error text.
+        SYSLOG(Logging::Notification, (_T("DownloadManager Initialize exit")));
         return (message);
     }
 
     void DownloadManager::Deinitialize(PluginHost::IShell* service)
     {
-        LOGINFO();
+        SYSLOG(Logging::Notification, (_T("DownloadManager Deinitialize entry")));
         if (mService != nullptr)
         {
-            ASSERT(mService == service);
+            if (mService != service)
+            {
+                LOGERR("DownloadManager deinitialization failed: service does not match.");
+                SYSLOG(Logging::Notification, (_T("DownloadManager Deinitialize exit")));
+                return;
+            }
             mService->Unregister(&mNotificationSink);
             if (mDownloadManagerImpl != nullptr)
             {
@@ -120,6 +172,7 @@ namespace Plugin
             mConnectionId = 0;
             SYSLOG(Logging::Shutdown, (string(_T("DownloadManager de-initialised"))));
         }
+        SYSLOG(Logging::Notification, (_T("DownloadManager Deinitialize exit")));
     }
 
     string DownloadManager::Information() const
@@ -131,11 +184,20 @@ namespace Plugin
 
     void DownloadManager::Deactivated(RPC::IRemoteConnection* connection)
     {
+        if (nullptr == connection)
+        {
+            LOGERR("DownloadManager deactivation failed: connection is null.");
+            return;
+        }
         // This can potentially be called on a socket thread, so the deactivation (wich in turn kills this object) must be done
         // on a seperate thread. Also make sure this call-stack can be unwound before we are totally destructed.
         if (mConnectionId == connection->Id())
         {
-            ASSERT(mService != nullptr);
+            if (nullptr == mService)
+            {
+                LOGERR("DownloadManager deactivation failed: service is null.");
+                return;
+            }
             LOGINFO();
             Core::IWorkerPool::Instance().Submit(PluginHost::IShell::Job::Create(mService, PluginHost::IShell::DEACTIVATED, PluginHost::IShell::FAILURE));
         }
