@@ -34,6 +34,7 @@ namespace Plugin {
  *   "suspend-mode"       (IPackage::Capability::Suspendable)             -> "suspendable"
  *   "refresh-rate-60hz"  (IPackage::Capability::SixtyHertz)              -> "60hz"
  *   "mediarite-underlay" (IPackage::Capability::RequiresMediarite)       -> "mediarite"
+ *   "as-player"          (IPackage::Capability::RequiresASPlayer)        -> "playercontrol"
  *   "game-controller"    (IPackage::Capability::WantsGameController)     -> "gamecontrollersupport"
  *
  * @param runtimeCapabilities  Comma-separated runtime capability tokens from the decoded runtime configuration.

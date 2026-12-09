@@ -404,6 +404,10 @@ uint32_t Test_AM_IsInstalledAndGetInstalledAppsWithPackages()
     pendingPkg.state = WPEFramework::Exchange::IPackageInstaller::InstallState::INSTALLING;
     installer.installedPackages.push_back(installedPkg);
     installer.installedPackages.push_back(pendingPkg);
+    auto previousPkg = installedPkg;
+    previousPkg.version = "1.0.0";
+    previousPkg.state = WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALLED;
+    installer.installedPackages.push_back(previousPkg);
 
     L0Test::AppManagerServiceMock::Config cfg(&installer);
     cfg.packageHandler = &handler;
@@ -433,6 +437,8 @@ uint32_t Test_AM_IsInstalledAndGetInstalledAppsWithPackages()
     L0Test::ExpectEqU32(tr, status, WPEFramework::Core::ERROR_NONE, "GetInstalledApps() succeeds when package list is available");
     L0Test::ExpectTrue(tr, apps.find("app.good") != std::string::npos, "GetInstalledApps() includes installed app ids in output");
     L0Test::ExpectTrue(tr, apps.find("app.pending") == std::string::npos, "GetInstalledApps() excludes non-installed entries");
+    L0Test::ExpectTrue(tr, apps.find("1.0.0") == std::string::npos, "GetInstalledApps() excludes replaced versions of the same app");
+    L0Test::ExpectTrue(tr, apps.find("1.2.3") != std::string::npos, "GetInstalledApps() reports the current installed version");
 
     impl->Release();
     return tr.failures;
@@ -714,13 +720,13 @@ uint32_t Test_AM_LaunchAppWithPackageHandler()
 
     impl->Configure(&service);
 
-    packageHandler.lockHandler = [](const std::string&, const std::string&,
+    packageHandler.lockHandler = [](const std::string&,
         const WPEFramework::Exchange::IPackageHandler::LockReason&,
         uint32_t& lockId, std::string& unpackedPath, std::string& configMetadata,
         WPEFramework::Exchange::IPackageHandler::ILockIterator*& appMetadata) {
         lockId = 1;
         unpackedPath = "/tmp/testApp1";
-        configMetadata = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
+        configMetadata = R"({"appPath":"/tmp/testApp1","capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
         appMetadata = nullptr;
         return WPEFramework::Core::ERROR_NONE;
     };
@@ -792,13 +798,13 @@ uint32_t Test_AM_PreloadAppWithPackageHandler()
 
     impl->Configure(&service);
 
-    packageHandler.lockHandler = [](const std::string&, const std::string&,
+    packageHandler.lockHandler = [](const std::string&,
         const WPEFramework::Exchange::IPackageHandler::LockReason&,
         uint32_t& lockId, std::string& unpackedPath, std::string& configMetadata,
         WPEFramework::Exchange::IPackageHandler::ILockIterator*& appMetadata) {
         lockId = 2;
         unpackedPath = "/tmp/testApp2";
-        configMetadata = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
+        configMetadata = R"({"appPath":"/tmp/testApp2","capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
         appMetadata = nullptr;
         return WPEFramework::Core::ERROR_NONE;
     };
@@ -1491,9 +1497,9 @@ uint32_t Test_AM_CreateOrUpdatePackageInfoValidData()
     AppManagerTestFixture fixture(true, true);
     WPEFramework::Plugin::AppManagerTypes::PackageInfo pkg;
     pkg.version     = "2.0.0";
-    pkg.unpackedPath = "/opt/test/app";
+    pkg.unpackedPath.clear();
     pkg.appMetadata  = "{}";
-    pkg.configMetadata = R"({"appType":"SYSTEM"})";
+    pkg.configMetadata = R"({"appType":"SYSTEM","appPath":"/opt/test/app"})";
     bool result = fixture.impl->createOrUpdatePackageInfoByAppId("com.test.validapp", pkg);
     L0Test::ExpectTrue(fixture.tr, result,
         "createOrUpdatePackageInfoByAppId returns true for valid version and path");
@@ -1501,6 +1507,79 @@ uint32_t Test_AM_CreateOrUpdatePackageInfoValidData()
         static_cast<uint32_t>(WPEFramework::Plugin::AppInfoManager::getInstance().getPackageInfoType("com.test.validapp")),
         static_cast<uint32_t>(WPEFramework::Plugin::AppManagerTypes::APPLICATION_TYPE_SYSTEM),
         "libpackage SYSTEM appType is retained in the cached package info");
+
+    pkg.configMetadata = R"({"ralfPkgPath":"/tmp/ralf-manifest.json"})";
+    result = fixture.impl->createOrUpdatePackageInfoByAppId("com.test.ralfapp", pkg);
+    L0Test::ExpectTrue(fixture.tr, result,
+        "RALF package info is accepted without appPath or a data-image path");
+    L0Test::ExpectTrue(fixture.tr,
+        WPEFramework::Plugin::AppInfoManager::getInstance().exists("com.test.ralfapp"),
+        "RALF package info is cached");
+    return fixture.tr.failures;
+}
+
+uint32_t Test_AM_CreateOrUpdatePackageInfoInvalidAppPath()
+{
+    AppManagerTestFixture fixture(true, true);
+    const char* configs[] = {
+        R"({"capabilities":"wan-lan"})",
+        R"({"appPath":"","capabilities":"wan-lan"})",
+        R"({"appPath":123,"capabilities":"wan-lan"})",
+        R"({"ralfPkgPath":"","capabilities":"wan-lan"})",
+        R"({"ralfPkgPath":123,"capabilities":"wan-lan"})",
+    };
+
+    for (const char* config : configs)
+    {
+        WPEFramework::Plugin::AppManagerTypes::PackageInfo pkg;
+        pkg.version = "1.0.0";
+        pkg.unpackedPath = "/tmp/data.img";
+        pkg.configMetadata = config;
+
+        const bool result = fixture.impl->createOrUpdatePackageInfoByAppId("com.test.invalidpath", pkg);
+        L0Test::ExpectTrue(fixture.tr, !result, config);
+        L0Test::ExpectTrue(fixture.tr,
+            !WPEFramework::Plugin::AppInfoManager::getInstance().exists("com.test.invalidpath"),
+            "Invalid appPath does not create an app entry");
+    }
+
+    return fixture.tr.failures;
+}
+
+// createOrUpdatePackageInfoByAppId(): an app that declares storage needs an unpackedPath.
+uint32_t Test_AM_CreateOrUpdatePackageInfoStorageCapability()
+{
+    AppManagerTestFixture fixture(true, true);
+
+    struct Case {
+        const char* appId;
+        const char* capabilities;
+        const char* unpackedPath;
+        bool expected;
+    };
+    const Case cases[] = {
+        { "com.test.storage.nopath",        "wan-lan,storage",         "",          false },
+        { "com.test.storage.path",          "wan-lan,storage",         "/tmp/data", true  },
+        { "com.test.privatestorage.nopath", "private-storage,wan-lan", "",          false },
+        { "com.test.privatestorage.path",   "private-storage",         "/tmp/data", true  },
+        { "com.test.storage.value",         "Storage=1",               "",          false },
+        { "com.test.localstorage.nopath",   "local-storage",           "",          true  },
+        { "com.test.nostorage.nopath",      "wan-lan",                 "",          true  },
+    };
+
+    for (const Case& testCase : cases)
+    {
+        WPEFramework::Plugin::AppManagerTypes::PackageInfo pkg;
+        pkg.version        = "1.0.0";
+        pkg.unpackedPath   = testCase.unpackedPath;
+        pkg.configMetadata = std::string(R"({"appPath":"/opt/test/app","capabilities":")")
+            + testCase.capabilities + R"("})";
+
+        const bool result = fixture.impl->createOrUpdatePackageInfoByAppId(testCase.appId, pkg);
+        L0Test::ExpectTrue(fixture.tr, result == testCase.expected, testCase.appId);
+    }
+
+    WPEFramework::Plugin::AppInfoManager::getInstance().clear();
     return fixture.tr.failures;
 }
 
@@ -2004,7 +2083,7 @@ uint32_t Test_AM_PackageUnlockFails()
 
     // Custom handler whose Unlock always fails
     auto* handler = new L0Test::MockPackageHandler();
-    handler->unlockHandler = [](const std::string&, const std::string&) -> WPEFramework::Core::hresult {
+    handler->unlockHandler = [](const std::string&) -> WPEFramework::Core::hresult {
         return WPEFramework::Core::ERROR_GENERAL;
     };
 
@@ -2033,7 +2112,202 @@ uint32_t Test_AM_PackageUnlockFails()
     return tr.failures;
 }
 
-// Covers the LOGERR "AppId not found in map to get the version" branch inside
+uint32_t Test_AM_ReplacementKillFailurePreservesRunningLock()
+{
+    AppManagerTestFixture fixture(true, true);
+    auto* handler = static_cast<L0Test::MockPackageHandler*>(fixture.impl->mPackageManagerHandlerObject);
+    const std::string appId = "app.replacement.rollback";
+    WPEFramework::Plugin::AppInfoManager::getInstance().setPackageInfoVersion(appId, "1.0.0");
+    WPEFramework::Plugin::AppInfoManager::getInstance().setAppInstanceId(appId, "old-instance");
+
+    auto* connector = fixture.impl->mLifecycleInterfaceConnector;
+    auto* lifecycle = static_cast<L0Test::MockLifecycleManager*>(connector->mLifecycleManagerRemoteObject);
+    lifecycle->killAppHandler = [&fixture](const std::string& instanceId, std::string& errorReason, bool& success) {
+        L0Test::ExpectTrue(fixture.tr, instanceId == "old-instance", "Replacement attempts to kill the old instance");
+        errorReason = "mock replacement kill failure";
+        success = false;
+        return WPEFramework::Core::ERROR_GENERAL;
+    };
+    WPEFramework::Plugin::LifecycleInterfaceConnector::PendingRelaunchRequest relaunch;
+    relaunch.appId = appId;
+    relaunch.requestedVersion = "2.0.0";
+    connector->mPendingRelaunches["old-instance"] = relaunch;
+    std::string runtimeConfig = "{}";
+    L0Test::ExpectEqU32(fixture.tr,
+        connector->restartSuspendedWithRequestedVersion(appId, "", "", runtimeConfig, "old-instance", "2.0.0"),
+        WPEFramework::Core::ERROR_GENERAL, "Replacement reports the KillApp failure");
+    L0Test::ExpectTrue(fixture.tr, connector->mPendingRelaunches.empty(),
+        "KillApp failure cancels the pending relaunch");
+    L0Test::ExpectTrue(fixture.tr,
+        WPEFramework::Plugin::AppInfoManager::getInstance().getAppInstanceId(appId) == "old-instance",
+        "The old instance remains tracked after KillApp failure");
+    L0Test::ExpectEqU32(fixture.tr, handler->lockCount.load(), 0U,
+        "KillApp failure does not acquire a replacement lock");
+    L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), 0U,
+        "Rollback does not unlock the running instance");
+
+    WPEFramework::Core::JSON::VariantContainer params;
+    params["appId"] = appId;
+    params["appInstanceId"] = std::string("old-instance");
+    fixture.impl->Dispatch(WPEFramework::Plugin::AppManagerImplementation::APP_EVENT_UNLOADED, params);
+
+    L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), 1U,
+        "Unload releases only the original lock");
+    return fixture.tr.failures;
+}
+
+uint32_t Test_AM_ReplacementLocksAfterUnloadCleanup()
+{
+    uint32_t failures = 0;
+    for (const bool spawnFails : {false, true})
+    {
+        std::atomic<bool> oldLoaded{true};
+        std::atomic<bool> oldReleased{false};
+        std::atomic<bool> spawnedNewVersion{false};
+        std::atomic<bool> replacementReleased{false};
+        std::atomic<uint32_t> kills{0};
+        AppManagerTestFixture fixture(true, true);
+        auto* handler = static_cast<L0Test::MockPackageHandler*>(fixture.impl->mPackageManagerHandlerObject);
+        auto* connector = fixture.impl->mLifecycleInterfaceConnector;
+        auto* lifecycle = static_cast<L0Test::MockLifecycleManager*>(connector->mLifecycleManagerRemoteObject);
+        const std::string appId = "app.replacement.failure";
+        lifecycle->isAppLoadedHandler = [&oldLoaded](const std::string&, bool& loaded) {
+            loaded = oldLoaded.load();
+            return WPEFramework::Core::ERROR_NONE;
+        };
+        lifecycle->killAppHandler = [&kills](const std::string&, std::string&, bool& success) {
+            ++kills;
+            success = true;
+            return WPEFramework::Core::ERROR_NONE;
+        };
+        handler->lockHandler = [&oldReleased](const std::string&,
+            const WPEFramework::Exchange::IPackageHandler::LockReason&, uint32_t& lockId,
+            std::string& path, std::string& config,
+            WPEFramework::Exchange::IPackageHandler::ILockIterator*& dependencies) {
+            if (!oldReleased.load()) {
+                return WPEFramework::Core::ERROR_INPROGRESS;
+            }
+            lockId = 1;
+            path = "/tmp/replacement-B";
+            config = R"({"appPath":"/tmp/replacement-B","packageVersion":"2.0.0","envVariables":["VERSION=B"]})";
+            dependencies = nullptr;
+            return WPEFramework::Core::ERROR_NONE;
+        };
+        handler->unlockHandler = [handler, &oldReleased, &replacementReleased](const std::string&) {
+            if (handler->unlockCount.load() == 1U) {
+                return WPEFramework::Core::ERROR_GENERAL;
+            }
+            if (!oldReleased.exchange(true)) {
+                return WPEFramework::Core::ERROR_NONE;
+            }
+            replacementReleased.store(true);
+            return WPEFramework::Core::ERROR_NONE;
+        };
+        lifecycle->spawnAppHandler = [&spawnedNewVersion, spawnFails](
+            const std::string&, const std::string&,
+            const WPEFramework::Exchange::ILifecycleManager::LifecycleState,
+            const std::string& payload, const std::string&,
+            std::string& instance, std::string&, bool& success) {
+            JsonObject config;
+            const bool valid = config.FromString(payload);
+            spawnedNewVersion.store(valid &&
+                config["appPath"].String() == "/tmp/replacement-B" &&
+                config["packageVersion"].String() == "2.0.0");
+            instance = "instance-1";
+            success = !spawnFails;
+            return spawnFails ? WPEFramework::Core::ERROR_GENERAL : WPEFramework::Core::ERROR_NONE;
+        };
+
+        WPEFramework::Plugin::AppInfo running;
+        running.setAppInstanceId("old-instance");
+        running.setAppNewState(WPEFramework::Exchange::IAppManager::APP_STATE_SUSPENDED);
+        WPEFramework::Plugin::AppManagerTypes::PackageInfo oldPackage;
+        oldPackage.version = "1.0.0";
+        oldPackage.configMetadata = R"({"appPath":"/tmp/running-A"})";
+        running.setPackageInfo(oldPackage);
+        running.setRequestedLaunchVersion("2.0.0");
+        WPEFramework::Plugin::AppInfoManager::getInstance().upsert(appId,
+            [&](WPEFramework::Plugin::AppInfo& app) { app = running; });
+        WPEFramework::Plugin::AppManagerTypes::PackageInfo packageData;
+        packageData.version = "2.0.0";
+        bool acquired = true;
+        L0Test::ExpectEqU32(fixture.tr,
+            fixture.impl->packageLock(appId, packageData,
+                WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH, &acquired),
+            WPEFramework::Core::ERROR_NONE, "Replacement preparation succeeds without locking B");
+        L0Test::ExpectTrue(fixture.tr, !acquired && handler->lockCount.load() == 0U,
+            "The original lock stays unchanged while preparing replacement");
+        L0Test::ExpectEqStr(fixture.tr,
+            WPEFramework::Plugin::AppInfoManager::getInstance().getPackageInfoVersion(appId), "1.0.0",
+            "Preparing replacement preserves the running package metadata");
+        L0Test::ExpectEqU32(fixture.tr,
+            connector->launch(appId, "replacement-intent", "{}", packageData.configMetadata),
+            WPEFramework::Core::ERROR_NONE, "Suspended replacement reaches KillApp");
+        L0Test::ExpectEqU32(fixture.tr, kills.load(), 1U, "The old instance is killed");
+        L0Test::ExpectEqU32(fixture.tr, handler->lockCount.load(), 0U,
+            "No replacement reference is acquired before unload");
+        L0Test::ExpectEqU32(fixture.tr,
+            connector->launch(appId, "duplicate-intent", "{}", packageData.configMetadata),
+            WPEFramework::Core::ERROR_NONE, "Duplicate replacement requests reuse the pending relaunch");
+        L0Test::ExpectTrue(fixture.tr, kills.load() == 1U && handler->unlockCount.load() == 0U,
+            "A duplicate request neither kills again nor unlocks the original version");
+
+        auto* notification = new RefNotification();
+        fixture.impl->Register(notification);
+        WPEFramework::Core::JSON::VariantContainer params;
+        params["appId"] = appId;
+        params["appInstanceId"] = std::string("old-instance");
+        oldLoaded.store(false);
+        fixture.impl->Dispatch(WPEFramework::Plugin::AppManagerImplementation::APP_EVENT_UNLOADED, params);
+
+        L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), 1U,
+            "Cleanup reports the failed old-instance unlock");
+        L0Test::ExpectTrue(fixture.tr,
+            WPEFramework::Plugin::AppInfoManager::getInstance().getAppInstanceId(appId) == "old-instance",
+            "Failed cleanup retains the old instance so another unload can retry");
+        L0Test::ExpectEqU32(fixture.tr, handler->lockCount.load(), 0U,
+            "Failed old-instance cleanup cannot acquire the replacement lock");
+        L0Test::ExpectTrue(fixture.tr, connector->mPendingRelaunches.count("old-instance") == 1U,
+            "Failed cleanup retains the pending relaunch");
+        L0Test::ExpectEqU32(fixture.tr, notification->unloaded, 1U,
+            "Unload is notified even when package cleanup fails");
+
+        const uint32_t lockCount = handler->lockCount.load();
+        L0Test::ExpectEqU32(fixture.tr,
+            fixture.impl->packageLock(appId, packageData, WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH, &acquired),
+            WPEFramework::Core::ERROR_GENERAL, "New package locks cannot overwrite the retained cleanup state");
+        L0Test::ExpectTrue(fixture.tr, !acquired && handler->lockCount.load() == lockCount,
+            "Pending cleanup prevents another package reference from being acquired");
+
+        fixture.impl->Dispatch(WPEFramework::Plugin::AppManagerImplementation::APP_EVENT_UNLOADED, params);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (spawnFails ? replacementReleased.load() :
+                WPEFramework::Plugin::AppInfoManager::getInstance().getAppInstanceId(appId) == "instance-1") {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        L0Test::ExpectEqU32(fixture.tr, handler->unlockCount.load(), spawnFails ? 3U : 2U,
+            "Cleanup releases A; a failed replacement spawn releases only B's newly acquired reference");
+        L0Test::ExpectTrue(fixture.tr, fixture.impl->mUnloadCleanupStates.empty(),
+            "Successful retry clears cleanup progress");
+        L0Test::ExpectTrue(fixture.tr, connector->mPendingRelaunches.empty(),
+            "Successful cleanup resumes the pending relaunch");
+        L0Test::ExpectEqU32(fixture.tr, handler->lockCount.load(), 1U,
+            "The replacement lock is acquired exactly once after cleanup");
+        L0Test::ExpectTrue(fixture.tr, spawnedNewVersion.load(),
+            "The replacement uses B's freshly locked runtime configuration");
+        L0Test::ExpectEqU32(fixture.tr, notification->unloaded, 1U,
+            "Cleanup retry does not duplicate the unloaded notification");
+        fixture.impl->Unregister(notification);
+        notification->Release();
+        failures += fixture.tr.failures;
+    }
+    return failures;
+}
+
+// Covers the LOGERR "AppId not found in map to unlock" branch inside
 // packageUnLock() when the app is NOT in AppInfoManager.  In that case both
 // !pkgVersion.empty() and exists(appId) are false, so the unlock block is skipped
 // entirely and the trailing !exists check logs the error.
@@ -2359,7 +2633,7 @@ uint32_t Test_AM_PackageLockLockFails()
     L0Test::TestResult tr;
 
     auto* handler = new L0Test::MockPackageHandler();
-    handler->lockHandler = [](const std::string&, const std::string&,
+    handler->lockHandler = [](const std::string&,
         const WPEFramework::Exchange::IPackageHandler::LockReason&,
         uint32_t&, std::string&, std::string&,
         WPEFramework::Exchange::IPackageHandler::ILockIterator*&) {
@@ -2822,13 +3096,13 @@ uint32_t Test_AM_WorkerThreadLaunchSuccess()
     L0Test::MockStore2 store;
     L0Test::MockStorageManager storageManager;
 
-    packageHandler.lockHandler = [](const std::string&, const std::string&,
+    packageHandler.lockHandler = [](const std::string&,
         const WPEFramework::Exchange::IPackageHandler::LockReason&,
         uint32_t& lockId, std::string& unpackedPath, std::string& configMetadata,
         WPEFramework::Exchange::IPackageHandler::ILockIterator*& appMetadata) {
         lockId = 7;
         unpackedPath = "/tmp/app.worker.launch";
-        configMetadata = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001,"vendor":{"nested":{"preserved":true},"tags":["alpha","beta"]}})";
+        configMetadata = R"({"appPath":"/tmp/app.worker.launch","capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001,"vendor":{"nested":{"preserved":true},"tags":["alpha","beta"]}})";
         appMetadata = nullptr;
         return WPEFramework::Core::ERROR_NONE;
     };
@@ -2924,8 +3198,8 @@ uint32_t Test_AM_WorkerThreadLaunchSuccess()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// PackageManager returns a malformed opaque payload. The worker must reject it,
-// unlock the package, and never forward it to LifecycleManager::SpawnApp.
+// PackageManager returns a malformed opaque payload. packageLock must reject it,
+// release the lock, and never forward it to LifecycleManager::SpawnApp.
 // ─────────────────────────────────────────────────────────────────────────────
 uint32_t Test_AM_WorkerThreadMalformedRuntimeConfigDoesNotSpawn()
 {
@@ -2939,7 +3213,7 @@ uint32_t Test_AM_WorkerThreadMalformedRuntimeConfigDoesNotSpawn()
     L0Test::MockStore2 store;
     L0Test::MockStorageManager storageManager;
 
-    packageHandler.lockHandler = [](const std::string&, const std::string&,
+    packageHandler.lockHandler = [](const std::string&,
         const WPEFramework::Exchange::IPackageHandler::LockReason&,
         uint32_t& lockId, std::string& unpackedPath, std::string& configMetadata,
         WPEFramework::Exchange::IPackageHandler::ILockIterator*& appMetadata) {
@@ -2950,7 +3224,8 @@ uint32_t Test_AM_WorkerThreadMalformedRuntimeConfigDoesNotSpawn()
         return WPEFramework::Core::ERROR_NONE;
     };
     lifecycleManager.spawnAppHandler = [&spawnCalled](
-        const std::string&, const std::string&,
+        const std::string&,
+        const std::string&,
         const WPEFramework::Exchange::ILifecycleManager::LifecycleState,
         const std::string&, const std::string&,
         std::string&, std::string&, bool&) {
@@ -2989,7 +3264,7 @@ uint32_t Test_AM_WorkerThreadMalformedRuntimeConfigDoesNotSpawn()
     L0Test::ExpectTrue(tr, !spawnCalled.load(std::memory_order_acquire),
         "LifecycleManager::SpawnApp is not called for malformed package runtime config");
     L0Test::ExpectTrue(tr, !WPEFramework::Plugin::AppInfoManager::getInstance().exists("app.worker.malformed"),
-        "Malformed runtime config removes the AppInfo entry created by packageLock");
+        "Malformed runtime config leaves no AppInfo entry");
 
     impl->Release();
     const auto cleanDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
@@ -3018,7 +3293,7 @@ uint32_t Test_AM_WorkerThreadPackageLockFails()
     L0Test::MockStorageManager storageManager;
 
     packageHandler.lockHandler = [&lockAttempted](
-        const std::string&, const std::string&,
+        const std::string&,
         const WPEFramework::Exchange::IPackageHandler::LockReason&,
         uint32_t&, std::string&, std::string&,
         WPEFramework::Exchange::IPackageHandler::ILockIterator*&) {
@@ -3084,13 +3359,13 @@ uint32_t Test_AM_WorkerThreadPreloadSuccess()
     L0Test::MockStore2 store;
     L0Test::MockStorageManager storageManager;
 
-    packageHandler.lockHandler = [](const std::string&, const std::string&,
+    packageHandler.lockHandler = [](const std::string&,
         const WPEFramework::Exchange::IPackageHandler::LockReason&,
         uint32_t& lockId, std::string& unpackedPath, std::string& configMetadata,
         WPEFramework::Exchange::IPackageHandler::ILockIterator*& appMetadata) {
         lockId = 8;
         unpackedPath = "/tmp/app.worker.preload";
-        configMetadata = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
+        configMetadata = R"({"appPath":"/tmp/app.worker.preload","capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
         appMetadata = nullptr;
         return WPEFramework::Core::ERROR_NONE;
     };
@@ -3303,7 +3578,7 @@ uint32_t Test_AM_WorkerThreadPreloadLoadedSuspendedUsesRunningVersion()
     L0Test::TestResult tr;
     std::atomic<bool> spawnCalled{false};
     std::mutex captureLock;
-    std::string lockVersionSeen;
+    std::string lockPackageIdSeen;
     std::string spawnedRuntimeConfig;
 
     L0Test::MockLifecycleManager lifecycleManager;
@@ -3318,12 +3593,12 @@ uint32_t Test_AM_WorkerThreadPreloadLoadedSuspendedUsesRunningVersion()
         return WPEFramework::Core::ERROR_NONE;
     };
 
-    packageHandler.lockHandler = [&captureLock, &lockVersionSeen](const std::string&, const std::string& version,
+    packageHandler.lockHandler = [&captureLock, &lockPackageIdSeen](const std::string& packageId,
         const WPEFramework::Exchange::IPackageHandler::LockReason&,
         uint32_t& lockId, std::string& unpackedPath, std::string& configMetadata,
         WPEFramework::Exchange::IPackageHandler::ILockIterator*& appMetadata) {
         std::lock_guard<std::mutex> guard(captureLock);
-        lockVersionSeen = version;
+        lockPackageIdSeen = packageId;
         lockId = 88;
         unpackedPath = "/tmp/app.worker.preload.suspended";
         configMetadata = R"({"capabilities":"dial-app,wan-lan","envVariables":["BASE=1"],"command":"launcher","userId":30001})";
@@ -3384,16 +3659,16 @@ uint32_t Test_AM_WorkerThreadPreloadLoadedSuspendedUsesRunningVersion()
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
 
-    std::string observedLockVersion;
+    std::string observedLockPackageId;
     {
         std::lock_guard<std::mutex> guard(captureLock);
-        observedLockVersion = lockVersionSeen;
+        observedLockPackageId = lockPackageIdSeen;
     }
 
     L0Test::ExpectEqU32(tr, packageHandler.lockCount, 0u,
         "PRELOAD loaded+suspended path reuses cached running package and does not acquire a new lock");
-    L0Test::ExpectEqStr(tr, observedLockVersion, std::string(),
-        "No new PackageHandler::Lock call means no observed lock version");
+    L0Test::ExpectEqStr(tr, observedLockPackageId, std::string(),
+        "No new PackageHandler::Lock call means no observed lock packageId");
     L0Test::ExpectTrue(tr, packageHandler.unlockCount == 0u,
         "PRELOAD loaded+suspended success path does not trigger unlock cleanup");
     L0Test::ExpectTrue(tr, spawnCalled.load(std::memory_order_acquire),
@@ -3464,7 +3739,7 @@ uint32_t Test_AM_PackageUnLockNullPackageHandler()
     L0Test::AppManagerServiceMock service(CreateFullServiceConfig());
     impl->Configure(&service);
 
-    // Insert app in AppInfoManager with a package version so the unlock block is entered
+    // Insert an AppInfoManager entry so the unlock block is entered
     WPEFramework::Plugin::AppInfoManager::getInstance().upsert(
         "app.unlock.nullhandler",
         [](WPEFramework::Plugin::AppInfo& a) {
@@ -3758,9 +4033,8 @@ uint32_t Test_AM_RegisterNotificationAlreadyRegistered()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// packageLock: Lock() returns ERROR_NONE but leaves unpackedPath empty →
-// createOrUpdatePackageInfoByAppId returns false → L764 Branch 0 (!result) taken
-// → status set to ERROR_GENERAL.
+// packageLock: Lock() returns ERROR_NONE but config metadata has no appPath →
+// createOrUpdatePackageInfoByAppId returns false and packageLock reports an error.
 // ─────────────────────────────────────────────────────────────────────────────
 uint32_t Test_AM_PackageLockCreateOrUpdateFails()
 {
@@ -3774,17 +4048,16 @@ uint32_t Test_AM_PackageLockCreateOrUpdateFails()
     installer->installedPackages.push_back(pkg);
 
     auto* handler = new L0Test::MockPackageHandler();
-    // Lock returns ERROR_NONE but does NOT set unpackedPath (stays "").
-    // createOrUpdatePackageInfoByAppId checks unpackedPath.empty() → returns false.
+    // Missing appPath in config metadata causes createOrUpdatePackageInfoByAppId to reject the package.
     handler->lockHandler = [](const std::string&,
-        const std::string&,
         const WPEFramework::Exchange::IPackageHandler::LockReason&,
         uint32_t& lockId,
         std::string& /*unpackedPath*/,
-        std::string&,
+        std::string& configMetadata,
         WPEFramework::Exchange::IPackageHandler::ILockIterator*&) -> WPEFramework::Core::hresult {
         lockId = 42;
-        // unpackedPath intentionally left empty → createOrUpdatePackageInfoByAppId returns false
+        configMetadata = R"({"dataImageSize":1024})";
+        // No appPath in configMetadata → createOrUpdatePackageInfoByAppId returns false
         return WPEFramework::Core::ERROR_NONE;
     };
 
@@ -3804,7 +4077,59 @@ uint32_t Test_AM_PackageLockCreateOrUpdateFails()
         WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH);
 
     L0Test::ExpectEqU32(tr, status, WPEFramework::Core::ERROR_GENERAL,
-        "packageLock() returns ERROR_GENERAL when Lock() succeeds but unpackedPath empty (L764 Branch 0)");
+        "packageLock() returns ERROR_GENERAL when Lock() succeeds but config metadata has no appPath");
+    L0Test::ExpectEqU32(tr, handler->unlockCount.load(), 1u,
+        "packageLock() releases the package lock when the package info is rejected");
+
+    impl->Release();
+    WPEFramework::Plugin::AppInfoManager::getInstance().clear();
+    return tr.failures;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// packageLock: app without a storage capability legitimately
+// has an empty unpackedPath → packageLock must still succeed.
+// ─────────────────────────────────────────────────────────────────────────────
+uint32_t Test_AM_PackageLockNoStorageEmptyUnpackedPath()
+{
+    L0Test::TestResult tr;
+
+    auto* installer = new L0Test::MockPackageInstaller();
+    WPEFramework::Exchange::IPackageInstaller::Package pkg;
+    pkg.packageId = "app.nostorage.test";
+    pkg.version   = "3.0.0";
+    pkg.state     = WPEFramework::Exchange::IPackageInstaller::InstallState::INSTALLED;
+    installer->installedPackages.push_back(pkg);
+
+    auto* handler = new L0Test::MockPackageHandler();
+    handler->lockHandler = [](const std::string&,
+        const WPEFramework::Exchange::IPackageHandler::LockReason&,
+        uint32_t& lockId,
+        std::string& /*unpackedPath*/,
+        std::string& configMetadata,
+        WPEFramework::Exchange::IPackageHandler::ILockIterator*&) -> WPEFramework::Core::hresult {
+        lockId = 43;
+        configMetadata = R"({"capabilities":"wan-lan","appPath":"/opt/app.nostorage.test"})";
+        return WPEFramework::Core::ERROR_NONE;
+    };
+
+    L0Test::AppManagerServiceMock::Config cfg = CreateFullServiceConfig();
+    delete static_cast<L0Test::MockPackageInstaller*>(cfg.installer);
+    cfg.installer = installer;
+    delete static_cast<L0Test::MockPackageHandler*>(cfg.packageHandler);
+    cfg.packageHandler = handler;
+    L0Test::AppManagerServiceMock service(cfg);
+
+    auto* impl = CreateImpl();
+    impl->Configure(&service);
+
+    WPEFramework::Plugin::AppManagerImplementation::PackageInfo packageData;
+    const auto status = impl->packageLock(
+        "app.nostorage.test", packageData,
+        WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH);
+
+    L0Test::ExpectEqU32(tr, status, WPEFramework::Core::ERROR_NONE,
+        "packageLock() succeeds when app has no storage and unpackedPath is empty");
 
     impl->Release();
     WPEFramework::Plugin::AppInfoManager::getInstance().clear();

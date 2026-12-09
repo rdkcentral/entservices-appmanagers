@@ -100,6 +100,8 @@ if (NOT USE_LIBPACKAGE_MOCK)
 endif()
 
 if(RDK_SERVICES_L1_TEST)
+    # Calls inside the shared plugin must be wrapped when the plugin is linked.
+    target_link_options(${MODULE_NAME} PRIVATE -Wl,--wrap,statvfs -Wl,--wrap,nftw)
     find_package( JsonCpp REQUIRED)
     if (JSONCPP_FOUND)
     message("Yay, found jsoncpp inc=${JSONCPP_INCLUDE_DIRS} lib=${JSONCPP_LIBRARY}")

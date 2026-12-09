@@ -29,7 +29,7 @@ namespace Plugin {
 
     namespace {
         static constexpr const char* APP_MANAGER_OBSERVABILITY_VERBOSE =
-            "Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.RDKAppManager.ObservabilityVerboseEnabled";
+            "Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.RDKAppManager.VerboseMode";
     }
 
     SERVICE_REGISTRATION(TelemetryMetricsImplementation, 1, 0);
