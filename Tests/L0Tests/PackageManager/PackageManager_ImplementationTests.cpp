@@ -1,18 +1,26 @@
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <thread>
+#include <vector>
+#include <sys/stat.h>
 
 #include "PackageManagerImplementation.h"
 #include "RuntimeConfigPayload.h"
+#include "UtilsMemorySize.h"
 #include "ServiceMock.h"
 #include "common/L0Expect.hpp"
 #include "common/L0TestTypes.hpp"
 
 namespace {
 
+using WPEFramework::Core::ERROR_BAD_REQUEST;
 using WPEFramework::Core::ERROR_GENERAL;
 using WPEFramework::Core::ERROR_INVALID_PARAMETER;
 using WPEFramework::Core::ERROR_INVALID_SIGNATURE;
@@ -66,6 +74,7 @@ public:
         : _refCount(1)
         , installStatusCount(0)
         , lastInstallStatus()
+        , installStatuses()
     {
     }
 
@@ -96,12 +105,14 @@ public:
     void OnAppInstallationStatus(const std::string& status) override
     {
         lastInstallStatus = status;
+        installStatuses.push_back(status);
         installStatusCount++;
     }
 
     mutable std::atomic<uint32_t> _refCount;
     std::atomic<uint32_t> installStatusCount;
     std::string lastInstallStatus;
+    std::vector<std::string> installStatuses;
 };
 
 struct ImplFixture {
@@ -111,11 +122,15 @@ struct ImplFixture {
     L0Test::ServiceMock service;
     WPEFramework::Plugin::PackageManagerImplementation* impl;
 
-    ImplFixture()
+    explicit ImplFixture(const std::string &configLine = "{\"downloadDir\":\"/tmp/\"}")
         : storage()
         , subSystem()
         , telemetry()
-        , service(L0Test::ServiceMock::Config(&storage, &subSystem, &telemetry))
+        , service([this, &configLine]() {
+            L0Test::ServiceMock::Config config(&storage, &subSystem, &telemetry);
+            config.configLine = configLine;
+            return config;
+        }())
         , impl(WPEFramework::Core::Service<WPEFramework::Plugin::PackageManagerImplementation>::Create<
             WPEFramework::Plugin::PackageManagerImplementation>())
     {
@@ -159,6 +174,345 @@ uint32_t Test_PM_Impl_InitializeAndDeinitialize()
 
     return tr.failures;
 }
+
+uint32_t Test_PM_Impl_UnlockReleasesUpgradedAwayVersionFirst()
+{
+    L0Test::TestResult tr;
+    packagemanager::IPackageImplDummy::UnlockCalls().clear();
+    ImplFixture fx;
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+    uint32_t lockId = 0;
+    std::string path;
+    std::string config;
+    WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), ERROR_NONE, "Lock() the original version");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+        dependencies = nullptr;
+    }
+    WPEFramework::Exchange::IPackageInstaller::FailReason reason = WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
+    L0Test::ExpectEqU32(tr, fx.impl->Install("YouTube", nullptr, "/tmp/youtube_200.pkg", reason), ERROR_NONE,
+        "Install() remains allowed while the original version is locked");
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), WPEFramework::Core::ERROR_INPROGRESS,
+        "Lock() cannot acquire the upgrade while the original version is locked");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+        dependencies = nullptr;
+    }
+    L0Test::ExpectEqU32(tr, fx.impl->Install("YouTube", nullptr, "/tmp/youtube_300.pkg", reason), ERROR_NONE,
+        "A third version can be installed while the original version is locked");
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), WPEFramework::Core::ERROR_INPROGRESS,
+        "A third version cannot create a second stale locked version");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+        dependencies = nullptr;
+    }
+
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "First Unlock() releases a locked version");
+    const auto &calls = packagemanager::IPackageImplDummy::UnlockCalls();
+    const auto stale = calls.find({"YouTube", "100.1.24"});
+    L0Test::ExpectTrue(tr, calls.size() == 1 && stale != calls.end() && stale->second == 1,
+        "The upgraded-away version is released before the installed one");
+
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), ERROR_NONE,
+        "Relaunch locks the current installation after the original version is released");
+    L0Test::ExpectEqStr(tr, path, "/tmp/package-locks/YouTube/300.0.0",
+        "Relaunch selects the most recently installed version");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+    }
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "Second Unlock() releases the installed version");
+    const auto current = calls.find({"YouTube", "300.0.0"});
+    L0Test::ExpectTrue(tr, current != calls.end() && current->second == 1,
+        "The installed version's backend lock is then released");
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_UnlockReleasesStaleLockAfterFailedReinstall()
+{
+    L0Test::TestResult tr;
+    packagemanager::IPackageImplDummy::UnlockCalls().clear();
+    ImplFixture fx;
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+    uint32_t lockId = 0;
+    std::string path;
+    std::string config;
+    WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), ERROR_NONE, "Lock() the original version");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+        dependencies = nullptr;
+    }
+    WPEFramework::Exchange::IPackageInstaller::FailReason reason = WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
+    L0Test::ExpectEqU32(tr, fx.impl->Install("YouTube", nullptr, "/tmp/youtube_200.pkg", reason), ERROR_NONE,
+        "Install() the upgrade while the original version is locked");
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), WPEFramework::Core::ERROR_INPROGRESS,
+        "The newly installed version cannot be locked until the original version is released");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+    }
+    L0Test::ExpectTrue(tr, fx.impl->Install("YouTube", nullptr, "/tmp/youtube_install_fail.pkg", reason) != ERROR_NONE,
+        "Reinstalling the locked original version fails");
+
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "First Unlock() releases a locked version");
+    const auto &calls = packagemanager::IPackageImplDummy::UnlockCalls();
+    const auto stale = calls.find({"YouTube", "100.1.24"});
+    L0Test::ExpectTrue(tr, calls.size() == 1 && stale != calls.end() && stale->second == 1,
+        "The stale lock is released even though its reinstall left it in INSTALL_FAILURE");
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_UnlockFailurePreservesReferenceCount()
+{
+    L0Test::TestResult tr;
+    packagemanager::IPackageImplDummy::UnlockCalls().clear();
+    ImplFixture fx("{\"downloadDir\":\"/tmp/\",\"testUnlock\":\"unlock-fail-once\"}");
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+    uint32_t lockId = 0;
+    std::string path;
+    std::string config;
+    WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
+    WPEFramework::Exchange::IPackageInstaller::FailReason reason = WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
+    L0Test::ExpectEqU32(tr, fx.impl->Install("YouTube", nullptr, "/tmp/youtube_200.pkg", reason), ERROR_NONE,
+        "Install() the replacement before acquiring a lock");
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), ERROR_NONE, "Lock() the installed version");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+        dependencies = nullptr;
+    }
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_GENERAL, "Final close reports the injected release failure");
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), ERROR_NONE, "A new holder can acquire a lock before cleanup is retried");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+    }
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "Retry closes only the failed holder's reference");
+    const auto pending = packagemanager::IPackageImplDummy::UnlockCalls().find({"YouTube", "200.0.0"});
+    L0Test::ExpectTrue(tr, pending != packagemanager::IPackageImplDummy::UnlockCalls().end() && pending->second == 1,
+        "Cleanup retry does not release the new holder's backend lock");
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "The new holder's close finishes the remaining backend release");
+    const auto &calls = packagemanager::IPackageImplDummy::UnlockCalls();
+    const auto newCall = calls.find({"YouTube", "200.0.0"});
+    L0Test::ExpectTrue(tr, newCall != calls.end() && newCall->second == 2, "Only the failed release is retried");
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_UnlockUsesDevelopReferenceCounts()
+{
+    L0Test::TestResult tr;
+    packagemanager::IPackageImplDummy::UnlockCalls().clear();
+    ImplFixture fx;
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+    uint32_t lockId = 0;
+    std::string path;
+    std::string config;
+    WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
+    for (uint32_t acquisition = 0; acquisition < 2; ++acquisition) {
+        L0Test::ExpectEqU32(tr,
+            fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+                lockId, path, config, dependencies), ERROR_NONE, "Acquire another reference to the same version");
+        L0Test::ExpectEqU32(tr, lockId, acquisition + 1, "Lock IDs reflect develop's per-version reference count");
+        if (dependencies != nullptr) {
+            dependencies->Release();
+            dependencies = nullptr;
+        }
+    }
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "First close decrements the version's reference count");
+    L0Test::ExpectTrue(tr, packagemanager::IPackageImplDummy::UnlockCalls().empty(), "The backend remains locked while one reference exists");
+    bool locked = false;
+    std::string gateway;
+    L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("YouTube", path, config, gateway, locked), ERROR_NONE,
+        "GetLockedInfo() succeeds with one remaining reference");
+    L0Test::ExpectTrue(tr, locked, "The remaining reference retains the version lock");
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "Final close releases that version's backend lock");
+    const auto &calls = packagemanager::IPackageImplDummy::UnlockCalls();
+    const auto released = calls.find({"YouTube", "100.1.24"});
+    L0Test::ExpectTrue(tr, released != calls.end() && released->second == 1,
+        "The backend lock is released exactly once, as in develop");
+    return tr.failures;
+}
+
+#ifdef USE_LIBPACKAGE_RALF
+uint32_t Test_PM_Impl_RetryRuntimeUnlockProcessesBlockedUninstall()
+{
+    L0Test::TestResult tr;
+    packagemanager::IPackageImplDummy::UnlockCalls().clear();
+    ImplFixture fx(R"({"downloadDir":"/tmp/","testRuntime":"test-runtime","testUnlock":"unlock-fail-once"})");
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() seeds the application and its runtime");
+    uint32_t lockId = 0;
+    std::string path;
+    std::string config;
+    std::string gateway;
+    WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), ERROR_NONE, "Lock() acquires the application and runtime");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+    }
+
+    std::string errorReason;
+    L0Test::ExpectEqU32(tr, fx.impl->Uninstall("TestRuntime", errorReason), ERROR_GENERAL,
+        "Runtime uninstall is blocked while the application holds its dependency lock");
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_GENERAL,
+        "The application unlock succeeds but the runtime unlock fails once");
+    bool locked = true;
+    L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("YouTube", path, config, gateway, locked), ERROR_NONE,
+        "The application's lock remains queryable after partial cleanup");
+    L0Test::ExpectTrue(tr, !locked, "The application's reference was already released");
+    L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("TestRuntime", path, config, gateway, locked), ERROR_NONE,
+        "The failed runtime lock remains queryable");
+    L0Test::ExpectTrue(tr, locked, "The failed runtime release retains its reference");
+
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE,
+        "Retry releases the pending runtime without requiring an application lock");
+    WPEFramework::Exchange::IPackageInstaller::InstallState state =
+        WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALL_BLOCKED;
+    L0Test::ExpectEqU32(tr, fx.impl->PackageState("TestRuntime", state), ERROR_NONE,
+        "Runtime state remains queryable after cleanup");
+    L0Test::ExpectTrue(tr, state == WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALLED,
+        "Successful retry processes the runtime's deferred uninstall");
+    const auto& calls = packagemanager::IPackageImplDummy::UnlockCalls();
+    const auto appRelease = calls.find({"YouTube", "100.1.24"});
+    const auto runtimeRelease = calls.find({"TestRuntime", "200.0.0"});
+    L0Test::ExpectTrue(tr, appRelease != calls.end() && appRelease->second == 1,
+        "Retry never releases the application's backend lock twice");
+    L0Test::ExpectTrue(tr, runtimeRelease != calls.end() && runtimeRelease->second == 2,
+        "The failed runtime release is retried once");
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_GENERAL,
+        "A completed dependency release is not retried again");
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_RuntimeUnlockRetryBlocksNewHolder()
+{
+    L0Test::TestResult tr;
+    for (const bool upgrade : {false, true}) {
+        packagemanager::IPackageImplDummy::UnlockCalls().clear();
+        ImplFixture fx(R"({"downloadDir":"/tmp/","testRuntime":"test-runtime","testUnlock":"unlock-fail-once"})");
+        L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() seeds the application and its runtime");
+        uint32_t lockId = 0;
+        std::string path;
+        std::string config;
+        std::string gateway;
+        WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
+        for (uint32_t acquisition = 0; acquisition < 2; ++acquisition) {
+            L0Test::ExpectEqU32(tr,
+                fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+                    lockId, path, config, dependencies), ERROR_NONE, "Acquire an application and runtime reference");
+            if (dependencies != nullptr) {
+                dependencies->Release();
+                dependencies = nullptr;
+            }
+        }
+
+        L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE,
+            "The first holder releases both references without backend cleanup");
+        L0Test::ExpectTrue(tr, packagemanager::IPackageImplDummy::UnlockCalls().empty(),
+            "The remaining holder retains both backend locks");
+        L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_GENERAL,
+            "The last holder's runtime unlock fails");
+        if (upgrade) {
+            WPEFramework::Exchange::IPackageInstaller::FailReason reason =
+                WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
+            L0Test::ExpectEqU32(tr, fx.impl->Install("YouTube", nullptr, "/tmp/youtube_200.pkg", reason), ERROR_NONE,
+                "Installing a replacement remains allowed during pending runtime cleanup");
+        }
+
+        L0Test::ExpectEqU32(tr,
+            fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+                lockId, path, config, dependencies), WPEFramework::Core::ERROR_INPROGRESS,
+            "No new holder can acquire a reference before dependency cleanup completes");
+        if (dependencies != nullptr) {
+            dependencies->Release();
+            dependencies = nullptr;
+        }
+        bool locked = true;
+        L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("YouTube", path, config, gateway, locked), ERROR_NONE,
+            "The application remains queryable while runtime cleanup is pending");
+        L0Test::ExpectTrue(tr, !locked, "The rejected acquisition does not create an application reference");
+        L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("TestRuntime", path, config, gateway, locked), ERROR_NONE,
+            "The pending runtime remains queryable");
+        L0Test::ExpectTrue(tr, locked, "The failed runtime release retains its reference");
+        L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE,
+            "Retry completes only the old holder's runtime cleanup");
+        const auto& calls = packagemanager::IPackageImplDummy::UnlockCalls();
+        const auto appRelease = calls.find({"YouTube", "100.1.24"});
+        const auto runtimeRelease = calls.find({"TestRuntime", "200.0.0"});
+        L0Test::ExpectTrue(tr, appRelease != calls.end() && appRelease->second == 1,
+            "Dependency retry does not repeat the application's backend release");
+        L0Test::ExpectTrue(tr, runtimeRelease != calls.end() && runtimeRelease->second == 2,
+            "Dependency retry completes the failed runtime backend release");
+
+        L0Test::ExpectEqU32(tr,
+            fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+                lockId, path, config, dependencies), ERROR_NONE,
+            "A new holder can acquire the current installation after cleanup");
+        L0Test::ExpectEqStr(tr, path,
+            upgrade ? "/tmp/package-locks/YouTube/200.0.0" : "/tmp/package-locks/YouTube/100.1.24",
+            "The new holder locks the current installed version");
+        if (dependencies != nullptr) {
+            dependencies->Release();
+            dependencies = nullptr;
+        }
+        L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE,
+            "The new holder's normal close releases its application and runtime references");
+        L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("YouTube", path, config, gateway, locked), ERROR_NONE,
+            "The new application's lock remains queryable after close");
+        L0Test::ExpectTrue(tr, !locked, "A successful normal close leaves no application reference");
+        L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("TestRuntime", path, config, gateway, locked), ERROR_NONE,
+            "The runtime remains queryable after close");
+        L0Test::ExpectTrue(tr, !locked, "A successful normal close leaves no runtime reference");
+    }
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_ApplicationUnlockFailurePreservesRuntime()
+{
+    L0Test::TestResult tr;
+    packagemanager::IPackageImplDummy::UnlockCalls().clear();
+    ImplFixture fx(R"({"downloadDir":"/tmp/","testRuntime":"test-runtime","testUnlock":"application-unlock-fail-once"})");
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() seeds the application and its runtime");
+    uint32_t lockId = 0;
+    std::string path;
+    std::string config;
+    std::string gateway;
+    WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, path, config, dependencies), ERROR_NONE, "Lock() acquires the application and runtime");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+    }
+
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_GENERAL, "The application's backend unlock fails once");
+    const auto& calls = packagemanager::IPackageImplDummy::UnlockCalls();
+    L0Test::ExpectTrue(tr, calls.find({"TestRuntime", "200.0.0"}) == calls.end(),
+        "Application unlock failure must not release its runtime dependency");
+    bool locked = false;
+    L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("TestRuntime", path, config, gateway, locked), ERROR_NONE,
+        "The runtime's lock remains queryable");
+    L0Test::ExpectTrue(tr, locked, "The failed application still retains its runtime lock");
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE,
+        "Retry releases the application and its runtime together");
+    return tr.failures;
+}
+#endif
 
 uint32_t Test_PM_Impl_DownloaderRegisterUnregister()
 {
@@ -235,7 +589,7 @@ uint32_t Test_PM_Impl_ListPackagesAndPackageStateForDummyData()
 
     WPEFramework::Exchange::IPackageInstaller::InstallState state = WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALLED;
     L0Test::ExpectEqU32(tr,
-                        fx.impl->PackageState("YouTube", "100.1.24", state),
+                        fx.impl->PackageState("YouTube", state),
                         ERROR_NONE,
                         "PackageState() for dummy package returns ERROR_NONE");
     L0Test::ExpectTrue(tr,
@@ -257,7 +611,7 @@ uint32_t Test_PM_Impl_SystemApplicationClassification()
 
     WPEFramework::Exchange::IPackageInstaller::FailReason failReason =
         WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
-    L0Test::ExpectEqU32(tr, fx.impl->Install("SystemApp", "1.0", nullptr, "/tmp/system-app.pkg", failReason),
+    L0Test::ExpectEqU32(tr, fx.impl->Install("SystemApp", nullptr, "/tmp/system-app.pkg", failReason),
         ERROR_NONE, "System app installs");
     WPEFramework::Exchange::IPackageInstaller::IPackageIterator* packages = nullptr;
     L0Test::ExpectEqU32(tr, fx.impl->ListPackages(packages), ERROR_NONE, "ListPackages() succeeds");
@@ -283,7 +637,7 @@ uint32_t Test_PM_Impl_SystemApplicationClassification()
     }
 
     std::string runtimeConfig;
-    L0Test::ExpectEqU32(tr, fx.impl->Config("SystemApp", "1.0", runtimeConfig), ERROR_NONE,
+    L0Test::ExpectEqU32(tr, fx.impl->Config("SystemApp", runtimeConfig), ERROR_NONE,
         "Config() succeeds for a system app");
     WPEFramework::Plugin::Utils::RuntimeConfigPayload payload;
     std::string error;
@@ -306,7 +660,7 @@ uint32_t Test_PM_Impl_ConfigAndGetConfigForPackageEmptyLocator()
 
     std::string config;
     L0Test::ExpectEqU32(tr,
-                        fx.impl->Config("YouTube", "100.1.24", config),
+                        fx.impl->Config("YouTube", config),
                         ERROR_NONE,
                         "Config() for installed dummy package returns ERROR_NONE");
 
@@ -500,10 +854,10 @@ uint32_t Test_PM_Impl_RuntimeConfigPayloadIntegerTypes()
                        "Zero integer value round-trips correctly");
 
     // Test SetInteger with min and max values
-    payload.SetInteger("minInt", std::numeric_limits<int64_t>::min());
+    payload.SetInteger("minInt", std::numeric_limits<int64_t>::min() + 1);
     payload.SetInteger("maxInt", std::numeric_limits<int64_t>::max());
     L0Test::ExpectTrue(tr,
-                       payload.GetInteger("minInt", intValue, present, error) && present && intValue == std::numeric_limits<int64_t>::min(),
+                       payload.GetInteger("minInt", intValue, present, error) && present && intValue == std::numeric_limits<int64_t>::min() + 1,
                        "Minimum int64_t value round-trips correctly");
     L0Test::ExpectTrue(tr,
                        payload.GetInteger("maxInt", intValue, present, error) && present && intValue == std::numeric_limits<int64_t>::max(),
@@ -883,7 +1237,7 @@ uint32_t Test_PM_Impl_InstallAndUninstallFlowWithNotifications()
                         "Uninstall() succeeds for the package loaded during cache initialization");
 
     WPEFramework::Exchange::IPackageInstaller::FailReason failReason = WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
-    const auto installResult = fx.impl->Install(packageId, version, nullptr, "/tmp/fake_pkg.ipk", failReason);
+    const auto installResult = fx.impl->Install(packageId, nullptr, "/tmp/fake_pkg.ipk", failReason);
     L0Test::ExpectEqU32(tr, installResult, ERROR_NONE, "Reinstall() returns ERROR_NONE with dummy package impl");
     L0Test::ExpectTrue(tr, notif->installStatusCount.load() >= 4, "Uninstall and reinstall emit installation notifications");
 
@@ -913,6 +1267,38 @@ uint32_t Test_PM_Impl_InstallAndUninstallFlowWithNotifications()
     return tr.failures;
 }
 
+uint32_t Test_PM_Impl_InstallNotificationUsesArtifactVersion()
+{
+    L0Test::TestResult tr;
+    ImplFixture fx;
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+
+    auto* notif = new FakeInstallerNotification();
+    L0Test::ExpectEqU32(tr, fx.impl->Register(notif), ERROR_NONE, "Installer Register() returns ERROR_NONE");
+
+    WPEFramework::Exchange::IPackageInstaller::FailReason failReason =
+        WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Install("YouTube", nullptr, "/tmp/youtube_200.pkg", failReason),
+        ERROR_NONE,
+        "Install() succeeds for a different version");
+
+    L0Test::ExpectTrue(tr, !notif->installStatuses.empty(),
+        "Install() emits status notifications");
+    if (!notif->installStatuses.empty()) {
+        L0Test::ExpectTrue(tr,
+            notif->installStatuses.front().find("\"state\":\"INSTALLING\"") != std::string::npos,
+            "The first install notification reports INSTALLING");
+        L0Test::ExpectTrue(tr,
+            notif->installStatuses.front().find("\"version\":\"200.0.0\"") != std::string::npos,
+            "The initial notification identifies the attempted artifact version");
+    }
+
+    L0Test::ExpectEqU32(tr, fx.impl->Unregister(notif), ERROR_NONE, "Installer Unregister() returns ERROR_NONE");
+    notif->Release();
+    return tr.failures;
+}
+
 uint32_t Test_PM_Impl_InstallCreateStorageFailureReportsInstallFailure()
 {
     L0Test::TestResult tr;
@@ -927,8 +1313,7 @@ uint32_t Test_PM_Impl_InstallCreateStorageFailureReportsInstallFailure()
 
     WPEFramework::Exchange::IPackageInstaller::FailReason failReason = WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
     const std::string packageId = "StorageCreateFailApp";
-    const std::string version = "1.2.3";
-    const auto installResult = fx.impl->Install(packageId, version, nullptr, "/tmp/storage_create_fail.pkg", failReason);
+    const auto installResult = fx.impl->Install(packageId, nullptr, "/tmp/storage_create_fail.pkg", failReason);
     L0Test::ExpectEqU32(tr,
                         installResult,
                         ERROR_GENERAL,
@@ -937,7 +1322,7 @@ uint32_t Test_PM_Impl_InstallCreateStorageFailureReportsInstallFailure()
 
     WPEFramework::Exchange::IPackageInstaller::InstallState state = WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALLED;
     L0Test::ExpectEqU32(tr,
-                        fx.impl->PackageState(packageId, version, state),
+                        fx.impl->PackageState(packageId, state),
                         ERROR_NONE,
                         "PackageState() is queryable after CreateStorage() failure");
     L0Test::ExpectTrue(tr,
@@ -957,6 +1342,17 @@ uint32_t Test_PM_Impl_InstallCreateStorageFailureReportsInstallFailure()
     L0Test::ExpectEqU32(tr, fx.impl->Unregister(notif), ERROR_NONE, "Installer Unregister() returns ERROR_NONE");
     notif->Release();
 
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Install("YouTube", nullptr, "/tmp/youtube_current.pkg", failReason), ERROR_GENERAL,
+        "Same-version reinstall returns ERROR_GENERAL when storage creation fails");
+    WPEFramework::Exchange::IPackageInstaller::InstallState reinstallState =
+        WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALLED;
+    L0Test::ExpectEqU32(tr, fx.impl->PackageState("YouTube", reinstallState), ERROR_NONE,
+        "PackageState() is available after a failed same-version reinstall");
+    L0Test::ExpectTrue(tr,
+        reinstallState == WPEFramework::Exchange::IPackageInstaller::InstallState::INSTALL_FAILURE,
+        "Rollback of a same-version reinstall is not incorrectly reported as INSTALLED");
+
     return tr.failures;
 }
 
@@ -972,9 +1368,8 @@ uint32_t Test_PM_Impl_UninstallDeleteStorageFailureReturnsGeneralAndUninstalledS
 
     WPEFramework::Exchange::IPackageInstaller::FailReason failReason = WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
     const std::string packageId = "DeleteStorageFailApp";
-    const std::string version = "4.5.6";
     L0Test::ExpectEqU32(tr,
-                        fx.impl->Install(packageId, version, nullptr, "/tmp/delete_storage_fail.pkg", failReason),
+                        fx.impl->Install(packageId, nullptr, "/tmp/delete_storage_fail.pkg", failReason),
                         ERROR_NONE,
                         "Install() succeeds before uninstall partial-success path test");
 
@@ -990,7 +1385,7 @@ uint32_t Test_PM_Impl_UninstallDeleteStorageFailureReturnsGeneralAndUninstalledS
 
     WPEFramework::Exchange::IPackageInstaller::InstallState state = WPEFramework::Exchange::IPackageInstaller::InstallState::INSTALLED;
     L0Test::ExpectEqU32(tr,
-                        fx.impl->PackageState(packageId, version, state),
+                        fx.impl->PackageState(packageId, state),
                         ERROR_NONE,
                         "PackageState() is queryable after DeleteStorage() failure");
     L0Test::ExpectTrue(tr,
@@ -1026,7 +1421,7 @@ uint32_t Test_PM_Impl_LockUnlockAndGetLockedInfo()
     WPEFramework::Exchange::IPackageHandler::ILockIterator* appMetadata = nullptr;
 
     L0Test::ExpectEqU32(tr,
-                        fx.impl->Lock("YouTube", "100.1.24", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH, lockId, unpackedPath, runtimeConfig, appMetadata),
+                        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH, lockId, unpackedPath, runtimeConfig, appMetadata),
                         ERROR_NONE,
                         "Lock() for dummy package returns ERROR_NONE");
     L0Test::ExpectTrue(tr, lockId > 0, "Lock() returns non-zero lockId");
@@ -1055,7 +1450,7 @@ uint32_t Test_PM_Impl_LockUnlockAndGetLockedInfo()
     bool locked = false;
     std::string gatewayMetadataPath;
     L0Test::ExpectEqU32(tr,
-                        fx.impl->GetLockedInfo("YouTube", "100.1.24", unpackedPath, runtimeConfig, gatewayMetadataPath, locked),
+                        fx.impl->GetLockedInfo("YouTube", unpackedPath, runtimeConfig, gatewayMetadataPath, locked),
                         ERROR_NONE,
                         "GetLockedInfo() returns ERROR_NONE for known package");
     L0Test::ExpectTrue(tr, locked, "GetLockedInfo() reports package as locked");
@@ -1069,14 +1464,14 @@ uint32_t Test_PM_Impl_LockUnlockAndGetLockedInfo()
     }
 
     L0Test::ExpectEqU32(tr,
-                        fx.impl->Unlock("YouTube", "100.1.24"),
+                        fx.impl->Unlock("YouTube"),
                         ERROR_NONE,
                         "Unlock() for previously locked package returns ERROR_NONE");
 
     L0Test::ExpectEqU32(tr,
-                        fx.impl->Lock("UnknownApp", "0.0.1", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH, lockId, unpackedPath, runtimeConfig, appMetadata),
+                        fx.impl->Lock("UnknownApp", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH, lockId, unpackedPath, runtimeConfig, appMetadata),
                         ERROR_INVALID_PARAMETER,
-                        "Lock() for unknown package returns ERROR_INVALID_PARAMETER");
+                        "Lock() for unknown package matches develop's ERROR_INVALID_PARAMETER");
 
     return tr.failures;
 }
@@ -1098,10 +1493,13 @@ uint32_t Test_PM_Impl_DownloadAndStorageInfoPaths()
 
     uint32_t quotaKB = 0;
     uint32_t usedKB = 0;
+    // The packages directory only exists on target devices, not in CI.
+    struct stat storageStat {};
+    const bool storagePathExists = (0 == ::stat("/media/apps/sky/packages", &storageStat));
     L0Test::ExpectEqU32(tr,
                         fx.impl->GetStorageInformation(quotaKB, usedKB),
-                        ERROR_NONE,
-                        "GetStorageInformation() returns ERROR_NONE");
+                        storagePathExists ? ERROR_NONE : ERROR_GENERAL,
+                        "GetStorageInformation() result matches storage path availability");
 
     return tr.failures;
 }
@@ -1114,7 +1512,7 @@ uint32_t Test_PM_Impl_InstallInputValidationAndUnknownPaths()
 
     WPEFramework::Exchange::IPackageInstaller::FailReason failReason = WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
     L0Test::ExpectEqU32(tr,
-                        fx.impl->Install("AppX", "1.0", nullptr, "", failReason),
+                        fx.impl->Install("AppX", nullptr, "", failReason),
                         ERROR_INVALID_SIGNATURE,
                         "Install() with empty fileLocator returns ERROR_INVALID_SIGNATURE");
 
@@ -1126,13 +1524,13 @@ uint32_t Test_PM_Impl_InstallInputValidationAndUnknownPaths()
 
     std::string cfg;
     L0Test::ExpectEqU32(tr,
-                        fx.impl->Config("NoSuchApp", "0", cfg),
+                        fx.impl->Config("NoSuchApp", cfg),
                         ERROR_INVALID_PARAMETER,
                         "Config() for unknown package returns ERROR_INVALID_PARAMETER");
 
     WPEFramework::Exchange::IPackageInstaller::InstallState state = WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALLED;
     L0Test::ExpectEqU32(tr,
-                        fx.impl->PackageState("NoSuchApp", "0", state),
+                        fx.impl->PackageState("NoSuchApp", state),
                         ERROR_INVALID_PARAMETER,
                         "PackageState() for unknown package returns ERROR_INVALID_PARAMETER");
 
@@ -1151,12 +1549,12 @@ uint32_t Test_PM_Impl_GetLockedInfoAndUnlockNegativePaths()
     bool locked = false;
 
     L0Test::ExpectEqU32(tr,
-                        fx.impl->GetLockedInfo("UnknownApp", "0", unpackedPath, cfg, gatewayMetadataPath, locked),
+                        fx.impl->GetLockedInfo("UnknownApp", unpackedPath, cfg, gatewayMetadataPath, locked),
                         ERROR_INVALID_PARAMETER,
-                        "GetLockedInfo() for unknown package returns ERROR_INVALID_PARAMETER");
+                        "GetLockedInfo() for unknown package matches develop's ERROR_INVALID_PARAMETER");
 
     L0Test::ExpectEqU32(tr,
-                        fx.impl->Unlock("YouTube", "100.1.24"),
+                        fx.impl->Unlock("YouTube"),
                         ERROR_GENERAL,
                         "Unlock() without prior lock on known package returns ERROR_GENERAL");
 
@@ -1211,10 +1609,25 @@ uint32_t Test_PM_Impl_GetConfigForPackageSuccessPath()
                         fx.impl->GetConfigForPackage("/tmp/fake.pkg", id, version, cfg),
                         ERROR_NONE,
                         "GetConfigForPackage() with non-empty locator returns ERROR_NONE in UNIT_TEST path");
-
     WPEFramework::Plugin::Utils::RuntimeConfigPayload payload;
     std::string error;
+    std::string ralfPkgPath;
     bool present = false;
+    L0Test::ExpectTrue(tr, payload.Parse(cfg, error) &&
+                       payload.GetString("ralfPkgPath", ralfPkgPath, present, error) &&
+                       present && ralfPkgPath.empty(),
+                       "legacy package metadata leaves the RALF mount manifest empty");
+
+    std::string ralfCfg;
+    L0Test::ExpectEqU32(tr,
+                        fx.impl->GetConfigForPackage("/tmp/ralf-metadata.json", id, version, ralfCfg),
+                        ERROR_NONE,
+                        "GetConfigForPackage() accepts RALF package metadata");
+    L0Test::ExpectTrue(tr, payload.Parse(ralfCfg, error) &&
+                       payload.GetString("ralfPkgPath", ralfPkgPath, present, error) &&
+                       present && ralfPkgPath == "/tmp/ralf-metadata.json",
+                       "PackageManager forwards the RALF mount manifest in the JSON runtime config");
+
     std::vector<std::string> values;
     L0Test::ExpectTrue(tr, payload.Parse(cfg, error), "GetConfigForPackage() returns a valid JSON runtime payload");
     L0Test::ExpectTrue(tr,
@@ -1230,65 +1643,104 @@ uint32_t Test_PM_Impl_GetConfigForPackageSuccessPath()
     return tr.failures;
 }
 
-uint32_t Test_PM_Impl_InstallDifferentVersionWhileLocked()
+uint32_t Test_PM_Impl_InstallMultipleVersions()
 {
     L0Test::TestResult tr;
-    ImplFixture fx;
-    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+    using InstallState = WPEFramework::Exchange::IPackageInstaller::InstallState;
+    for (const bool running : {false, true}) {
+        ImplFixture fx;
+        L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+        auto* notif = new FakeInstallerNotification();
+        L0Test::ExpectEqU32(tr, fx.impl->Register(notif), ERROR_NONE, "Installer Register() succeeds");
+        uint32_t lockId = 0;
+        std::string unpackedPath;
+        std::string runtimeConfig;
+        WPEFramework::Exchange::IPackageHandler::ILockIterator* appMetadata = nullptr;
+        if (running) {
+            L0Test::ExpectEqU32(tr,
+                fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+                    lockId, unpackedPath, runtimeConfig, appMetadata), ERROR_NONE,
+                "Lock() the initial version before upgrading a running app");
+            if (appMetadata != nullptr) {
+                appMetadata->Release();
+                appMetadata = nullptr;
+            }
+        }
 
-    uint32_t lockId = 0;
-    std::string unpackedPath;
-    std::string runtimeConfig;
-    WPEFramework::Exchange::IPackageHandler::ILockIterator* appMetadata = nullptr;
-
-    L0Test::ExpectEqU32(tr,
-        fx.impl->Lock("YouTube", "100.1.24", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
-            lockId, unpackedPath, runtimeConfig, appMetadata),
-        ERROR_NONE,
-        "Lock() existing package before install");
-
-    if (appMetadata != nullptr) {
-        appMetadata->Release();
-        appMetadata = nullptr;
+        WPEFramework::Exchange::IPackageInstaller::FailReason failReason =
+            WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
+        const std::string versions[] = {"200.0.0", "300.0.0"};
+        const std::string locators[] = {"/tmp/youtube_200.pkg", "/tmp/youtube_300.pkg"};
+        for (size_t index = 0; index < 2; ++index) {
+            L0Test::ExpectEqU32(tr, fx.impl->Install("YouTube", nullptr, locators[index], failReason), ERROR_NONE,
+                "Install() a new version without installation blocking");
+            WPEFramework::Exchange::IPackageInstaller::IPackageIterator* packages = nullptr;
+            L0Test::ExpectEqU32(tr, fx.impl->ListPackages(packages), ERROR_NONE, "ListPackages() succeeds after upgrade");
+            L0Test::ExpectTrue(tr, packages != nullptr, "ListPackages() returns version records");
+            if (packages != nullptr) {
+                uint32_t installedCount = 0;
+                uint32_t uninstalledCount = 0;
+                WPEFramework::Exchange::IPackageInstaller::Package package;
+                while (packages->Next(package)) {
+                    if (package.packageId == "YouTube") {
+                        if (package.state == InstallState::INSTALLED) {
+                            ++installedCount;
+                            L0Test::ExpectEqStr(tr, package.version, versions[index], "Only the requested version is installed");
+                        } else {
+                            L0Test::ExpectTrue(tr, package.state == InstallState::UNINSTALLED,
+                                "Previous version records are UNINSTALLED");
+                            ++uninstalledCount;
+                        }
+                    }
+                }
+                L0Test::ExpectEqU32(tr, installedCount, 1, "Exactly one version is INSTALLED");
+                L0Test::ExpectEqU32(tr, uninstalledCount, index + 1, "All previous versions remain tracked");
+                packages->Release();
+            }
+            std::string metadata;
+            L0Test::ExpectEqU32(tr, fx.impl->GetConfigForInstalledPackage("YouTube", metadata), ERROR_NONE,
+                "Installed metadata is queryable after upgrade");
+            JsonObject config;
+            L0Test::ExpectTrue(tr, config.FromString(metadata), "Installed metadata is valid JSON");
+            L0Test::ExpectEqStr(tr, config["version"].String(), versions[index], "Installed metadata uses the latest version");
+        }
+        if (running) {
+            bool lockedWhileRunning = false;
+            std::string runningPath;
+            std::string runningConfig;
+            std::string runningGateway;
+            L0Test::ExpectEqU32(tr, fx.impl->GetLockedInfo("YouTube", runningPath, runningConfig, runningGateway, lockedWhileRunning), ERROR_NONE,
+                "GetLockedInfo() succeeds while the original version is running");
+            L0Test::ExpectTrue(tr, lockedWhileRunning && runningPath == "/tmp/package-locks/YouTube/100.1.24",
+                "The running app stays on the original version after upgrades");
+            L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "Unload releases the original version's lock");
+        }
+        L0Test::ExpectEqU32(tr,
+            fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+                lockId, unpackedPath, runtimeConfig, appMetadata), ERROR_NONE, "Launch selects the installed version");
+        L0Test::ExpectEqStr(tr, unpackedPath, "/tmp/package-locks/YouTube/300.0.0", "Launch uses the latest version");
+        {
+            WPEFramework::Plugin::Utils::RuntimeConfigPayload lockedPayload;
+            std::string lockedVersion;
+            std::string payloadError;
+            bool versionPresent = false;
+            L0Test::ExpectTrue(tr,
+                lockedPayload.Parse(runtimeConfig, payloadError) &&
+                lockedPayload.GetString("packageVersion", lockedVersion, versionPresent, payloadError) && versionPresent,
+                "Lock() payload reports the locked packageVersion");
+            L0Test::ExpectEqStr(tr, lockedVersion, "300.0.0", "Lock() payload identifies the version it locked");
+        }
+        if (appMetadata != nullptr) {
+            appMetadata->Release();
+        }
+        L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "Unlock() succeeds after launch");
+        for (const auto &status : notif->installStatuses) {
+            L0Test::ExpectTrue(tr, status.find("INSTALLATION_BLOCKED") == std::string::npos,
+                "Install() never reports INSTALLATION_BLOCKED");
+        }
+        L0Test::ExpectEqU32(tr, fx.impl->Unregister(notif), ERROR_NONE, "Installer Unregister() succeeds");
+        notif->Release();
     }
-
-    WPEFramework::Exchange::IPackageInstaller::FailReason failReason = WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
-    const auto install = fx.impl->Install("YouTube", "200.0.0", nullptr, "/tmp/youtube_200.pkg", failReason);
-    L0Test::ExpectEqU32(tr,
-        install,
-        ERROR_NONE,
-        "Install() succeeds while the old version is locked");
-
-    WPEFramework::Exchange::IPackageInstaller::InstallState state = WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALLED;
-    L0Test::ExpectEqU32(tr,
-        fx.impl->PackageState("YouTube", "200.0.0", state),
-        ERROR_NONE,
-        "PackageState() for new version is queryable while old version is locked");
-    L0Test::ExpectTrue(tr,
-        state == WPEFramework::Exchange::IPackageInstaller::InstallState::INSTALLED,
-        "New version is installed while old version remains locked");
-
-    L0Test::ExpectEqU32(tr,
-        fx.impl->PackageState("YouTube", "100.1.24", state),
-        ERROR_NONE,
-        "PackageState() for old version is queryable while its lock is held");
-    L0Test::ExpectTrue(tr,
-        state == WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALLED,
-        "Old version is marked uninstalled after the new version installs");
-
-    L0Test::ExpectEqU32(tr,
-        fx.impl->Unlock("YouTube", "100.1.24"),
-        ERROR_NONE,
-        "Unlock() releases the old version without processing a deferred install");
-
-    L0Test::ExpectEqU32(tr,
-        fx.impl->PackageState("YouTube", "200.0.0", state),
-        ERROR_NONE,
-        "PackageState() for new version remains queryable after unlock");
-    L0Test::ExpectTrue(tr,
-        state == WPEFramework::Exchange::IPackageInstaller::InstallState::INSTALLED,
-        "New version remains installed after unlock");
-
     return tr.failures;
 }
 
@@ -1304,7 +1756,7 @@ uint32_t Test_PM_Impl_UninstallBlockedWhileLockedThenProcessedOnUnlock()
     WPEFramework::Exchange::IPackageHandler::ILockIterator* appMetadata = nullptr;
 
     L0Test::ExpectEqU32(tr,
-        fx.impl->Lock("YouTube", "100.1.24", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
             lockId, unpackedPath, runtimeConfig, appMetadata),
         ERROR_NONE,
         "Lock() existing package before uninstall-block test");
@@ -1323,7 +1775,7 @@ uint32_t Test_PM_Impl_UninstallBlockedWhileLockedThenProcessedOnUnlock()
 
     WPEFramework::Exchange::IPackageInstaller::InstallState state = WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALLED;
     L0Test::ExpectEqU32(tr,
-        fx.impl->PackageState("YouTube", "100.1.24", state),
+        fx.impl->PackageState("YouTube", state),
         ERROR_NONE,
         "PackageState() remains queryable during blocked uninstall");
     L0Test::ExpectTrue(tr,
@@ -1331,12 +1783,12 @@ uint32_t Test_PM_Impl_UninstallBlockedWhileLockedThenProcessedOnUnlock()
         "State is UNINSTALL_BLOCKED while lock is held");
 
     L0Test::ExpectEqU32(tr,
-        fx.impl->Unlock("YouTube", "100.1.24"),
+        fx.impl->Unlock("YouTube"),
         ERROR_NONE,
         "Unlock() processes blocked uninstall");
 
     L0Test::ExpectEqU32(tr,
-        fx.impl->PackageState("YouTube", "100.1.24", state),
+        fx.impl->PackageState("YouTube", state),
         ERROR_NONE,
         "PackageState() is queryable after blocked uninstall processing");
     L0Test::ExpectTrue(tr,
@@ -1352,12 +1804,11 @@ uint32_t Test_PM_Impl_InstallFailureReasonBranches()
     ImplFixture fx;
     L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
 
-    const std::string versions[] = { "1.0.1", "1.0.2", "1.0.3" };
     const std::string ids[] = { "MismatchApp", "PersistFailApp", "VerifyFailApp" };
 
     for (size_t idx = 0; idx < 3; ++idx) {
         WPEFramework::Exchange::IPackageInstaller::FailReason failReason = WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
-        const auto rc = fx.impl->Install(ids[idx], versions[idx], nullptr, "/tmp/failure.pkg", failReason);
+        const auto rc = fx.impl->Install(ids[idx], nullptr, "/tmp/failure.pkg", failReason);
         L0Test::ExpectEqU32(tr,
             rc,
             ERROR_GENERAL,
@@ -1365,7 +1816,7 @@ uint32_t Test_PM_Impl_InstallFailureReasonBranches()
 
         WPEFramework::Exchange::IPackageInstaller::InstallState state = WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALLED;
         L0Test::ExpectEqU32(tr,
-            fx.impl->PackageState(ids[idx], versions[idx], state),
+            fx.impl->PackageState(ids[idx], state),
             ERROR_NONE,
             std::string("PackageState() is queryable after failed install for ") + ids[idx]);
         L0Test::ExpectTrue(tr,
@@ -1375,6 +1826,178 @@ uint32_t Test_PM_Impl_InstallFailureReasonBranches()
 
     return tr.failures;
 }
+
+uint32_t Test_PM_Impl_MetadataExtractionFailurePublishesInstallFailure()
+{
+    L0Test::TestResult tr;
+    ImplFixture fx;
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+
+    auto* notif = new FakeInstallerNotification();
+    L0Test::ExpectEqU32(tr, fx.impl->Register(notif), ERROR_NONE, "Installer Register() returns ERROR_NONE");
+
+    WPEFramework::Exchange::IPackageInstaller::FailReason failReason =
+        WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Install("MetadataFailApp", nullptr, "/tmp/metadata_fail.pkg", failReason),
+        ERROR_GENERAL,
+        "Install() fails when GetFileMetadata() fails");
+    L0Test::ExpectTrue(tr,
+        failReason == WPEFramework::Exchange::IPackageInstaller::FailReason::INVALID_METADATA_FAILURE,
+        "Metadata extraction failure reports INVALID_METADATA_FAILURE");
+
+    WPEFramework::Exchange::IPackageInstaller::InstallState state =
+        WPEFramework::Exchange::IPackageInstaller::InstallState::UNINSTALLED;
+    L0Test::ExpectEqU32(tr,
+        fx.impl->PackageState("MetadataFailApp", state),
+        ERROR_NONE,
+        "PackageState() is queryable after metadata extraction failure");
+    L0Test::ExpectTrue(tr,
+        state == WPEFramework::Exchange::IPackageInstaller::InstallState::INSTALL_FAILURE,
+        "Fresh package records INSTALL_FAILURE after metadata extraction failure");
+    L0Test::ExpectTrue(tr,
+        notif->lastInstallStatus.find("\"state\":\"INSTALL_FAILURE\"") != std::string::npos,
+        "Failure notification reports INSTALL_FAILURE");
+    L0Test::ExpectTrue(tr,
+        notif->lastInstallStatus.find("\"failReason\":\"INVALID_METADATA_FAILURE\"") != std::string::npos,
+        "Failure notification reports INVALID_METADATA_FAILURE");
+
+    uint32_t lockId = 0;
+    std::string unpackedPath;
+    std::string runtimeConfig;
+    WPEFramework::Exchange::IPackageHandler::ILockIterator* dependencies = nullptr;
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock("MetadataFailApp", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, unpackedPath, runtimeConfig, dependencies),
+        ERROR_INVALID_PARAMETER,
+        "Lock() rejects a package whose metadata extraction failed");
+    if (dependencies != nullptr) {
+        dependencies->Release();
+    }
+
+    L0Test::ExpectEqU32(tr, fx.impl->Unregister(notif), ERROR_NONE, "Installer Unregister() returns ERROR_NONE");
+    notif->Release();
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_RejectedUpgradePublishesFailureAndKeepsInstalled()
+{
+    L0Test::TestResult tr;
+    ImplFixture fx;
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+
+    auto* notif = new FakeInstallerNotification();
+    L0Test::ExpectEqU32(tr, fx.impl->Register(notif), ERROR_NONE, "Installer Register() returns ERROR_NONE");
+
+    using InstallState = WPEFramework::Exchange::IPackageInstaller::InstallState;
+    WPEFramework::Exchange::IPackageInstaller::FailReason failReason =
+        WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
+    const std::string packageId = "UpgradeRejectApp";
+
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Install(packageId, nullptr, "/tmp/reject_1.pkg", failReason),
+        ERROR_NONE,
+        "Initial install of UpgradeRejectApp succeeds");
+
+    // Immediate upgrade rejected by the backend.
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Install(packageId, nullptr, "/tmp/reject_2.pkg", failReason),
+        ERROR_GENERAL,
+        "Rejected upgrade returns ERROR_GENERAL");
+
+    InstallState state = InstallState::UNINSTALLED;
+    L0Test::ExpectEqU32(tr, fx.impl->PackageState(packageId, state), ERROR_NONE,
+        "PackageState() is queryable after rejected upgrade");
+    L0Test::ExpectTrue(tr, state == InstallState::INSTALLED,
+        "Rejected upgrade keeps the prior installation INSTALLED");
+
+    std::string runtimeConfig;
+    L0Test::ExpectEqU32(tr, fx.impl->Config(packageId, runtimeConfig), ERROR_NONE,
+        "Config() still succeeds for the preserved installation");
+
+    L0Test::ExpectTrue(tr,
+        notif->lastInstallStatus.find("\"state\":\"INSTALL_FAILURE\"") != std::string::npos,
+        "Rejected upgrade publishes INSTALL_FAILURE");
+    L0Test::ExpectTrue(tr,
+        notif->lastInstallStatus.find("\"version\":\"2.0.0\"") != std::string::npos,
+        "Rejected upgrade notification identifies the attempted version");
+    L0Test::ExpectTrue(tr,
+        notif->lastInstallStatus.find("\"failReason\":\"PACKAGE_MISMATCH_FAILURE\"") != std::string::npos,
+        "Rejected upgrade notification includes the failReason");
+
+    uint32_t lockId = 0;
+    std::string unpackedPath;
+    WPEFramework::Exchange::IPackageHandler::ILockIterator* appMetadata = nullptr;
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Lock(packageId, WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+            lockId, unpackedPath, runtimeConfig, appMetadata),
+        ERROR_NONE,
+        "Lock() succeeds before a rejected upgrade");
+    if (appMetadata != nullptr) {
+        appMetadata->Release();
+        appMetadata = nullptr;
+    }
+
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Install(packageId, nullptr, "/tmp/reject_2.pkg", failReason),
+        ERROR_GENERAL,
+        "Upgrade is attempted and rejected immediately while locked");
+
+    L0Test::ExpectEqU32(tr, fx.impl->PackageState(packageId, state), ERROR_NONE,
+        "PackageState() is queryable after rejection while locked");
+    L0Test::ExpectTrue(tr, state == InstallState::INSTALLED,
+        "Rejection while locked keeps the prior installation INSTALLED");
+    L0Test::ExpectTrue(tr,
+        notif->lastInstallStatus.find("\"state\":\"INSTALL_FAILURE\"") != std::string::npos,
+        "Rejection while locked immediately publishes INSTALL_FAILURE");
+    L0Test::ExpectTrue(tr,
+        notif->lastInstallStatus.find("\"version\":\"2.0.0\"") != std::string::npos,
+        "Rejection while locked identifies the attempted version");
+
+    const uint32_t notificationCount = notif->installStatusCount.load();
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock(packageId), ERROR_NONE,
+        "Unlock() releases the original version after a rejected upgrade");
+    L0Test::ExpectEqU32(tr, notif->installStatusCount.load(), notificationCount,
+        "Unlock() does not retry the rejected upgrade");
+
+    L0Test::ExpectEqU32(tr, fx.impl->Unregister(notif), ERROR_NONE, "Installer Unregister() returns ERROR_NONE");
+    notif->Release();
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_UninstallAfterRejectedUpgradeReportsUninstalled()
+{
+    L0Test::TestResult tr;
+    ImplFixture fx;
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+
+    using InstallState = WPEFramework::Exchange::IPackageInstaller::InstallState;
+    WPEFramework::Exchange::IPackageInstaller::FailReason failReason =
+        WPEFramework::Exchange::IPackageInstaller::FailReason::NONE;
+    const std::string packageId = "UpgradeRejectApp";
+
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Install(packageId, nullptr, "/tmp/reject_1.pkg", failReason),
+        ERROR_NONE,
+        "Initial install of UpgradeRejectApp 1.0.0 succeeds");
+    L0Test::ExpectEqU32(tr,
+        fx.impl->Install(packageId, nullptr, "/tmp/reject_2.pkg", failReason),
+        ERROR_GENERAL,
+        "Upgrade to 2.0.0 is rejected");
+
+    std::string errorReason;
+    L0Test::ExpectEqU32(tr, fx.impl->Uninstall(packageId, errorReason), ERROR_NONE,
+        "Uninstall() of 1.0.0 succeeds after the rejected upgrade");
+
+    InstallState state = InstallState::INSTALL_FAILURE;
+    L0Test::ExpectEqU32(tr, fx.impl->PackageState(packageId, state), ERROR_NONE,
+        "PackageState() is queryable after uninstall");
+    L0Test::ExpectTrue(tr, state == InstallState::UNINSTALLED,
+        "PackageState() reports UNINSTALLED, not the historical INSTALL_FAILURE");
+
+    return tr.failures;
+}
+
 uint32_t Test_PM_Impl_GetConfigListForInstalledPackages()
 {
     L0Test::TestResult tr;
@@ -1414,9 +2037,29 @@ uint32_t Test_PM_Impl_GetConfigForInstalledPackage()
 
     std::string config;
     L0Test::ExpectEqU32(tr,
-        fx.impl->GetConfigForInstalledPackage("SomePackageId", "1.0.0", config),
+        fx.impl->GetConfigForInstalledPackage("YouTube", config),
+        ERROR_NONE,
+        "GetConfigForInstalledPackage() passes the current installed version to the backend");
+    JsonObject installedConfig;
+    const bool parsed = installedConfig.FromString(config);
+    L0Test::ExpectTrue(tr, parsed, "Installed package metadata is valid JSON");
+    if (parsed) {
+        L0Test::ExpectEqStr(tr, installedConfig["version"].String(), std::string("100.1.24"),
+            "Installed package metadata uses the current cached version");
+    }
+
+    config.clear();
+    L0Test::ExpectEqU32(tr,
+        fx.impl->GetConfigForInstalledPackage("SomePackageId", config),
         ERROR_GENERAL,
         "GetConfigForInstalledPackage() returns ERROR_GENERAL for non-existent package");
+
+    std::string errorReason;
+    L0Test::ExpectEqU32(tr, fx.impl->Uninstall("YouTube", errorReason), ERROR_NONE,
+        "Uninstall() succeeds before querying a historical version");
+    config.clear();
+    L0Test::ExpectEqU32(tr, fx.impl->GetConfigForInstalledPackage("YouTube", config), ERROR_GENERAL,
+        "Installed metadata queries do not fall back to an UNINSTALLED version");
 
     return tr.failures;
 }
@@ -1470,6 +2113,303 @@ uint32_t Test_PM_Impl_GetRunningApplicationsUsingPackageCacheUnavailable()
         WPEFramework::Core::ERROR_UNAVAILABLE,
         "GetRunningApplicationsUsingPackage() before cache initialization returns ERROR_UNAVAILABLE");
     impl->Release();
+
+    return tr.failures;
+}
+
+// ---------------------------------------------------------------------------
+// RDKEMW-28030: applicationLifecycle payload member and shared helpers
+// ---------------------------------------------------------------------------
+
+namespace {
+
+const char* const kLifecycleBlock =
+    "{\"supportedNonActiveStates\":[\"paused\",\"suspended\"],"
+    "\"maxSuspendedSystemMemory\":\"16M\",\"maxTimeToSuspendMemoryState\":10,"
+    "\"vendorFuture\":{\"cpuThreshold\":1}}";
+
+struct LifecycleFixtureDir {
+    std::string path;
+
+    LifecycleFixtureDir()
+    {
+        char tmpl[] = "/tmp/pm_l0_lifecycle_XXXXXX";
+        const char* created = mkdtemp(tmpl);
+        path = (created != nullptr) ? created : "/tmp";
+    }
+
+    ~LifecycleFixtureDir()
+    {
+        if (path != "/tmp") {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    }
+
+    std::string Write(const std::string& name, const std::string& contents) const
+    {
+        const std::string file = path + "/" + name;
+        std::ofstream out(file);
+        out << contents;
+        return file;
+    }
+
+    // Writes a libpackage-style package list that references the given metadata files.
+    std::string WritePackageList(const std::string& name, const std::vector<std::string>& metadataPaths) const
+    {
+        std::string list = "{\"packages\":[";
+        for (size_t i = 0; i < metadataPaths.size(); ++i) {
+            list += (i == 0 ? "" : ",");
+            list += "{\"pkgMountPath\":\"" + path + "/rootfs" + std::to_string(i) + "\",\"pkgMetaDataPath\":\"" + metadataPaths[i] + "\"}";
+        }
+        list += "]}";
+        return Write(name, list);
+    }
+};
+
+std::string MetadataJson(const std::string& id, const std::string& packageType, const std::string& configurationMembers)
+{
+    return "{\"id\":\"" + id + "\",\"version\":\"100.1.24\",\"packageType\":\"" + packageType +
+        "\",\"configuration\":{" + configurationMembers + "}}";
+}
+
+struct RalfPkgPathEnv {
+    explicit RalfPkgPathEnv(const std::string& value) { setenv("PACKAGEMANAGER_TEST_RALF_PKG_PATH", value.c_str(), 1); }
+    ~RalfPkgPathEnv() { unsetenv("PACKAGEMANAGER_TEST_RALF_PKG_PATH"); }
+};
+
+// Locks the dummy package, returns Lock() and GetLockedInfo() payloads, then unlocks it.
+void LockDummyPackage(L0Test::TestResult& tr, std::string& lockPayload, std::string& lockedInfoPayload)
+{
+    ImplFixture fx;
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+
+    uint32_t lockId = 0;
+    std::string unpackedPath;
+    WPEFramework::Exchange::IPackageHandler::ILockIterator* appMetadata = nullptr;
+    L0Test::ExpectEqU32(tr,
+                        fx.impl->Lock("YouTube", WPEFramework::Exchange::IPackageHandler::LockReason::LAUNCH,
+                                      lockId, unpackedPath, lockPayload, appMetadata),
+                        ERROR_NONE,
+                        "Lock() returns ERROR_NONE regardless of lifecycle metadata");
+    if (appMetadata != nullptr) {
+        appMetadata->Release();
+    }
+
+    std::string gatewayMetadataPath;
+    bool locked = false;
+    L0Test::ExpectEqU32(tr,
+                        fx.impl->GetLockedInfo("YouTube", unpackedPath, lockedInfoPayload, gatewayMetadataPath, locked),
+                        ERROR_NONE,
+                        "GetLockedInfo() returns ERROR_NONE");
+    L0Test::ExpectTrue(tr, locked, "GetLockedInfo() reports the package as locked");
+    L0Test::ExpectEqU32(tr, fx.impl->Unlock("YouTube"), ERROR_NONE, "Unlock() returns ERROR_NONE");
+}
+
+bool PayloadMembersEqualExcept(const std::string& lhs, const std::string& rhs, const std::vector<std::string>& ignored)
+{
+    WPEFramework::Core::JSON::VariantContainer a;
+    WPEFramework::Core::JSON::VariantContainer b;
+    if (!a.FromString(lhs) || !b.FromString(rhs)) {
+        return false;
+    }
+    auto ignoredLabel = [&ignored](const std::string& label) {
+        return std::find(ignored.begin(), ignored.end(), label) != ignored.end();
+    };
+    for (const WPEFramework::Core::JSON::VariantContainer* side : { &a, &b }) {
+        const WPEFramework::Core::JSON::VariantContainer& other = (side == &a) ? b : a;
+        auto it = side->Variants();
+        while (it.Next()) {
+            const std::string label = it.Label();
+            if (ignoredLabel(label)) {
+                continue;
+            }
+            if (!other.HasLabel(label.c_str())) {
+                return false;
+            }
+            WPEFramework::Core::JSON::VariantContainer mineWrapper;
+            WPEFramework::Core::JSON::VariantContainer theirsWrapper;
+            mineWrapper[label.c_str()] = it.Current();
+            theirsWrapper[label.c_str()] = other[label.c_str()];
+            std::string mine;
+            std::string theirs;
+            mineWrapper.ToString(mine);
+            theirsWrapper.ToString(theirs);
+            if (mine != theirs) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool PayloadHasLifecycle(const std::string& payloadText, std::string& lifecycle)
+{
+    WPEFramework::Plugin::Utils::RuntimeConfigPayload payload;
+    std::string error;
+    bool present = false;
+    return payload.Parse(payloadText, error) && payload.GetObject("applicationLifecycle", lifecycle, present, error) && present;
+}
+
+} // namespace
+
+uint32_t Test_PM_Impl_RuntimeConfigPayloadObjectAccessors()
+{
+    L0Test::TestResult tr;
+    std::string error;
+    std::string serialized;
+    bool present = true;
+
+    WPEFramework::Plugin::Utils::RuntimeConfigPayload payload;
+    L0Test::ExpectTrue(tr, payload.Parse("{\"appPath\":\"/opt/app\"}", error), "Base payload parses");
+    L0Test::ExpectTrue(tr, payload.SetObject("applicationLifecycle", kLifecycleBlock, error), "SetObject() accepts a JSON object");
+    L0Test::ExpectTrue(tr, payload.Serialize(serialized, error), "Payload with nested object serializes");
+
+    WPEFramework::Plugin::Utils::RuntimeConfigPayload decoded;
+    std::string object;
+    L0Test::ExpectTrue(tr, decoded.Parse(serialized, error), "Serialized payload parses");
+    L0Test::ExpectTrue(tr, decoded.GetObject("applicationLifecycle", object, present, error) && present,
+                       "GetObject() returns the nested object");
+    WPEFramework::Core::JSON::VariantContainer lifecycle;
+    L0Test::ExpectTrue(tr, lifecycle.FromString(object), "Returned object is valid JSON");
+    L0Test::ExpectTrue(tr, lifecycle.HasLabel("vendorFuture") && lifecycle["vendorFuture"].Object().HasLabel("cpuThreshold"),
+                       "Nested unknown members survive the round trip");
+    L0Test::ExpectEqStr(tr, lifecycle["maxSuspendedSystemMemory"].String(), "16M", "String members survive the round trip");
+    std::string appPath;
+    L0Test::ExpectTrue(tr, decoded.GetString("appPath", appPath, present, error) && present && appPath == "/opt/app",
+                       "Other payload members are preserved");
+
+    std::string before;
+    L0Test::ExpectTrue(tr, payload.Serialize(before, error), "Payload serializes before invalid SetObject()");
+    L0Test::ExpectTrue(tr, !payload.SetObject("applicationLifecycle", "[1,2]", error), "SetObject() rejects a JSON array");
+    L0Test::ExpectTrue(tr, !payload.SetObject("applicationLifecycle", "{not json", error), "SetObject() rejects invalid JSON");
+    L0Test::ExpectTrue(tr, !payload.SetObject("applicationLifecycle", "", error), "SetObject() rejects empty input");
+    std::string after;
+    L0Test::ExpectTrue(tr, payload.Serialize(after, error), "Payload serializes after invalid SetObject()");
+    L0Test::ExpectEqStr(tr, after, before, "Rejected SetObject() leaves the payload unchanged");
+
+    L0Test::ExpectTrue(tr, decoded.GetObject("missing", object, present, error) && !present,
+                       "GetObject() on a missing key reports present=false");
+    L0Test::ExpectTrue(tr, !decoded.GetObject("appPath", object, present, error) && present,
+                       "GetObject() on a non-object member fails");
+
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_ParseMemorySize()
+{
+    L0Test::TestResult tr;
+    uint64_t bytes = 0;
+
+    L0Test::ExpectTrue(tr, Utils::ParseMemorySize("16M", bytes) && bytes == 16777216ULL, "\"16M\" is 16777216 bytes");
+    L0Test::ExpectTrue(tr, Utils::ParseMemorySize("100B", bytes) && bytes == 100ULL, "\"100B\" is 100 bytes");
+    L0Test::ExpectTrue(tr, Utils::ParseMemorySize("1g", bytes) && bytes == 1073741824ULL, "\"1g\" is 1073741824 bytes");
+    L0Test::ExpectTrue(tr, Utils::ParseMemorySize("512KB", bytes) && bytes == 524288ULL, "\"512KB\" is 524288 bytes");
+    L0Test::ExpectTrue(tr, Utils::ParseMemorySize("2mb", bytes) && bytes == 2097152ULL, "\"2mb\" is 2097152 bytes");
+    L0Test::ExpectTrue(tr, Utils::ParseMemorySize("4096", bytes) && bytes == 4096ULL, "Plain number is bytes");
+
+    bytes = 7;
+    L0Test::ExpectTrue(tr, !Utils::ParseMemorySize("16X", bytes), "Unknown suffix is rejected");
+    L0Test::ExpectTrue(tr, !Utils::ParseMemorySize("", bytes), "Empty input is rejected");
+    L0Test::ExpectTrue(tr, !Utils::ParseMemorySize("M", bytes), "Missing digits are rejected");
+    L0Test::ExpectTrue(tr, !Utils::ParseMemorySize("16MBx", bytes), "Trailing characters are rejected");
+    L0Test::ExpectTrue(tr, !Utils::ParseMemorySize("16BB", bytes), "Double byte suffix is rejected");
+    L0Test::ExpectTrue(tr, !Utils::ParseMemorySize("-1M", bytes), "Negative values are rejected");
+    L0Test::ExpectTrue(tr, !Utils::ParseMemorySize("99999999999999999999", bytes), "Overflowing numbers are rejected");
+    L0Test::ExpectTrue(tr, !Utils::ParseMemorySize("17179869184G", bytes), "Overflowing multiplication is rejected");
+    L0Test::ExpectTrue(tr, bytes == 7, "Rejected input leaves the output unchanged");
+
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_LockAddsApplicationLifecycle()
+{
+    L0Test::TestResult tr;
+
+    std::string baselinePayload;
+    std::string baselineLockedInfo;
+    LockDummyPackage(tr, baselinePayload, baselineLockedInfo);
+    std::string lifecycle;
+    L0Test::ExpectTrue(tr, !PayloadHasLifecycle(baselinePayload, lifecycle),
+                       "Without ralfPkgPath the payload has no applicationLifecycle");
+
+    LifecycleFixtureDir dir;
+    const std::string runtimeMeta = dir.Write("runtime.json",
+        MetadataJson("com.rdk.runtime", "runtime", "\"urn:rdk:config:application-lifecycle\":{\"supportedNonActiveStates\":[]}"));
+    const std::string appMeta = dir.Write("app.json",
+        MetadataJson("YouTube", "application",
+                     std::string("\"urn:rdk:config:memory\":{\"system\":\"256M\"},\"urn:rdk:config:application-lifecycle\":") + kLifecycleBlock));
+    const std::string ralfPkgPath = dir.WritePackageList("full_list.json", { runtimeMeta, appMeta });
+    RalfPkgPathEnv env(ralfPkgPath);
+
+    std::string lockPayload;
+    std::string lockedInfoPayload;
+    LockDummyPackage(tr, lockPayload, lockedInfoPayload);
+
+    L0Test::ExpectTrue(tr, PayloadHasLifecycle(lockPayload, lifecycle), "Lock() payload contains applicationLifecycle");
+    WPEFramework::Core::JSON::VariantContainer block;
+    L0Test::ExpectTrue(tr, block.FromString(lifecycle), "applicationLifecycle is a JSON object");
+    L0Test::ExpectEqStr(tr, block["maxSuspendedSystemMemory"].String(), "16M", "maxSuspendedSystemMemory is copied unchanged");
+    L0Test::ExpectEqStr(tr, block["maxTimeToSuspendMemoryState"].Value(), "10", "maxTimeToSuspendMemoryState is copied unchanged");
+    L0Test::ExpectTrue(tr, block["supportedNonActiveStates"].Array().Length() == 2,
+                       "The application's states are used, not the runtime dependency's");
+    L0Test::ExpectTrue(tr, block.HasLabel("vendorFuture") && block["vendorFuture"].Object().HasLabel("cpuThreshold"),
+                       "Unknown lifecycle members are preserved");
+
+    std::string lockedLifecycle;
+    L0Test::ExpectTrue(tr, PayloadHasLifecycle(lockedInfoPayload, lockedLifecycle) && lockedLifecycle == lifecycle,
+                       "GetLockedInfo() returns the same applicationLifecycle");
+    L0Test::ExpectTrue(tr, PayloadMembersEqualExcept(lockPayload, baselinePayload, { "applicationLifecycle", "ralfPkgPath" }),
+                       "Every other payload member is unchanged");
+
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_LockWithoutApplicationLifecycle()
+{
+    L0Test::TestResult tr;
+    LifecycleFixtureDir dir;
+
+    struct Case {
+        const char* name;
+        std::string ralfPkgPath;
+    };
+    const std::vector<Case> cases = {
+        { "metadata without the lifecycle block",
+          dir.WritePackageList("noblock_list.json", { dir.Write("noblock.json", MetadataJson("YouTube", "application", "\"urn:rdk:config:memory\":{\"system\":\"256M\"}")) }) },
+        { "lifecycle block that is not an object",
+          dir.WritePackageList("notobject_list.json", { dir.Write("notobject.json", MetadataJson("YouTube", "application", "\"urn:rdk:config:application-lifecycle\":[\"paused\"]")) }) },
+        { "malformed metadata file",
+          dir.WritePackageList("malformed_list.json", { dir.Write("malformed.json", "{\"id\":\"YouTube\",\"configuration\":") }) },
+        { "metadata whose id does not match",
+          dir.WritePackageList("other_list.json", { dir.Write("other.json", MetadataJson("OtherApp", "application", std::string("\"urn:rdk:config:application-lifecycle\":") + kLifecycleBlock)) }) },
+        { "metadata file that does not exist",
+          dir.WritePackageList("missing_meta_list.json", { dir.path + "/does-not-exist.json" }) },
+        { "package list that does not exist",
+          dir.path + "/missing_metadata.json" },
+        { "malformed package list",
+          dir.Write("badlist.json", "{\"packages\":{}}") },
+    };
+
+    for (const Case& c : cases) {
+        RalfPkgPathEnv env(c.ralfPkgPath);
+        std::string lockPayload;
+        std::string lockedInfoPayload;
+        LockDummyPackage(tr, lockPayload, lockedInfoPayload);
+
+        std::string lifecycle;
+        L0Test::ExpectTrue(tr, !PayloadHasLifecycle(lockPayload, lifecycle),
+                           std::string("Lock() payload omits applicationLifecycle for ") + c.name);
+        L0Test::ExpectTrue(tr, !PayloadHasLifecycle(lockedInfoPayload, lifecycle),
+                           std::string("GetLockedInfo() payload omits applicationLifecycle for ") + c.name);
+        WPEFramework::Plugin::Utils::RuntimeConfigPayload payload;
+        std::string error;
+        std::string ralfPkgPath;
+        bool present = false;
+        L0Test::ExpectTrue(tr, payload.Parse(lockPayload, error) && payload.GetString("ralfPkgPath", ralfPkgPath, present, error) &&
+                               present && ralfPkgPath == c.ralfPkgPath,
+                           std::string("Payload still reports ralfPkgPath for ") + c.name);
+    }
 
     return tr.failures;
 }

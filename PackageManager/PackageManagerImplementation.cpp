@@ -25,8 +25,12 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <limits>
 #include <mutex>
+#include <sstream>
 #include <sys/statvfs.h>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -69,10 +73,10 @@ namespace Plugin {
 
     RDKAM_DEFINE_TELEMETRY_CLIENT(WPEFramework::Plugin::PackageManagerTelemetryReporting, "packageManagerBootstrapTime")
 
-    SERVICE_REGISTRATION(PackageManagerImplementation, 1, 0);
+    SERVICE_REGISTRATION(PackageManagerImplementation, 2, 0);
 
     #define CHECK_CACHE() { if ((!cacheInitialized) || (packageImpl.get() == nullptr)) { \
-        LOGERR("Cache is not initialized!"); \
+        LOGTRACE("Cache is not initialized!"); \
         return Core::ERROR_UNAVAILABLE; \
     }}
 
@@ -291,7 +295,7 @@ namespace Plugin {
     }
 
     void PackageManagerImplementation::recordAndPublishTelemetryData(const std::string& marker, const std::string& appId,
-                                                                     time_t requestTime, PackageManagerImplementation::PackageFailureErrorCode errorCode,
+                                                                     time_t requestTime,
                                                                      const std::string& runtimeId, const std::string& runtimeVersion,
                                                                      int count, const std::string& backend)
     {
@@ -299,7 +303,6 @@ namespace Plugin {
             marker,
             appId,
             requestTime,
-            static_cast<int>(errorCode),
             runtimeId,
             runtimeVersion,
             count,
@@ -487,22 +490,29 @@ namespace Plugin {
 
 
     // IPackageInstaller methods
-    Core::hresult PackageManagerImplementation::Install(const string &packageId, const string &version,
+    Core::hresult PackageManagerImplementation::Install(const string &packageId,
         IPackageInstaller::IKeyValueIterator* const& additionalMetadata,
         const string &fileLocator, Exchange::IPackageInstaller::FailReason &failReason)
     {
         Core::hresult result = Core::ERROR_GENERAL;
-        PackageManagerImplementation::PackageFailureErrorCode packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE;
         /* Get current timestamp at the start of Install for telemetry */
         time_t requestTime = getCurrentTimestamp();
 
         CHECK_CACHE()
         if (fileLocator.empty()) {
-            recordAndPublishTelemetryData(TELEMETRY_MARKER_INSTALL_ERROR, packageId, requestTime, PackageManagerImplementation::PackageFailureErrorCode::ERROR_SIGNATURE_VERIFICATION_FAILURE);
-            LOGERR("fileLocator is empty '%s' ver:'%s'", packageId.c_str(), version.c_str());
+            PackageManagerTelemetryReporting::getInstance().publishAppPackageInstallErrorTelemetry(
+                packageId, string(), "SIGNATURE_INVALID");
+            LOGERR("fileLocator is empty '%s'", packageId.c_str());
             return Core::ERROR_INVALID_SIGNATURE;
         }
-        LOGDBG("Installing '%s' ver:'%s' fileLocator: '%s'", packageId.c_str(), version.c_str(), fileLocator.c_str());
+        std::error_code packageSizeError;
+        const std::uintmax_t packageSizeBytes = std::filesystem::file_size(fileLocator, packageSizeError);
+        const bool packageSizeAvailable = !packageSizeError &&
+            (packageSizeBytes <= std::numeric_limits<uint64_t>::max());
+        const uint64_t packageSize = packageSizeAvailable
+            ? static_cast<uint64_t>(packageSizeBytes)
+            : 0;
+        LOGDBG("Installing '%s' fileLocator: '%s'", packageId.c_str(), fileLocator.c_str());
 
         packagemanager::NameValues keyValues;
         if (additionalMetadata != nullptr) {
@@ -514,6 +524,25 @@ namespace Plugin {
         }
 
         std::lock_guard<std::recursive_mutex> lock(mtxState);
+        string attemptedPackageId = packageId;
+        string version;
+        packagemanager::ConfigMetaData fileMetadata;
+        const packagemanager::Result metadataResult =
+            packageImpl->GetFileMetadata(fileLocator, attemptedPackageId, version, fileMetadata);
+        if ((metadataResult != packagemanager::SUCCESS) ||
+            attemptedPackageId != packageId || version.empty()) {
+            LOGERR("Failed to get valid artifact metadata for packageId: %s", packageId.c_str());
+            const bool idMismatch = (metadataResult == packagemanager::SUCCESS) && !version.empty() && (attemptedPackageId != packageId);
+            failReason = idMismatch ? FailReason::PACKAGE_MISMATCH_FAILURE : FailReason::INVALID_METADATA_FAILURE;
+            PackageManagerTelemetryReporting::getInstance().publishAppPackageInstallErrorTelemetry(
+                packageId, version, idMismatch ? "VERSION_MISMATCH" : "METADATA_INVALID");
+            State failure;
+            failure.installState = InstallState::INSTALL_FAILURE;
+            failure.failReason = failReason;
+            NotifyInstallStatus(packageId, string(), failure);
+            return Core::ERROR_GENERAL;
+        }
+
         bool bNewEntry = false;
         StateKey key { packageId, version };
         auto it = mState.find( key );
@@ -553,20 +582,63 @@ namespace Plugin {
             }
 
              if (result != Core::ERROR_NONE) {
-                packageFailureErrorCode = (state.failReason == FailReason::PACKAGE_MISMATCH_FAILURE)
-                    ? PackageManagerImplementation::PackageFailureErrorCode::ERROR_PACKAGE_MISMATCH_FAILURE
-                    : PackageManagerImplementation::PackageFailureErrorCode::ERROR_SIGNATURE_VERIFICATION_FAILURE;
+                string errorTelemetry;
+                switch (state.failReason) {
+                    case FailReason::PACKAGE_MISMATCH_FAILURE:
+                        errorTelemetry = "VERSION_MISMATCH";
+                        break;
+                    case FailReason::INVALID_METADATA_FAILURE:
+                        errorTelemetry = "METADATA_INVALID";
+                        break;
+                    case FailReason::PERSISTENCE_FAILURE:
+                        errorTelemetry = "STORAGE_WRITE_ERROR";
+                        break;
+                    case FailReason::SIGNATURE_VERIFICATION_FAILURE:
+                        errorTelemetry = "SIGNATURE_INVALID";
+                        break;
+                    case FailReason::GENERAL_FAILURE:
+                    case FailReason::NONE:
+                    default:
+                        LOGWARN("AppPackageInstallError not published for unclassified install failure (reason=%d)",
+                            static_cast<int>(state.failReason));
+                        break;
+                }
 
+                if (!errorTelemetry.empty()) {
+                    PackageManagerTelemetryReporting::getInstance().publishAppPackageInstallErrorTelemetry(
+                        packageId, version, errorTelemetry);
+                }
             }
-            recordAndPublishTelemetryData(((PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE == packageFailureErrorCode) ? TELEMETRY_MARKER_INSTALL_TIME : TELEMETRY_MARKER_INSTALL_ERROR),
-                                                        packageId,
-                                                        requestTime,
-                                                        packageFailureErrorCode);
+            if (Core::ERROR_NONE == result) {
+                recordAndPublishTelemetryData(TELEMETRY_MARKER_INSTALL_TIME, packageId, requestTime);
+            }
         }
 
         if (bNewEntry) {
             LOGDBG("Inserting id: %s ver: %s ", key.first.c_str(), key.second.c_str());
             mState.insert( { key, state } );
+        }
+
+        if (Core::ERROR_NONE == result) {
+            if (packageSizeAvailable) {
+                const time_t completionTime = getCurrentTimestamp();
+                if (completionTime >= requestTime) {
+                    PackageManagerTelemetryReporting::getInstance().publishAppPackageInstallCompleteTelemetry(
+                        packageId,
+                        version,
+                        packageSize,
+                        static_cast<uint64_t>(completionTime - requestTime));
+                } else {
+                    LOGWARN("AppPackageInstallComplete telemetry skipped for packageId=%s: invalid install duration",
+                        packageId.c_str());
+                }
+            } else {
+                const std::string sizeError = packageSizeError
+                    ? packageSizeError.message()
+                    : "package size exceeds telemetry range";
+                LOGWARN("AppPackageInstallComplete telemetry skipped for packageId=%s: %s",
+                    packageId.c_str(), sizeError.c_str());
+            }
         }
 
         return result;
@@ -575,19 +647,20 @@ namespace Plugin {
     Core::hresult PackageManagerImplementation::Uninstall(const string &packageId, string &errorReason )
     {
         Core::hresult result = Core::ERROR_GENERAL;
-        string version = GetInstalledVersion(packageId);
 
-        PackageManagerImplementation::PackageFailureErrorCode packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE;
+        string errorTelemetry;
         /* Get current timestamp at the start of Uninstall for telemetry */
         time_t requestTime = getCurrentTimestamp();
 
-        LOGDBG("Uninstalling id: '%s' ver: '%s'", packageId.c_str(), version.c_str());
+        LOGDBG("Uninstalling id: '%s'", packageId.c_str());
         CHECK_CACHE()
 
         std::lock_guard<std::recursive_mutex> lock(mtxState);
-        auto it = mState.find( { packageId, version } );
+        string version;
+        auto it = mState.find({packageId, GetInstalledVersion(packageId)});
         if (it != mState.end()) {
             auto &state = it->second;
+            version = it->first.second;
             if (state.mLockCount == 0) {
                 if (nullptr == mStorageManagerObject) {
                     LOGINFO("Create StorageManager object");
@@ -595,7 +668,6 @@ namespace Plugin {
                         LOGERR("Failed to create StorageManager");
                     }
                 }
-                ASSERT (nullptr != mStorageManagerObject);
                 if (nullptr != mStorageManagerObject) {
                     // Step 1: Notify that uninstall is in progress
                     state.installState = InstallState::UNINSTALLING;
@@ -615,7 +687,7 @@ namespace Plugin {
                         } else {
                             LOGERR("DeleteStorage failed after successful Uninstall, errorReason [%s]", errorReason.c_str());
                             LOGWARN("Package binaries removed but storage remains at /opt/persistent/storageManager/%s", packageId.c_str());
-                            packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_PERSISTENCE_FAILURE;
+                            errorTelemetry = "UNINSTALL_STORAGE_CLEANUP_FAILED";
 
                             // Design decision: Return ERROR_NONE because primary operation (package removal) succeeded.
                             // Storage cleanup is advisory; state accurately reflects UNINSTALLED.
@@ -634,20 +706,20 @@ namespace Plugin {
                         // Map uninstall failure to fail reason for client notification
                         switch (pmResult) {
                             case packagemanager::Result::VERSION_MISMATCH:
-                                packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_PACKAGE_MISMATCH_FAILURE;
+                                errorTelemetry = "UNINSTALL_VERSION_MISMATCH";
                                 state.failReason = FailReason::PACKAGE_MISMATCH_FAILURE;
                                 break;
                             case packagemanager::Result::PERSISTENCE_FAILURE:
-                                packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_PERSISTENCE_FAILURE;
+                                errorTelemetry = "UNINSTALL_STORAGE_CLEANUP_FAILED";
                                 state.failReason = FailReason::PERSISTENCE_FAILURE;
                                 break;
                             case packagemanager::Result::VERIFICATION_FAILURE:
-                                packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_SIGNATURE_VERIFICATION_FAILURE;
+                                errorTelemetry = "UNINSTALL_SIGNATURE_INVALID";
                                 state.failReason = FailReason::SIGNATURE_VERIFICATION_FAILURE;
                                 break;
                             case packagemanager::Result::FAILED:
                             default:
-                                packageFailureErrorCode = PackageManagerImplementation::PackageFailureErrorCode::ERROR_INVALID_METADATA_FAILURE;
+                                errorTelemetry = "UNINSTALL_FAILED";
                                 state.failReason = FailReason::GENERAL_FAILURE;
                                 break;
                         }
@@ -655,6 +727,9 @@ namespace Plugin {
                         // Notify clients of uninstall failure
                         NotifyInstallStatus(packageId, version, state);
                     }
+                } else {
+                    result = Core::ERROR_GENERAL;
+                    errorTelemetry = "UNINSTALL_FAILED";
                 }
             } else {
                 state.installState = InstallState::UNINSTALLING;
@@ -665,18 +740,19 @@ namespace Plugin {
                 NotifyInstallStatus(packageId, version, state);
             } // mLockCount == 0
         } else {
-            LOGERR("Package: %s Version: %s Not found", packageId.c_str(), version.c_str());
+            LOGERR("Package: %s Not found", packageId.c_str());
 
             result = Core::ERROR_INVALID_PARAMETER;
 
-            packageFailureErrorCode =
-                PackageManagerImplementation::PackageFailureErrorCode::ERROR_VERSION_NOT_FOUND;
+            errorTelemetry = "UNINSTALL_VERSION_NOT_FOUND";
         }
 
-        recordAndPublishTelemetryData(((PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE == packageFailureErrorCode) ? TELEMETRY_MARKER_UNINSTALL_TIME : TELEMETRY_MARKER_UNINSTALL_ERROR),
-                                                    packageId,
-                                                    requestTime,
-                                                    packageFailureErrorCode);
+        if (!errorTelemetry.empty()) {
+            PackageManagerTelemetryReporting::getInstance().publishAppPackageInstallErrorTelemetry(
+                packageId, version, errorTelemetry);
+        } else {
+            recordAndPublishTelemetryData(TELEMETRY_MARKER_UNINSTALL_TIME, packageId, requestTime);
+        }
         return result;
     }
 
@@ -707,30 +783,14 @@ namespace Plugin {
         return result;
     }
 
-    Core::hresult PackageManagerImplementation::Config(const string &packageId, const string &version, string& runtimeConfigPayload)
+    Core::hresult PackageManagerImplementation::Config(const string &packageId, string& runtimeConfigPayload)
     {
         CHECK_CACHE()
-        LOGDBG("id: '%s' ver: '%s'", packageId.c_str(), version.c_str());
+        LOGDBG("id: '%s'", packageId.c_str());
         Core::hresult result = Core::ERROR_GENERAL;
         std::lock_guard<std::recursive_mutex> lock(mtxState);
 
-        StateMap::iterator it = mState.end();
-        if (!version.empty()) {
-            it = mState.find( { packageId, version } );
-        } else {
-            // No version supplied — find the first INSTALLED entry for this packageId.
-            // StateMap is sorted by {packageId, version}, so all entries for a given
-            // packageId are contiguous; lower_bound gives the first one efficiently.
-            for (auto candidate = mState.lower_bound({packageId, ""});
-                 candidate != mState.end() && candidate->first.first == packageId;
-                 ++candidate) {
-                if (candidate->second.installState == InstallState::INSTALLED) {
-                    it = candidate;
-                    break;
-                }
-            }
-        }
-
+        StateMap::iterator it = mState.find({packageId, GetInstalledVersion(packageId)});
         if (it != mState.end()) {
             auto &state = it->second;
             if (state.installState == InstallState::INSTALLED) {
@@ -738,28 +798,34 @@ namespace Plugin {
                 result = Core::ERROR_NONE;
             }
         } else {
-            LOGERR("Package: %s Version: %s Not found", packageId.c_str(), version.c_str());
-            result = Core::ERROR_INVALID_PARAMETER;
+            const auto known = mState.lower_bound({packageId, string()});
+            if (known == mState.end() || known->first.first != packageId) {
+                LOGERR("Package: %s Not found", packageId.c_str());
+                result = Core::ERROR_INVALID_PARAMETER;
+            }
         }
 
         return result;
     }
 
-    Core::hresult PackageManagerImplementation::PackageState(const string &packageId, const string &version,
+    Core::hresult PackageManagerImplementation::PackageState(const string &packageId,
         Exchange::IPackageInstaller::InstallState &installState)
     {
         CHECK_CACHE()
-        LOGDBG("id: '%s' ver: '%s'", packageId.c_str(), version.c_str());
+        LOGDBG("id: '%s'", packageId.c_str());
         Core::hresult result = Core::ERROR_NONE;
         std::lock_guard<std::recursive_mutex> lock(mtxState);
 
-        auto it = mState.find( { packageId, version } );
+        auto it = mState.find({packageId, GetInstalledVersion(packageId)});
+        const auto last = mLastInstallState.find(packageId);
         if (it != mState.end()) {
-            auto &state = it->second;
-            installState = state.installState;
-            LOGDBG("id: '%s' ver: '%s' state: %s", packageId.c_str(), version.c_str(), getInstallState(installState).c_str());
+            installState = it->second.installState;
+            LOGDBG("id: '%s' state: %s", packageId.c_str(), getInstallState(installState).c_str());
+        } else if (last != mLastInstallState.end()) {
+            installState = last->second;
+            LOGDBG("id: '%s' last state: %s", packageId.c_str(), getInstallState(installState).c_str());
         } else {
-            LOGERR("Package: %s Version: %s Not found", packageId.c_str(), version.c_str());
+            LOGERR("Package: %s Not found", packageId.c_str());
             result = Core::ERROR_INVALID_PARAMETER;
         }
 
@@ -803,7 +869,7 @@ namespace Plugin {
 
     // IPackageHandler methods
     Core::hresult PackageManagerImplementation::Lock(
-        const string &packageId, const string &version, const Exchange::IPackageHandler::LockReason &lockReason,
+        const string &packageId, const Exchange::IPackageHandler::LockReason &lockReason,
         uint32_t &lockId, string &unpackedPath, string& runtimeConfigPayload, Exchange::IPackageHandler::ILockIterator*& appMetadata
         )
     {
@@ -811,19 +877,34 @@ namespace Plugin {
         /* Get current timestamp at the start of Lock for telemetry */
         time_t requestTime = getCurrentTimestamp();
 
-        LOGDBG("id: %s ver: %s reason=%u", packageId.c_str(), version.c_str(), (uint8_t) lockReason);
+        LOGDBG("id: %s reason=%u", packageId.c_str(), (uint8_t) lockReason);
         CHECK_CACHE()
 
         std::lock_guard<std::recursive_mutex> lock(mtxState);
+#ifdef USE_LIBPACKAGE_RALF
+        if (mPendingRuntimeUnlocks.find(packageId) != mPendingRuntimeUnlocks.end()) {
+            LOGWARN("Cannot lock package %s while runtime unlock cleanup is pending", packageId.c_str());
+            return Core::ERROR_INPROGRESS;
+        }
+#endif
         packagemanager::ConfigMetaData config;      // XXX: cleanup
         packagemanager::NameValues locks;
-        result = LockPackage(packageId, version, lockReason, lockId, unpackedPath, config, locks);
+        const string installedVersion = GetInstalledVersion(packageId);
+        for (auto it = mState.lower_bound({packageId, string()});
+             it != mState.end() && it->first.first == packageId; ++it) {
+            if (it->second.mLockCount > 0 && it->first.second != installedVersion) {
+                LOGWARN("Cannot lock package %s:%s while version %s is still locked",
+                    packageId.c_str(), installedVersion.c_str(), it->first.second.c_str());
+                return Core::ERROR_INPROGRESS;
+            }
+        }
+        result = LockPackage(packageId, installedVersion, lockReason, lockId, unpackedPath, config, locks);
         if (result == packagemanager::SUCCESS) {
             // Lock Runtime
-            auto it = mState.find( { packageId, version } );
+            auto it = mState.find({packageId, installedVersion});
             if (it != mState.end()) {
                 auto &state = it->second;
-
+                const string &version = it->first.second;
                 state.additionalLocks.clear();
                 string runtimeId, runtimeVersion;
                 bool runtimeLocked = false;
@@ -881,7 +962,6 @@ namespace Plugin {
                 recordAndPublishTelemetryData(TELEMETRY_MARKER_LAUNCH_TIME,
                                                             packageId,
                                                             requestTime,
-                                                            PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE,
                                                             runtimeId.empty() ? "" : runtimeId,
                                                             runtimeVersion.empty() ? "" : runtimeVersion);
 
@@ -891,7 +971,8 @@ namespace Plugin {
                 } else {
                     unpackedPath = state.unpackedPath;
                 }
-                if (!updateRuntimeConfigString(state.runtimeConfigPayload, "unpackedPath", state.unpackedPath)) {
+                if (!updateRuntimeConfigString(state.runtimeConfigPayload, "unpackedPath", state.unpackedPath) ||
+                    !updateRuntimeConfigString(state.runtimeConfigPayload, "packageVersion", version)) {
                     if (runtimeLocked) {
                         UnlockPackage(rtPackageId, rtVersion);
                     }
@@ -910,7 +991,7 @@ namespace Plugin {
                 getRuntimeConfigString(state.runtimeConfigPayload, "runtimePath", runtimePath);
                 LOGDBG("%s:%s appPath: %s runtimePath: %s", packageId.c_str(), version.c_str(), appPath.c_str(), runtimePath.c_str());
             } else {
-                LOGERR("Package: %s Version: %s Not found", packageId.c_str(), version.c_str());    // This should never happen
+                LOGERR("Package: %s Not found", packageId.c_str());    // This should never happen
             }
         }
 
@@ -944,6 +1025,9 @@ namespace Plugin {
                     // save the new config in state
                     string runtimeConfigPayload;
                     if (getRuntimeConfig(config, runtimeConfigPayload)) {
+                        if (!config.ralfPkgPath.empty()) {
+                            addApplicationLifecycle(packageId, config.ralfPkgPath, runtimeConfigPayload);
+                        }
                         state.runtimeConfigPayload = std::move(runtimeConfigPayload);
                         lockId = ++state.mLockCount;
                         LOGDBG("Locked. id: %s ver: %s additionalLocks=%zu", packageId.c_str(), version.c_str(), state.additionalLocks.size());
@@ -1007,11 +1091,84 @@ namespace Plugin {
         return true;
     }
 
+    namespace {
+        bool readJsonObjectFile(const string &path, JsonObject &object)
+        {
+            std::ifstream file(path);
+            if (!file.is_open()) {
+                return false;
+            }
+            std::stringstream contents;
+            contents << file.rdbuf();
+            return object.FromString(contents.str());
+        }
+    }
+
+    // Copies the locked package's urn:rdk:config:application-lifecycle metadata, unchanged,
+    // into the payload as "applicationLifecycle". Failures leave the payload untouched.
+    void PackageManagerImplementation::addApplicationLifecycle(const string &packageId, const string &ralfPkgPath, string &runtimeConfigPayload)
+    {
+        static const char *kLifecycleUrn = "urn:rdk:config:application-lifecycle";
+
+        JsonObject packageList;
+        if (!readJsonObjectFile(ralfPkgPath, packageList) || !packageList.HasLabel("packages") ||
+            (packageList["packages"].Content() != JsonValue::type::ARRAY)) {
+            LOGWARN("Lifecycle metadata unavailable for %s: cannot read package list '%s'", packageId.c_str(), ralfPkgPath.c_str());
+            return;
+        }
+
+        const JsonArray packages = packageList["packages"].Array();
+        for (uint16_t index = 0; index < packages.Length(); ++index) {
+            if (packages[index].Content() != JsonValue::type::OBJECT) {
+                continue;
+            }
+            const JsonObject entry = packages[index].Object();
+            if (!entry.HasLabel("pkgMetaDataPath") || (entry["pkgMetaDataPath"].Content() != JsonValue::type::STRING)) {
+                continue;
+            }
+            const string metadataPath = entry["pkgMetaDataPath"].String();
+            JsonObject metadata;
+            if (!readJsonObjectFile(metadataPath, metadata)) {
+                LOGWARN("Lifecycle metadata: cannot read package metadata '%s'", metadataPath.c_str());
+                continue;
+            }
+            if (!metadata.HasLabel("id") || (metadata["id"].Content() != JsonValue::type::STRING) ||
+                (metadata["id"].String() != packageId)) {
+                continue;
+            }
+            if (!metadata.HasLabel("configuration") || (metadata["configuration"].Content() != JsonValue::type::OBJECT)) {
+                return;
+            }
+            const JsonObject configuration = metadata["configuration"].Object();
+            if (!configuration.HasLabel(kLifecycleUrn)) {
+                return;
+            }
+            if (configuration[kLifecycleUrn].Content() != JsonValue::type::OBJECT) {
+                LOGWARN("Lifecycle metadata for %s is not an object; ignoring", packageId.c_str());
+                return;
+            }
+
+            string lifecycle;
+            Utils::RuntimeConfigPayload payload;
+            string updatedPayload;
+            string error;
+            if (!configuration[kLifecycleUrn].Object().ToString(lifecycle) || !payload.Parse(runtimeConfigPayload, error) ||
+                !payload.SetObject("applicationLifecycle", lifecycle, error) || !payload.Serialize(updatedPayload, error)) {
+                LOGWARN("Failed to add lifecycle metadata for %s: %s", packageId.c_str(), error.c_str());
+                return;
+            }
+            runtimeConfigPayload = std::move(updatedPayload);
+            return;
+        }
+        LOGWARN("Lifecycle metadata unavailable for %s: no metadata with a matching id in '%s'", packageId.c_str(), ralfPkgPath.c_str());
+    }
+
     // copy values from libpackage
     bool PackageManagerImplementation::getRuntimeConfig(const packagemanager::ConfigMetaData &config, string &runtimeConfigPayload)
     {
         Utils::RuntimeConfigPayload payload;
         payload.SetBoolean("dial", config.dial);
+        payload.SetString("dialId", config.dialId);
         payload.SetBoolean("wanLanAccess", config.wanLanAccess);
         payload.SetBoolean("thunder", config.thunder);
         payload.SetInteger("systemMemoryLimit", config.systemMemoryLimit);
@@ -1021,7 +1178,6 @@ namespace Plugin {
         payload.SetUnsigned("groupId", config.groupId ? config.groupId : groupId);
         payload.SetUnsigned("dataImageSize", config.dataImageSize);
         payload.SetStringArray("fkpsFiles", std::vector<string>(config.fkpsFiles.begin(), config.fkpsFiles.end()));
-
         string capabilities = config.capabilities;
         // Preserve legacy runtimePackage->runtime()=="runtime/html" intent without schema changes.
         if ("html" == config.runtimeType)
@@ -1074,46 +1230,68 @@ namespace Plugin {
         return true;
     }
 
-    Core::hresult PackageManagerImplementation::Unlock(const string &packageId, const string &version)
+    Core::hresult PackageManagerImplementation::Unlock(const string &packageId)
     {
         /* Get current timestamp at the start of Lock for telemetry */
         time_t requestTime = getCurrentTimestamp();
         Core::hresult result = Core::ERROR_NONE;
-        LOGDBG("id: %s ver: %s", packageId.c_str(), version.c_str());
+        LOGDBG("id: %s", packageId.c_str());
         CHECK_CACHE()
 
+        std::lock_guard<std::recursive_mutex> lock(mtxState);
 #ifdef USE_LIBPACKAGE_RALF
-        string rtPackageId;
-        string rtVersion;
+        StateKey runtime;
+        const auto pending = mPendingRuntimeUnlocks.find(packageId);
+        bool releaseRuntime = pending != mPendingRuntimeUnlocks.end();
+        if (pending != mPendingRuntimeUnlocks.end()) {
+            runtime = pending->second;
+            LOGINFO("Retrying runtime unlock for package %s: %s:%s",
+                packageId.c_str(), runtime.first.c_str(), runtime.second.c_str());
+        }
+        // Lock() prevents new holders until this dependency-only cleanup completes.
+        if (pending == mPendingRuntimeUnlocks.end())
 #endif
         {
-            std::lock_guard<std::recursive_mutex> lock(mtxState);
-            auto it = mState.find( { packageId, version } );
-            if (it == mState.end()) {
-                LOGERR("Package: %s Version: %s Not found", packageId.c_str(), version.c_str());
-                result = Core::ERROR_INVALID_PARAMETER;
-            } else {
-#ifdef USE_LIBPACKAGE_RALF
-                rtPackageId = it->second.runtimeApp.first;
-                rtVersion = it->second.runtimeApp.second;
-#endif
+            // Without a version, release the stale (upgraded-away) version first, else the only locked one.
+            auto locked = FindLockedState(packageId);
+            if (locked == mState.end()) {
+                LOGERR("No lock for package: %s", packageId.c_str());
+                const auto known = mState.lower_bound({packageId, string()});
+                return known != mState.end() && known->first.first == packageId
+                    ? Core::ERROR_GENERAL : Core::ERROR_INVALID_PARAMETER;
             }
-        }
-
-        if (result == Core::ERROR_NONE) {
+            const string version = locked->first.second;
+#ifdef USE_LIBPACKAGE_RALF
+            const uint32_t lockCount = locked->second.mLockCount;
+            runtime = locked->second.runtimeApp;
+#endif
             result = UnlockPackage(packageId, version);
-            if (result == Core::ERROR_NONE) {
+            bool applicationReleased = result == Core::ERROR_NONE;
+#ifdef USE_LIBPACKAGE_RALF
+            applicationReleased = locked->second.mLockCount < lockCount;
+            releaseRuntime = applicationReleased;
+#endif
+            if (applicationReleased) {
                 processBlockedPackage(packageId, version);
             }
         }
-
 #ifdef USE_LIBPACKAGE_RALF
-        if (!rtPackageId.empty()) {
-            LOGDBG("Unlocking runtime %s:%s", rtPackageId.c_str(), rtVersion.c_str() );
-            Core::hresult runtimeResult = UnlockPackage(rtPackageId, rtVersion);
-            if (runtimeResult == Core::ERROR_NONE) {
-                processBlockedPackage(rtPackageId, rtVersion);
-            } else if (result == Core::ERROR_NONE) {
+        if (releaseRuntime && !runtime.first.empty()) {
+            LOGDBG("Unlocking runtime %s:%s", runtime.first.c_str(), runtime.second.c_str());
+            const auto runtimeState = mState.find(runtime);
+            const uint32_t lockCount = runtimeState != mState.end() ? runtimeState->second.mLockCount : 0;
+            const Core::hresult runtimeResult = UnlockPackage(runtime.first, runtime.second);
+            // Metadata cleanup may fail after the backend has already released the reference.
+            if ((runtimeResult == Core::ERROR_NONE) ||
+                (runtimeState != mState.end() && runtimeState->second.mLockCount < lockCount)) {
+                processBlockedPackage(runtime.first, runtime.second);
+                mPendingRuntimeUnlocks.erase(packageId);
+            } else {
+                mPendingRuntimeUnlocks[packageId] = runtime;
+                LOGERR("Runtime unlock pending for package %s: %s:%s status=%d",
+                    packageId.c_str(), runtime.first.c_str(), runtime.second.c_str(), runtimeResult);
+            }
+            if (result == Core::ERROR_NONE) {
                 result = runtimeResult;
             }
         }
@@ -1123,8 +1301,7 @@ namespace Plugin {
         {
             recordAndPublishTelemetryData(TELEMETRY_MARKER_CLOSE_TIME,
                                                        packageId,
-                                                       requestTime,
-                                                       PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE);
+                                                       requestTime);
         }
 
         return result;
@@ -1195,15 +1372,18 @@ namespace Plugin {
         return result;
     }
 
-    Core::hresult PackageManagerImplementation::GetLockedInfo(const string &packageId, const string &version,
+    Core::hresult PackageManagerImplementation::GetLockedInfo(const string &packageId,
         string &unpackedPath, string& runtimeConfigPayload, string& gatewayMetadataPath, bool &locked)
     {
         CHECK_CACHE()
         Core::hresult result = Core::ERROR_NONE;
 
-        LOGDBG("id: %s ver: %s", packageId.c_str(), version.c_str());
+        LOGDBG("id: %s", packageId.c_str());
         std::lock_guard<std::recursive_mutex> lock(mtxState);
-        auto it = mState.find( { packageId, version } );
+        auto it = FindLockedState(packageId);
+        if (it == mState.end()) {
+            it = mState.find({packageId, GetInstalledVersion(packageId)});
+        }
         if (it != mState.end()) {
             auto &state = it->second;
             unpackedPath = state.unpackedPath;
@@ -1214,9 +1394,9 @@ namespace Plugin {
                 runtimeConfigPayload = state.runtimeConfigPayload;
             }
             locked = (state.mLockCount > 0);
-            LOGDBG("id: %s ver: %s lock count:%d", packageId.c_str(), version.c_str(), state.mLockCount);
+            LOGDBG("id: %s lock count:%d", packageId.c_str(), state.mLockCount);
         } else {
-            LOGERR("Package: %s Version: %s Not found", packageId.c_str(), version.c_str());
+            LOGERR("Package: %s Not found", packageId.c_str());
             result = Core::ERROR_INVALID_PARAMETER;
         }
         return result;
@@ -1324,7 +1504,6 @@ namespace Plugin {
           recordAndPublishTelemetryData(TELEMETRY_MARKER_PACKAGE_CACHE_INIT_TIME,
                                                   "CacheInitTimeInternal",
                                                   cacheInitStartTime,
-                                                  PackageManagerImplementation::PackageFailureErrorCode::ERROR_NONE,
                                                   "",
                                                   "",
                                                   packageCount,
@@ -1555,8 +1734,29 @@ namespace Plugin {
         mAdminLock.Unlock();
     }
 
+    PackageManagerImplementation::StateMap::iterator PackageManagerImplementation::FindLockedState(const string &packageId)
+    {
+        // A lock on any version other than the installed one is stale (upgraded away, or a failed
+        // reinstall of an old version), so it is released before the current version's lock.
+        const string installedVersion = GetInstalledVersion(packageId);
+        auto locked = mState.end();
+        for (auto it = mState.lower_bound({packageId, string()}); it != mState.end() && it->first.first == packageId; ++it) {
+            if (it->second.mLockCount) {
+                if (it->first.second != installedVersion) {
+                    return it;
+                }
+                locked = it;
+            }
+        }
+        return locked;
+    }
+
     void PackageManagerImplementation::NotifyInstallStatus(const string& id, const string& version, const State &state)
     {
+        {
+            std::lock_guard<std::recursive_mutex> lock(mtxState);
+            mLastInstallState[id] = state.installState;
+        }
         JsonArray list = JsonArray();
         JsonObject obj;
         obj["packageId"] = id;
@@ -1592,7 +1792,7 @@ namespace Plugin {
         }
         return mInprogressDownload;
     }
-    Core::hresult PackageManagerImplementation::GetConfigForInstalledPackage(const string &packageId, const string &version, string &config /* @out @opaque */)
+    Core::hresult PackageManagerImplementation::GetConfigForInstalledPackage(const string &packageId, string &config /* @out @opaque */)
     {
         CHECK_CACHE()
         Core::hresult result = Core::ERROR_GENERAL;
@@ -1602,7 +1802,18 @@ namespace Plugin {
             return Core::ERROR_INVALID_PARAMETER;
         }
 
-        packagemanager::Result pmResult = packageImpl->GetInstalledPackageMetadata(packageId, version, config);
+        string version;
+        {
+            std::lock_guard<std::recursive_mutex> lock(mtxState);
+            version = GetInstalledVersion(packageId);
+            if (version.empty()) {
+                LOGERR("Package: %s has no current version in cache", packageId.c_str());
+                return result;
+            }
+        }
+
+        packagemanager::Result pmResult =
+            packageImpl->GetInstalledPackageMetadata(packageId, version, config);
         if (pmResult == packagemanager::SUCCESS)
         {
             result = Core::ERROR_NONE;

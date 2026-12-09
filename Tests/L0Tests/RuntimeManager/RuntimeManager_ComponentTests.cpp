@@ -1001,6 +1001,68 @@ uint32_t Test_DobbySpecGenerator_GenerateWithoutRuntimePath()
     return tr.failures;
 }
 
+/* Test_DobbySpecGenerator_PrivateDataMount
+ *
+ * /home/private is mounted only when a storage capability is declared and
+ * unpackedPath is set. The mounts array must never contain a null entry.
+ */
+uint32_t Test_DobbySpecGenerator_PrivateDataMount()
+{
+    L0Test::TestResult tr;
+
+    struct Case {
+        const char* capabilities;
+        const char* unpackedPath;
+        size_t expectedMounts;
+    };
+    const Case cases[] = {
+        { "storage",         "/tmp/private-data", 1u },
+        { "private-storage", "/tmp/private-data", 1u },
+        { "storage",         "",                  0u },
+        { "private-storage", "",                  0u },
+        { "wan-lan",         "/tmp/private-data", 0u },
+        { "",                "",                  0u },
+    };
+
+    WPEFramework::Plugin::DobbySpecGenerator gen(GetAIConfigurationFixture());
+    for (const Case& testCase : cases)
+    {
+        auto appCfg = MakeValidAppConfig();
+        auto rtCfg  = MakeValidRuntimeConfiguration();
+        rtCfg.capabilities = testCase.capabilities;
+        rtCfg.unpackedPath = testCase.unpackedPath;
+        std::string spec;
+
+        L0Test::ExpectTrue(tr, gen.generate(appCfg, rtCfg, spec), "Spec generation succeeds");
+
+        Json::Value root;
+        Json::CharReaderBuilder builder;
+        std::istringstream stream(spec);
+        std::string errors;
+        const bool parsed = Json::parseFromStream(builder, stream, &root, &errors);
+        L0Test::ExpectTrue(tr, parsed && root["mounts"].isArray(), "Spec has a mounts array");
+        if (!parsed || !root["mounts"].isArray())
+        {
+            continue;
+        }
+
+        size_t privateMounts = 0u;
+        for (const auto& mount : root["mounts"])
+        {
+            L0Test::ExpectTrue(tr, mount.isObject(), "Every mounts entry is an object");
+            if (mount.isObject() && "/home/private" == mount["destination"].asString())
+            {
+                ++privateMounts;
+                L0Test::ExpectEqStr(tr, mount["source"].asString(), std::string(testCase.unpackedPath),
+                    "Private data mount uses unpackedPath as its source");
+            }
+        }
+        L0Test::ExpectTrue(tr, testCase.expectedMounts == privateMounts, "Expected number of /home/private mounts");
+    }
+
+    return tr.failures;
+}
+
 /* Test_DobbySpecGenerator_GenerateSpecContainsCpu
  *
  * Verifies the generated JSON spec contains a "cpu" section.
@@ -1924,6 +1986,174 @@ uint32_t Test_DobbySpecGenerator_GenerateWithEmptyWesterosSocket()
     return tr.failures;
 }
 
+
+/* Test_DobbySpecGenerator_ResourceManagerMount
+ *
+ * Verifies resource manager mount handling in generate() when enabled.
+ * Confirms socket mount success and skip behavior for missing/file/symlink paths.
+ */
+uint32_t Test_DobbySpecGenerator_ResourceManagerMount()
+{
+    L0Test::TestResult tr;
+    const char* resmgrPath = "/tmp/resource";
+    struct stat st;
+    if (0 == lstat(resmgrPath, &st))
+    {
+        std::cerr << "NOTE: " << resmgrPath << " already exists, skipping test" << std::endl;
+        return tr.failures;
+    }
+
+    WPEFramework::Plugin::AIConfiguration aiConfiguration;
+#ifdef ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG
+    const std::string configPath = CreateUniqueTmpPath("resmgr_client_enabled_yaml");
+    {
+        std::ofstream configFile(configPath);
+        L0Test::ExpectTrue(tr, configFile.good(), "Resource-manager fixture file is created");
+        if (!configFile.good())
+        {
+            std::remove(configPath.c_str());
+            return tr.failures;
+        }
+        configFile << "apps:\n"
+                   << "  essosResourceManager:\n"
+                   << "    enableClient: true\n";
+    }
+    aiConfiguration.initialize(configPath);
+    const bool rmClientEnabled = aiConfiguration.getResourceManagerClientEnabled();
+    L0Test::ExpectTrue(tr, rmClientEnabled, "resourceManagerClientEnabled is enabled for regression coverage");
+    if (!rmClientEnabled)
+    {
+        std::remove(configPath.c_str());
+        return tr.failures;
+    }
+#else
+    std::cerr << "NOTE: YAML fixture support is disabled, skipping resource-manager mount test" << std::endl;
+    return tr.failures;
+#endif
+
+    WPEFramework::Plugin::DobbySpecGenerator gen(aiConfiguration);
+    auto appCfg = MakeValidAppConfig();
+    appCfg.mGroupId = getgid();
+    appCfg.mWesterosSocketPath = "/tmp/westeros";
+    auto rtCfg = MakeValidRuntimeConfiguration();
+
+    auto GenerateSpec = [&](Json::Value& root) -> bool {
+        std::string spec;
+        const bool generated = gen.generate(appCfg, rtCfg, spec);
+        L0Test::ExpectTrue(tr, generated, "generate() succeeds");
+        if (!generated)
+        {
+            return false;
+        }
+        Json::CharReaderBuilder builder;
+        std::istringstream stream(spec);
+        std::string parseErrors;
+        const bool parsed = Json::parseFromStream(builder, stream, &root, &parseErrors);
+        L0Test::ExpectTrue(tr, parsed, "Generated spec is valid JSON");
+        return parsed;
+    };
+
+    auto HasResmgrMount = [&](const Json::Value& root) -> bool {
+        if (!root.isMember("mounts") || !root["mounts"].isArray())
+        {
+            return false;
+        }
+        for (const auto& mount : root["mounts"])
+        {
+            if (mount.isObject() &&
+                mount.isMember("source") &&
+                mount.isMember("destination") &&
+                (mount["source"].asString() == resmgrPath) &&
+                (mount["destination"].asString() == resmgrPath))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // missing path
+    {
+        Json::Value root;
+        if (GenerateSpec(root))
+        {
+            L0Test::ExpectTrue(tr, !HasResmgrMount(root), "Missing path is skipped");
+        }
+    }
+
+    // real unix domain socket
+    const int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, resmgrPath, sizeof(addr.sun_path) - 1);
+    const bool bound = (sock >= 0) && (0 == bind(sock, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)));
+    L0Test::ExpectTrue(tr, bound, "Test socket created");
+    if (bound)
+    {
+        chmod(resmgrPath, 0755);
+        Json::Value root;
+        if (GenerateSpec(root))
+        {
+            L0Test::ExpectTrue(tr, HasResmgrMount(root), "Socket is mounted");
+        }
+        L0Test::ExpectTrue(tr, (0 == lstat(resmgrPath, &st)) && ((st.st_mode & ALLPERMS) == 0770), "Socket mode set to 0770");
+        L0Test::ExpectEqU32(tr, st.st_gid, appCfg.mGroupId, "Socket group is the app group");
+
+        // Ownership-change path: force a differing group and verify it is applied.
+        if (0 == geteuid())
+        {
+            const uint32_t differentGroup = static_cast<uint32_t>(appCfg.mGroupId + 1u);
+            appCfg.mGroupId = differentGroup;
+            chmod(resmgrPath, 0755);
+            if (GenerateSpec(root))
+            {
+                L0Test::ExpectTrue(tr, HasResmgrMount(root), "Socket remains mounted for differing-group case");
+            }
+            L0Test::ExpectTrue(tr, (0 == lstat(resmgrPath, &st)) && (st.st_gid == differentGroup),
+                               "Socket group changed for differing-group case");
+        }
+    }
+    if (sock >= 0)
+    {
+        close(sock);
+    }
+    unlink(resmgrPath);
+
+    // regular file and symlink: not mounted, permissions of the file/target unchanged
+    const std::string target = CreateUniqueTmpPath("resmgr_target");
+    std::ofstream(target).close();
+    chmod(target.c_str(), 0644);
+    L0Test::ExpectTrue(tr, 0 == symlink(target.c_str(), resmgrPath), "Symlink created");
+    {
+        Json::Value root;
+        if (GenerateSpec(root))
+        {
+            L0Test::ExpectTrue(tr, !HasResmgrMount(root), "Symlink is skipped");
+        }
+    }
+    L0Test::ExpectTrue(tr, (0 == stat(target.c_str(), &st)) && ((st.st_mode & ALLPERMS) == 0644), "Symlink target unchanged");
+    unlink(resmgrPath);
+
+    std::ofstream(resmgrPath).close();
+    chmod(resmgrPath, 0644);
+    {
+        Json::Value root;
+        if (GenerateSpec(root))
+        {
+            L0Test::ExpectTrue(tr, !HasResmgrMount(root), "Regular file is skipped");
+        }
+    }
+    L0Test::ExpectTrue(tr, (0 == stat(resmgrPath, &st)) && ((st.st_mode & ALLPERMS) == 0644), "Regular file unchanged");
+    unlink(resmgrPath);
+    unlink(target.c_str());
+#ifdef ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG
+    std::remove(configPath.c_str());
+#endif
+
+    return tr.failures;
+}
+
 /* Test_DobbySpecGenerator_GenerateSysMemLimitZeroFallsBack
  *
  * Verifies generate() returns false when systemMemoryLimit is 0 and appType
@@ -1951,9 +2181,8 @@ uint32_t Test_DobbySpecGenerator_GenerateSysMemLimitZeroFallsBack()
 
 /* Test_DobbySpecGenerator_GenerateWithNonEmptyAppPorts
  *
- * Verifies that when config.mPorts is non-empty the appservicesrdk plugin
- * entry is added to rdkPlugins.
- * Covers DobbySpecGenerator.cpp lines 536-539.
+ * Verifies that a RALF widget spec includes AppServices, networking and the
+ * installed package's private image mount.
  */
 uint32_t Test_DobbySpecGenerator_GenerateWithNonEmptyAppPorts()
 {
@@ -1963,12 +2192,19 @@ uint32_t Test_DobbySpecGenerator_GenerateWithNonEmptyAppPorts()
     auto appCfg = MakeValidAppConfig();
     auto rtCfg  = MakeValidRuntimeConfiguration();
     appCfg.mPorts.push_back(8080u);
+    rtCfg.ralfPkgPath = "/tmp/xumo-manifest";
+    rtCfg.unpackedPath = "/tmp/xumo/private-image.img";
+    rtCfg.capabilities = "storage";
     std::string spec;
 
     const bool result = gen.generate(appCfg, rtCfg, spec);
     L0Test::ExpectTrue(tr, result, "generate() succeeds when mPorts is non-empty");
-    L0Test::ExpectTrue(tr, spec.find("\"plugins\"") != std::string::npos,
-                       "Generated spec contains plugins section when ports are set");
+    L0Test::ExpectTrue(tr, spec.find("\"appservicesrdk\"") != std::string::npos,
+                       "RALF widget spec enables AppServices plugin");
+    L0Test::ExpectTrue(tr, spec.find("\"networking\"") != std::string::npos,
+                       "RALF widget spec enables networking plugin");
+    L0Test::ExpectTrue(tr, spec.find("\"source\":\"/tmp/xumo/private-image.img\"") != std::string::npos,
+                       "RALF widget spec mounts the private image rather than the package directory");
 
     return tr.failures;
 }
@@ -2102,29 +2338,28 @@ uint32_t Test_DobbySpecGenerator_GenerateThunderPluginFromCapabilities()
     return tr.failures;
 }
 
-/* Test_DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue
+/* Test_DobbySpecGenerator_GenerateDialEnvFromPackageDialId
  *
- * Verifies dial-app value is parsed from escaped name=value capability entry
- * and applied to DIAL-related environment variables.
+ * Verifies the package-provided DIAL ID is applied to DIAL-related
+ * environment variables and is not reconstructed from capabilities.
  */
-uint32_t Test_DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue()
+uint32_t Test_DobbySpecGenerator_GenerateDialEnvFromPackageDialId()
 {
     L0Test::TestResult tr;
 
     WPEFramework::Plugin::DobbySpecGenerator gen(GetAIConfigurationFixture());
     auto appCfg = MakeValidAppConfig();
     auto rtCfg  = MakeValidRuntimeConfiguration();
-    rtCfg.dial = false;
-    rtCfg.dialId.clear();
-    rtCfg.capabilities = "dial-app=dial\\,id\\=01";
+    rtCfg.dial = true;
+    rtCfg.dialId = "dial,id=01";
+    rtCfg.capabilities.clear();
     std::string spec;
 
     const bool result = gen.generate(appCfg, rtCfg, spec);
     L0Test::ExpectTrue(tr, result,
-                       "generate() succeeds when dial-app value is provided via capabilities string");
+                       "generate() succeeds when package DIAL metadata is provided");
     L0Test::ExpectTrue(tr, spec.find("APPLICATION_DIAL_NAME=dial,id=01") != std::string::npos,
                        "Generated spec includes unescaped dial-app value from capabilities string");
-
     return tr.failures;
 }
 
@@ -2497,6 +2732,11 @@ uint32_t Test_RuntimeConfigurationDecoder_RequiresCommandAndUserId()
     L0Test::ExpectTrue(tr,
         WPEFramework::Plugin::RuntimeConfigurationDecoder::Decode(R"({"userId":1,"ralfPkgPath":"/tmp/ralf"})", ralfConfig, ralfError, 0, 0, false),
         "decoder permits RALF configuration without a command");
+    WPEFramework::Plugin::RuntimeConfiguration legacyConfig;
+    std::string legacyError;
+    L0Test::ExpectTrue(tr,
+        !WPEFramework::Plugin::RuntimeConfigurationDecoder::Decode(R"({"userId":1})", legacyConfig, legacyError, 0, 0, false),
+        "decoder still requires a command for widgets when RALF support is enabled");
     return tr.failures;
 }
 

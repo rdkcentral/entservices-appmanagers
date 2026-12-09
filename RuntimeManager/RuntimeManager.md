@@ -19,8 +19,14 @@ The **RuntimeManager** plugin manages application execution through OCI-complian
 
 The `RUNTIMEMANAGER_ENABLE_DIALCONFIG` CMake option (default `ON`) enables DIAL
 environment-variable generation in `DobbySpecGenerator` for DIAL-enabled
-applications. Set `-DRUNTIMEMANAGER_ENABLE_DIALCONFIG=ON` when configuring both
+applications. Set `-DRUNTIMEMANAGER_ENABLE_DIALCONFIG=ON` when configuring
 RuntimeManager and its standalone L0 tests to build and test this behavior.
+
+The `RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST` CMake option (default `OFF`)
+independently enables the XCast additional-data lookup. Set
+`-DRUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST=ON` to compile and use the XCast
+integration. DIAL configuration is enabled by default; XCast integration is
+disabled by default.
 
 ### Vendor Bind Mounts
 
@@ -56,6 +62,106 @@ these display settings.
 | OCIContainer (Dobby) | COM-RPC (outbound) | Executes container operations |
 | AppStorageManager | COM-RPC (outbound) | Gets application storage paths |
 
+### Window Manager Capability Translation
+
+When `WindowManagerConnector::createDisplay` creates an app display, it maps
+runtime capability tokens to RDKWindowManager client capabilities. The exact
+`as-player` token maps to `playercontrol`; it composes with other mapped
+capabilities and lookalike tokens do not grant player control. This controls
+the display's capability list only; it does not itself transfer player
+ownership or start playback.
+
+### RALF Package Launch
+
+When RALF support is built in, `Run()` selects the RALF flow only when the
+runtime configuration contains a non-empty `ralfPkgPath`. The normal widget
+flow remains the default: it uses `DobbySpecGenerator` and starts from the
+legacy unpacked package path. RALF uses `RalfPackageBuilder` to read the
+PackageManager mount manifest, assemble the package-layer overlay and generate
+the RALF OCI configuration; the generated rootfs path is passed to
+`IOCIContainer::StartContainer`. Both paths continue to share display setup,
+container lifecycle notifications and AppStorageManager integration.
+When compiled with `RALF_PACKAGE_SUPPORT`, RuntimeManager's plugin configuration
+accepts `"ralfEnabled": false` to reject RALF launch requests explicitly
+(default `true`). This launch-time switch does not disable package installation,
+verification or the build-time libpackage RALF option; ordinary widgets remain
+unaffected. Secure-debug signature fallback is not enabled by this switch.
+
+PackageManager owns RALF verification, installation and package mounts. It
+provides RuntimeManager a neutral manifest of package rootfs paths and the
+associated RDK `config.json` files. The RALF builder unmounts its per-instance
+overlay on stop/failure, while PackageManager releases its package/dependency
+locks through the normal unlock lifecycle.
+
+`ENTOS_RALF_SUPPORT` is a RuntimeManager build option enabled by default (requires
+`RALF_PACKAGE_SUPPORT` and LibXml2 headers/libraries in the build sysroot).
+When enabled, RALF reads `gpuConfig` from the YAML file selected by
+RuntimeManager's `runtimeConfigFile`, generates an instance-scoped vendor layer
+under `/run/sky/bundles/<instance>/vendor`, and applies its device glob, bind,
+file-copy, and symlink entries instead of the preinstalled
+`/usr/share/gpu-layer/rootfs`. An absent `gpuConfig` is treated as an empty GPU
+configuration. With the option off, the existing static GPU layer behavior is
+unchanged. RuntimeManager checks bundle-directory creation
+and keeps the bundle tree owned by the RuntimeManager process with `0755`
+directories before passing it to Dobby. The generated OCI config remains
+process-owned with mode `0644`; app UID/GID values are applied through the OCI
+mappings, not to host-side bundle directories. After generating the OCI config,
+mount-target preparation creates non-bind OCI mountpoint directories, the
+legacy standard `/home` directory, and bind targets inside the merged rootfs
+before Dobby applies the read-only root setting. It does so without chowning
+path ancestors (including `/run/sky/bundles/<instance>`); only newly created
+file targets may receive the app UID/GID. RALF also passes the Rialto
+connector's allocated socket path through as both `RIALTO_SOCKET_PATH` and the
+OCI bind source/destination. A temporary EntOS-only workaround redirects the
+missing Broadcom `libwayland-egl.so.1.20.0` host source to the device's
+`libwayland-egl.so.1` soname while preserving the configured container path.
+In this mode, a manifest containing a base package builds OCI `process.args`
+with its init entrypoint first, followed by the runtime and app entrypoints and
+the application's entryArgs. A RALF app with a W3C widget runtime instead reads
+the widget's `config.xml` content executable and mounts from the RALF manifest,
+then uses `DobbySpecGenerator` and `StartContainerFromDobbySpec` with `/runtime`
+and `/package`. This matches legacy's traditional host-rootfs launch: the
+two-layer RALF overlay lacks the ELF loader needed by `SkyBrowserLauncher`.
+If a base-free runtime has no executable, the traditional launch runs the
+app's entry point and omits the `/runtime` bind mount.
+Classic RALF launches bind-mount AppStorageManager storage at `/data` and set
+`PERSIST_STORAGE_PATH=/data`, independently of the optional private image.
+libpackage-sky resolves the optional private-data image path before passing it to
+RuntimeManager; RuntimeManager only mounts the supplied regular file at
+`/home/private` and does not inspect package contents. Mount-target preparation
+walks from an opened merged-rootfs directory
+descriptor and rejects symlinked ancestors, keeping generated paths inside the
+rootfs. Generic runtime environment entries cannot replace a package-provided
+`APPLICATION_SECRET`. The classic spec
+also enables the networking and AppServices plugins so the browser can discover
+its local AS endpoints from inside the container.
+Base-free RALF launches use the classic widget Rialto capability/override policy;
+layered OCI RALF launches still require Rialto. Without Rialto, the classic
+generator enables VPU and the pre-scanned GStreamer registry.
+An absent or JSON-null `entryArgs` is treated as no additional arguments in
+classic launch selection and OCI config generation; non-null values must be
+arrays of strings.
+RALF package identity and unlock handling remain unchanged. OCI packages with
+a missing base init fail generation before Dobby starts. When
+`RDK_APPMANAGERS_DEBUG` is enabled, the redacted RALF OCI config is written to
+a uniquely created mode-0600 file under `/tmp` for inspection after bundle
+cleanup. The redacted legacy Dobby spec overwrites `/tmp/generatedSpec.json`
+with mode 0600.
+
+For launch-path diagnostics, debug logs trace `ralfPkgPath` from PackageManager's
+lock result through AppManager, LifecycleManager, and RuntimeManagerHandler to
+RuntimeManager `Run()`. A non-empty path selects RALF; an empty path selects the
+legacy widget flow. These temporary diagnostics use the `[ralf-debug]` keyword
+for easy filtering and removal. RuntimeManager also logs whether RALF support was
+compiled in.
+
+The Yocto recipe enables the `ralfsupport` PACKAGECONFIG only when the
+`enable_ralf` distro feature is present and packages the installed
+`/usr/share/ralf/oci-base-spec.json` with the application-managers package.
+For legacyappserviced-main parity, current mount-layer differences, and
+diagnosis of the EntOS overlay `ENOENT`, see
+[RALF Mount Parity and Overlay Failure Analysis](RALF_Mount_Parity_Analysis.md).
+
 ### What It Does NOT Do
 
 - Does not manage application lifecycle state machine (handled by LifecycleManager)
@@ -78,6 +184,7 @@ graph TB
         WMC[WindowManagerConnector<br/>Display Bridge]
         UIM[UserIdManager<br/>UID/GID Management]
         AIC[AIConfiguration<br/>YAML Config Loader]
+        RPB[RalfPackageBuilder<br/>RALF OCI Rootfs/Spec]
     end
 
     subgraph "External Services"
@@ -92,6 +199,7 @@ graph TB
     Impl --> WMC
     Impl --> UIM
     Impl --> AIC
+    Impl -->|non-empty ralfPkgPath| RPB
     DEL --> OCI
     WMC --> WM
     Impl --> ASM
@@ -459,6 +567,29 @@ end()
 ans(configuration)
 ```
 
+RuntimeManager accepts optional `enable` and `defaultCompression` overrides in
+its plugin JSON configuration:
+
+```json
+{
+  "hibernate": {
+    "enable": true,
+    "defaultCompression": "lz4",
+    "flashStoragePath": "/media/apps/memcr"
+  }
+}
+```
+
+`defaultCompression` supports `lz4` and `zstd`. When an override is omitted,
+the value loaded from `/etc/rdk/rdkappmanagers.json` is retained. The optional
+`flashStoragePath` override is useful for test or deployment-specific plugin
+configuration; otherwise the path is loaded from the shared configuration.
+RuntimeManager has no built-in compression or flash-destination fallback. If
+hibernation is enabled but `apps.hibernate.flashStoragePath` is missing or
+empty, the Hibernate request is rejected. The flash destination is shared
+with AppManager's flash-space check when it is loaded from the shared
+configuration.
+
 ### CMake Build Options
 
 | Option | Description | Default |
@@ -466,8 +597,8 @@ ans(configuration)
 | `PLUGIN_RUNTIME_MANAGER_MODE` | Execution mode (Off/Local) | Off |
 | `PLUGIN_RUNTIME_MANAGER_AUTOSTART` | Auto-start on boot | false |
 | `PLUGIN_RUNTIME_APP_PORTAL` | Runtime app portal identifier | "" |
-| `PLUGIN_RUNTIME_CONFIG_FILE` | Path to runtime config YAML | "" |
-| `RALF_PACKAGE_SUPPORT` | Enable RALF package support | OFF |
+| `PLUGIN_RUNTIME_CONFIG_FILE` | Path to runtime config YAML | `""` |
+| `RALF_PACKAGE_SUPPORT` | Enable RALF package support | ON |
 | `RIALTO_IN_DAC_FEATURE` | Enable Rialto in DAC | OFF |
 
 ### Dependencies
@@ -734,3 +865,4 @@ TEST(RuntimeManagerTest, ContainerFailureRecovery) {
 2. Implement custom container isolation features
 3. Optimize container startup time
 4. Add new runtime states for advanced lifecycle management
+

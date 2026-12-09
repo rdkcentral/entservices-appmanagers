@@ -20,7 +20,10 @@ set(PLUGIN_NAME AppPackageManager)
 set(MODULE_NAME ${NAMESPACE}${PLUGIN_NAME})
 message("Setup ${MODULE_NAME}")
 
-option(USE_LIBPACKAGE_RALF "USE_LIBPACKAGE_RALF" OFF)
+# Enables legacy generic-libPackage runtime companion locking semantics. This is
+# not the RALF format-support switch; Sky's RALF-capable libPackage resolves its
+# runtime dependency itself, so keep this OFF for that backend.
+option(USE_LIBPACKAGE_RALF "Enable generic libPackage RALF runtime-lock behavior" OFF)
 option(ENABLE_UNIT_TESTS "Enable unit tests" OFF)
 option(DEFER_CACHE_INIT "Defer package cache initialization to runtime (use StartCacheInitialization())" OFF)
 
@@ -97,6 +100,8 @@ if (NOT USE_LIBPACKAGE_MOCK)
 endif()
 
 if(RDK_SERVICES_L1_TEST)
+    # Calls inside the shared plugin must be wrapped when the plugin is linked.
+    target_link_options(${MODULE_NAME} PRIVATE -Wl,--wrap,statvfs -Wl,--wrap,nftw)
     find_package( JsonCpp REQUIRED)
     if (JSONCPP_FOUND)
     message("Yay, found jsoncpp inc=${JSONCPP_INCLUDE_DIRS} lib=${JSONCPP_LIBRARY}")

@@ -250,7 +250,8 @@ namespace WPEFramework
                      }
                      const bool isUnloadedState = (Exchange::ILifecycleManager::LifecycleState::UNLOADED == static_cast<Exchange::ILifecycleManager::LifecycleState>(newLifecycleState));
                      const bool isUnexpectedTermination = (nullptr != context) && context->getUnexpectedTermination();
-                     const string effectiveNavigationIntent = (isUnloadedState && isUnexpectedTermination) ? "unexpectedTermination" : navigationIntent;
+                     // Mark cleanup transitions too, so consumers can capture the state before cleanup.
+                     const string effectiveNavigationIntent = isUnexpectedTermination ? "unexpectedTermination" : navigationIntent;
                      obj["navigationIntent"] = effectiveNavigationIntent;
                      if ((nullptr != context) && isUnloadedState && isUnexpectedTermination) {
                          context->setUnexpectedTermination(false);
@@ -360,6 +361,16 @@ namespace WPEFramework
                 success = false;
                 return Core::ERROR_GENERAL;
             }
+            std::string ralfPkgPath;
+            bool ralfPkgPathPresent = false;
+            if (!payload.GetString("ralfPkgPath", ralfPkgPath, ralfPkgPathPresent, errorReason))
+            {
+                LOGERR("SpawnApp received invalid ralfPkgPath: %s", errorReason.c_str());
+                success = false;
+                return Core::ERROR_GENERAL;
+            }
+            LOGDBG("[ralf-debug] SpawnApp received appId='%s' ralfPkgPath='%s'",
+                   appId.c_str(), ralfPkgPathPresent ? ralfPkgPath.c_str() : "(not set)");
 
             Core::hresult status = Core::ERROR_NONE;
             bool firstLaunch = false;
@@ -446,6 +457,33 @@ namespace WPEFramework
             }
             if (context->mPendingStateTransition)
             {
+                const bool promotePendingPreload =
+                    targetLifecycleState == Exchange::ILifecycleManager::LifecycleState::ACTIVE &&
+                    context->getTargetLifecycleState() ==
+                        Exchange::ILifecycleManager::LifecycleState::PAUSED;
+                if (promotePendingPreload)
+                {
+                    if (context->mPendingStates.empty() ||
+                        context->mPendingStates.back() !=
+                            Exchange::ILifecycleManager::LifecycleState::PAUSED)
+                    {
+                        mAdminLock.Unlock();
+                        status = Core::ERROR_GENERAL;
+                        return status;
+                    }
+                    context->setTargetLifecycleState(targetLifecycleState);
+                    context->mPendingStates.push_back(targetLifecycleState);
+                    context->setRequestTime(requestTime);
+                    context->setRequestType(REQUEST_TYPE_RESUME);
+                    if (!launchIntent.empty())
+                    {
+                        context->setMostRecentIntent(launchIntent);
+                    }
+                    LOGINFO("Retargeting pending preload to ACTIVE appInstanceId=%s",
+                        appInstanceId.c_str());
+                    mAdminLock.Unlock();
+                    return Core::ERROR_NONE;
+                }
                 mAdminLock.Unlock();
                 status = Core::ERROR_GENERAL;
                 return status;
@@ -997,5 +1035,4 @@ namespace WPEFramework
 
     } /* namespace Plugin */
 } /* namespace WPEFramework */
-
 

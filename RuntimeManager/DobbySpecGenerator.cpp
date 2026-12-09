@@ -19,10 +19,15 @@
 
 // Spec: entservices-appmanagers
 #include "DobbySpecGenerator.h"
+#ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST
+#include "XCastDataProvider.h"
+#endif
 #include "ApplicationConfiguration.h"
 #include "UtilsLogging.h"
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <cerrno>
+#include <cstdlib>
 #include <fcntl.h>
 #include <unistd.h>
 #include <iostream>
@@ -34,6 +39,7 @@
 #include <cctype>
 #include <sys/sysinfo.h>
 #include <cstring>
+#include <cstdio>
 //TODO SUPPORT THIS
 //#include <IPackage.h>
 #include <curl/curl.h>
@@ -227,7 +233,8 @@ Json::Value DobbySpecGenerator::getWorkingDir(const ApplicationConfiguration& co
     return Json::Value(workingDir);
 }
 
-bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig, std::string& resultSpec)
+bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig,
+                                  PluginHost::IShell* service, std::string& resultSpec)
 {
     LOGINFO("DobbySpecGenerator::generate()");
     resultSpec = "";
@@ -253,7 +260,7 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
     /*mandatory parameter check*/
     if((memLimit <= 0) || runtimeConfig.command.empty() || (config.mUserId ==0))
     {
-        LOGERR("Invalid mandatory parameter: Mem Limit=%d, Command=%s UserId %d", memLimit, runtimeConfig.command.c_str(), config.mUserId);
+        LOGERR("Invalid mandatory parameter: Mem Limit=%zd, Command=%s UserId %d", memLimit, runtimeConfig.command.c_str(), config.mUserId);
         return false;
     }
 
@@ -273,6 +280,10 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
     }
     command.append(runtimeConfig.command);
     args.append(command);
+    for (const std::string& argument : runtimeConfig.commandArgs)
+    {
+        args.append(argument);
+    }
     spec["args"] = std::move(args);
     spec["cwd"] = getWorkingDir(config, runtimeConfig);
     if (shouldEnableGpu(config))
@@ -372,7 +383,7 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
     populateClassicPlugins(config, runtimeConfig, spec);
     spec["rdkPlugins"] = createRdkPlugins(config, runtimeConfig, parsedCapabilities);
     spec["mounts"] = createMounts(config, runtimeConfig);
-    spec["env"] = createEnvVars(config, runtimeConfig, parsedCapabilities);
+    spec["env"] = createEnvVars(config, runtimeConfig, parsedCapabilities, service);
 
 
     Json::FastWriter writer;
@@ -419,12 +430,67 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
 
     resultSpec = writer.write(spec);
 #ifdef RDK_APPMANAGERS_DEBUG
-    LOGINFO("spec: '%s'\n", resultSpec.c_str());
+    Json::Value debugSpec = spec;
+    Json::Value &debugEnvironment = debugSpec["env"];
+    if (debugEnvironment.isArray())
+    {
+        for (Json::Value &entry : debugEnvironment)
+        {
+            if (entry.isString() && 0 == entry.asString().find("APPLICATION_SECRET="))
+            {
+                entry = "APPLICATION_SECRET=<redacted>";
+            }
+        }
+    }
+    Json::Value &debugCredentials = debugSpec["rdkPlugins"]["credentialsmanager"]["data"];
+    if (debugCredentials.isObject())
+    {
+        if (debugCredentials.isMember("certificate"))
+        {
+            debugCredentials["certificate"] = "<redacted>";
+        }
+        if (debugCredentials.isMember("privateKey"))
+        {
+            debugCredentials["privateKey"] = "<redacted>";
+        }
+    }
 
-    std::ofstream generatedSpecFile;
-    generatedSpecFile.open("/tmp/generatedSpec.json");
-    generatedSpecFile << resultSpec.c_str();
-    generatedSpecFile.close();
+    const std::string debugSpecJson = writer.write(debugSpec);
+    LOGINFO("Generated Dobby spec: '%s'", debugSpecJson.c_str());
+    const std::string debugSpecPath = "/tmp/generatedSpec.json";
+    const int debugFd = ::open(debugSpecPath.c_str(),
+                               O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (0 <= debugFd)
+    {
+        bool writeSucceeded = (0 == ::fchmod(debugFd, 0600));
+        if (!writeSucceeded)
+        {
+            LOGWARN("Failed to set permissions on redacted Dobby spec %s: %s",
+                    debugSpecPath.c_str(), strerror(errno));
+        }
+        size_t written = 0;
+        while (writeSucceeded && written < debugSpecJson.size())
+        {
+            const ssize_t count = ::write(debugFd, debugSpecJson.data() + written,
+                                          debugSpecJson.size() - written);
+            if (count < 0 && EINTR == errno)
+                continue;
+            if (count <= 0)
+                break;
+            written += static_cast<size_t>(count);
+        }
+        writeSucceeded = writeSucceeded && written == debugSpecJson.size();
+        const bool closeSucceeded = 0 == ::close(debugFd);
+        if (!writeSucceeded || !closeSucceeded)
+        {
+            LOGWARN("Failed to write redacted Dobby spec to %s", debugSpecPath.c_str());
+            ::unlink(debugSpecPath.c_str());
+        }
+    }
+    else
+    {
+        LOGWARN("Failed to securely create Dobby spec dump: %s", strerror(errno));
+    }
 #endif
 
     return true;
@@ -432,10 +498,15 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
 
 Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& config,
                                               const RuntimeConfiguration& runtimeConfig,
-                                              const std::vector<std::pair<std::string, std::string>>& capabilities) const
+                                              const std::vector<std::pair<std::string, std::string>>& capabilities,
+                                              PluginHost::IShell* service) const
 {
+#if !defined(RUNTIMEMANAGER_ENABLE_DIALCONFIG) || !defined(RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST)
+    (void)service;
+#endif
     Json::Value env(Json::arrayValue);
     env.append(std::string("APPLICATION_NAME=") + config.mAppId);
+    const bool useRalfStoragePath = !runtimeConfig.ralfPkgPath.empty() && !config.mAppStorageInfo.path.empty();
     
      //TODO YET TO ANALYZE SUPPORT APPLICATION_LAUNCH_PARAMETERS
      //TODO YET TO ANALYZE SUPPORT APPLICATION_LAUNCH_METHOD
@@ -443,13 +514,35 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
 
    for (const std::string& envInputItem : runtimeConfig.envVariables)
    {
+       if (useRalfStoragePath && 0 == envInputItem.rfind("PERSIST_STORAGE_PATH=", 0))
+       {
+           continue;
+       }
+       if (!runtimeConfig.applicationSecret.empty() &&
+           0 == envInputItem.rfind("APPLICATION_SECRET=", 0))
+       {
+           continue;
+       }
        env.append(envInputItem);
    }
 
    std::list<std::string> configEnvs = mAIConfiguration->getEnvs();
    for (auto it = configEnvs.begin(); it != configEnvs.end(); ++it)
    {
+       if (useRalfStoragePath && 0 == it->rfind("PERSIST_STORAGE_PATH=", 0))
+       {
+           continue;
+       }
+       if (!runtimeConfig.applicationSecret.empty() &&
+           0 == it->rfind("APPLICATION_SECRET=", 0))
+       {
+           continue;
+       }
        env.append(*it);
+   }
+   if (useRalfStoragePath)
+   {
+       env.append("PERSIST_STORAGE_PATH=/data");
    }
 
    if (!config.mWesterosSocketPath.empty())
@@ -473,25 +566,54 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
        }
    }	     
 #ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG
-   const bool dialEnabled = runtimeConfig.dial || hasCapability(capabilities, "dial-app");
+   const bool dialEnabled = !runtimeConfig.dialId.empty() &&
+                           (runtimeConfig.dial || hasCapability(capabilities, "dial-app"));
    if (dialEnabled)
    {
        std::string dialId = runtimeConfig.dialId;
-       if (dialId.empty())
+       // A DIAL-capable application receives its DIAL identity and
+       // additional-data URL for every launch. The launch-specific values are
+       // controlled by the explicit dialLaunch flag passed in the runtime
+       // configuration; do not infer launch origin from persistent app
+       // capability data.
+       const bool dialLaunch = runtimeConfig.dialLaunch;
+       if (!dialId.empty())
+           env.append(std::string("APPLICATION_DIAL_NAME=") + dialId);
+       std::string additionalDataUrl = runtimeConfig.additionalDataUrl;
+#ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST
+       XCastAdditionalData xcastData;
+       if (!dialId.empty() && XCastDataProvider::GetAdditionalDataURL(
+               service, dialId, xcastData))
        {
-           dialId = getCapabilityValue(capabilities, "dial-app");
+           if (!xcastData.dataUrl.empty())
+               additionalDataUrl = xcastData.dataUrl;
        }
-       env.append(std::string("APPLICATION_DIAL_NAME=") + dialId);
-       std::ostringstream dataUrlStream;
-       dataUrlStream << "http://127.0.0.1:"
-                     << mAIConfiguration->getDialServerPort() << '/'
-                     << mAIConfiguration->getDialServerPathPrefix() << '/'
-                     << dialId << '/'
-                     << "dial_data";
+#endif
+    if (additionalDataUrl.empty())
+    {
+        std::ostringstream dataUrlStream;
+        dataUrlStream << "http://127.0.0.1:"
+                << mAIConfiguration->getDialServerPort() << '/'
+                << mAIConfiguration->getDialServerPathPrefix() << '/'
+                << dialId << '/'
+                << "dial_data";
 
-       std::string dataUrl = encodeURL(dataUrlStream.str());
-       env.append(std::string("ADDITIONAL_DATA_URL=") + dataUrl);
-       env.append(std::string("DIAL_USN=") + mAIConfiguration->getDialUsn());
+        additionalDataUrl = encodeURL(dataUrlStream.str());
+    }
+       if (!additionalDataUrl.empty())
+       {
+           env.append(std::string("ADDITIONAL_DATA_URL=") + additionalDataUrl);
+           LOGINFO("DIAL environment: ADDITIONAL_DATA_URL populated for appId='%s' url='%s' dialLaunch=%d",
+                   config.mAppId.c_str(), additionalDataUrl.c_str(), dialLaunch ? 1 : 0);
+       }
+       if (dialLaunch)
+           env.append("APPLICATION_LAUNCH_METHOD=Dial");
+
+       std::string dialUsn = runtimeConfig.dialUsn;
+       if (dialUsn.empty())
+           dialUsn = mAIConfiguration->getDialUsn();
+       if (dialLaunch && !dialUsn.empty())
+           env.append(std::string("DIAL_USN=") + dialUsn);
    }
 #endif
    #ifdef ENABLE_RIALTO
@@ -519,6 +641,10 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
    }
 #endif
 
+    if (!runtimeConfig.applicationSecret.empty())
+    {
+         env.append("APPLICATION_SECRET=" + runtimeConfig.applicationSecret);
+    }
    return env;
 }
 
@@ -538,9 +664,22 @@ Json::Value DobbySpecGenerator::createMounts(const ApplicationConfiguration& con
 
     mounts.append(createBindMount("/etc/ssl/certs", "/etc/ssl/certs",
                                (MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV)));
+    std::vector<std::pair<std::string, std::string>> capabilities;
+    parseCapabilities(runtimeConfig.capabilities, capabilities);
 
-    mounts.append(createPrivateDataMount(runtimeConfig));
-    
+    if (!runtimeConfig.ralfPkgPath.empty() && !config.mAppStorageInfo.path.empty())
+    {
+        mounts.append(createBindMount(config.mAppStorageInfo.path, "/data", MS_BIND | MS_REC));
+    }
+    if (hasCapability(capabilities, "storage") || hasCapability(capabilities, "private-storage"))
+    {
+        Json::Value privateDataMount = createPrivateDataMount(runtimeConfig);
+        if (!privateDataMount.isNull())
+        {
+            mounts.append(std::move(privateDataMount));
+        }
+    } 
+
     createFkpsMounts(config, runtimeConfig, mounts);
 
     if (!config.mWesterosSocketPath.empty())
@@ -691,8 +830,8 @@ bool DobbySpecGenerator::shouldEnableGpu(const ApplicationConfiguration& config)
 // Non-overwriting deep merge: adds keys from 'defaults' that are absent in
 // 'base'. Existing keys in 'base' (including those set by additionalconfig)
 // are never replaced. Sub-objects are recursed into.
-// Exception: 'env' and 'mounts' arrays are always appended — items from
-// 'defaults' are added to the end of the existing arrays.
+// Environment defaults are added only for missing variable names.
+// Mount and plugin arrays are appended without replacing existing entries.
 void DobbySpecGenerator::fillMissingJson(Json::Value& base, const Json::Value& defaults)
 {
     if (!defaults.isObject() || !base.isObject())
@@ -712,7 +851,34 @@ void DobbySpecGenerator::fillMissingJson(Json::Value& base, const Json::Value& d
         {
             // Append items from defaults array to existing base array.
             for (const auto& item : defaults[key])
+            {
+                // Preserve explicit runtime values: a preload's Suspend launch method
+                // must not be followed by the sysconfig default Local value.
+                if (key == "env" && item.isString())
+                {
+                    const std::string value = item.asString();
+                    const auto separator = value.find('=');
+                    if (std::string::npos != separator)
+                    {
+                        // Match NAME= exactly, distinguishing NAME from NAME_EXTRA and preserving empty values.
+                        const std::string prefix = value.substr(0, separator + 1);
+                        bool alreadyDefined = false;
+                        for (const auto& existing : base[key])
+                        {
+                            if (existing.isString() && 0 == existing.asString().compare(0, prefix.size(), prefix))
+                            {
+                                alreadyDefined = true;
+                                break;
+                            }
+                        }
+                        if (alreadyDefined)
+                        {
+                            continue;
+                        }
+                    }
+                }
                 base[key].append(item);
+            }
         }
         else if (base[key].isObject() && defaults[key].isObject())
         {
@@ -888,6 +1054,16 @@ Json::Value DobbySpecGenerator::createRdkPlugins(const ApplicationConfiguration&
     Json::Value rdkPluginsObj(Json::objectValue);
     rdkPluginsObj["ionmemory"] = createIonMemoryPlugin();
     rdkPluginsObj["minidump"] = createMinidumpPlugin();
+    if (!runtimeConfig.ralfPkgPath.empty())
+    {
+        rdkPluginsObj["networking"] = createNetworkPlugin(config, runtimeConfig, capabilities);
+        rdkPluginsObj["appservicesrdk"] = createAppServiceSDKPlugin(config, runtimeConfig, capabilities);
+    }
+    if (!runtimeConfig.credentialsCertificate.empty() && !runtimeConfig.credentialsPrivateKey.empty())
+    {
+        rdkPluginsObj["credentialsmanager"]["data"]["certificate"] = runtimeConfig.credentialsCertificate;
+        rdkPluginsObj["credentialsmanager"]["data"]["privateKey"] = runtimeConfig.credentialsPrivateKey;
+    }
 //MADANA
 /*
     const bool appServicesRequested =
@@ -1413,37 +1589,39 @@ Json::Value DobbySpecGenerator::createResourceManagerMount(const ApplicationConf
 
     struct stat details;
     Json::Value resmgrMount;
-    int fd = open(resmgrMountSource.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    int fd = open(resmgrMountSource.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
     if (fd >= 0)
     {
-        if (fstat(fd, &details) == 0)
+        if (0 != fstat(fd, &details))
+        {
+            LOGERR("fstat() failed for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
+        }
+        else if (!S_ISSOCK(details.st_mode))
+        {
+            LOGWARN("'%s' is not a socket (mode=0%o)", resmgrMountSource.c_str(), static_cast<unsigned int>(details.st_mode));
+        }
+        else
         {
             resmgrMount = createBindMount(resmgrMountSource, resmgrMountPoint, mntOptions);
 
-            // check the group owner matches the app
             if ((details.st_gid != config.mGroupId) &&
-                (fchown(fd, -1, config.mGroupId) != 0))
+                (0 != fchownat(fd, "", -1, config.mGroupId, AT_EMPTY_PATH)))
             {
                 LOGERR("failed to change group owner of '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
             }
 
-            // and that the group perms are set to 0770
-            if (fchmod(fd, 0770) != 0)
+            const std::string pinnedPath = "/proc/self/fd/" + std::to_string(fd);
+            if ((0770 != (details.st_mode & ALLPERMS)) && (0 != chmod(pinnedPath.c_str(), 0770)))
             {
                 LOGERR("failed to set file permissions to 0770 for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
             }
-        }
-		else
-        {
-            LOGERR("fstat() failed for '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
         }
         close(fd);
     }
 	else
     {
-        LOGERR("failed to open '%s' (errno=%d)", resmgrMountSource.c_str(), errno);
+        LOGWARN("'%s' not available (errno=%d), skipping resource manager mount", resmgrMountSource.c_str(), errno);
     }
-
     return resmgrMount;
 }
 
@@ -1544,3 +1722,4 @@ void DobbySpecGenerator::addHolePunchPortToSpec(Json::Value &spec, in_port_t por
 }
 } // namespace Plugin
 } // namespace WPEFramework
+

@@ -23,8 +23,8 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <fstream>
 #include <mutex>
-#include <boost/filesystem.hpp>
 #include <boost/format.hpp>
 #include <rdkwindowmanager/include/compositorcontroller.h>
 #include <rdkwindowmanager/include/application.h>
@@ -93,7 +93,7 @@ static std::thread shellThread;
 static std::deque<std::shared_ptr<CreateDisplayRequest>> gCreateDisplayRequests;
 static bool gNeedsScreenshot = false;
 static uint8_t* gScreenshotData = nullptr;
-static uint32_t gScreenshotSize = 0;
+static uint64_t gScreenshotSize = 0;
 static std::string gScreenshotImageData;
 
 CreateDisplayRequest::CreateDisplayRequest(std::string client, std::string displayName, uint32_t displayWidth, uint32_t displayHeight, bool virtualDisplayEnabled,
@@ -206,6 +206,10 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
     if (nullptr != mService)
     {
         mService->AddRef();
+
+        std::ifstream enableVirtualDisplayFile("/tmp/enableVirtualDisplay");
+        mEnableVirtualDisplay = enableVirtualDisplayFile.good();
+        LOGINFO("RDKWindowManager Virtual display enabled for clients: %s", mEnableVirtualDisplay ? "true" : "false");
 
         char* waylandDisplay = getenv("WAYLAND_DISPLAY");
         if (NULL != waylandDisplay)
@@ -733,9 +737,14 @@ Core::hresult RDKWindowManagerImplementation::CreateDisplay(const string &client
 
     LOGINFO("CreateDisplay params: clientId:%s, displayName:%s, displayWidth:%u, displayHeight:%u, virtualDisplay:%d, virtualWidth:%u, virtualHeight:%u, ownerId:%u, groupId:%u, topmost:%d, focus:%d",
             clientId.c_str(), displayName.c_str(), displayWidth, displayHeight, virtualDisplay, virtualWidth, virtualHeight, ownerId, groupId, topmost, focus);
+    bool effectiveVirtualDisplay = virtualDisplay;
+    if (true == mEnableVirtualDisplay)
+    {
+        effectiveVirtualDisplay = true;
+    }
     time_t displayStartTime = RDKWindowManagerTelemetryReporting::getInstance().getCurrentTimestampMs();
     result = createDisplay(clientId, displayName, displayWidth, displayHeight,
-                           virtualDisplay, virtualWidth, virtualHeight, ownerId, groupId, topmost, focus, capabilities);
+                   effectiveVirtualDisplay, virtualWidth, virtualHeight, ownerId, groupId, topmost, focus, capabilities);
 
     if (false == result)
     {
@@ -2312,15 +2321,20 @@ void RDKWindowManagerImplementation::notifyScreenshotComplete(bool success)
     std::string imageData;
     {
         std::lock_guard<std::mutex> lock(gRdkWindowManagerMutex);
-        imageData = gScreenshotImageData;
+        imageData.swap(gScreenshotImageData);
     }
 
     LOGINFO("Screenshot capture %s, imageData size: %zu bytes", success ? "succeeded" : "failed", imageData.length());
 
     for (auto* notification : mRDKWindowManagerNotification)
     {
-        notification->OnScreenshotComplete(success, imageData);
+        if (!imageData.empty())
+        {
+            notification->OnScreenshotComplete(success, imageData);
+        }
     }
+
+    std::string().swap(imageData);
 }
 
 /**

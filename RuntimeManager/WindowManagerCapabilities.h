@@ -28,11 +28,13 @@ namespace Plugin {
  * @brief Derives window-manager capability tokens from the full runtime capabilities string.
  *
  * Mirrors the IPackage::Capability checks from GuiAppManagerV2::doLaunchApp:
- *   "home-app"           (IPackage::Capability::HomeApp / CompositorApp) -> "privilegedclient"
+ *   "home-app"           (IPackage::Capability::HomeApp)                -> "privilegedclient"
+ *   "compositor-app"     (IPackage::Capability::CompositorApp)          -> "privilegedclient"
  *   "issue-notifications"(IPackage::Capability::DisplayOverlays)         -> "overlayenabled"
  *   "suspend-mode"       (IPackage::Capability::Suspendable)             -> "suspendable"
  *   "refresh-rate-60hz"  (IPackage::Capability::SixtyHertz)              -> "60hz"
  *   "mediarite-underlay" (IPackage::Capability::RequiresMediarite)       -> "mediarite"
+ *   "as-player"          (IPackage::Capability::RequiresASPlayer)        -> "playercontrol"
  *   "game-controller"    (IPackage::Capability::WantsGameController)     -> "gamecontrollersupport"
  *
  * @param runtimeCapabilities  Comma-separated runtime capability tokens from the decoded runtime configuration.

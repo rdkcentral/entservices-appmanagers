@@ -79,6 +79,25 @@ bool AppInfoManager::update(const std::string& appId, std::function<void(AppInfo
     return true;
 }
 
+/* ---- Compare-and-claim completion ---- */
+
+bool AppInfoManager::claimCompletion(const std::string& appId, const AppInfo& expected, AppInfo& claimed)
+{
+    Core::SafeSyncType<Core::CriticalSection> lock(mLock);
+    auto it = mMap.find(appId);
+    if (it == mMap.end())
+        return false;
+    AppInfo& live = it->second;
+    if (live.isCompletionReported() ||
+        (live.getAppInstanceId() != expected.getAppInstanceId()) ||
+        (live.getCurrentAction() != expected.getCurrentAction()) ||
+        (live.getCurrentActionTime() != expected.getCurrentActionTime()))
+        return false;
+    live.setCompletionReported(true);
+    claimed = live;
+    return true;
+}
+
 /* ---- Insert-or-update ---- */
 
 void AppInfoManager::upsert(const std::string& appId, std::function<void(AppInfo&)> updater)

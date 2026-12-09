@@ -180,11 +180,15 @@ add_plugin_test_ex(PLUGIN_RDK_WINDOW_MANAGER tests/test_RDKWindowManager.cpp "${
 
 # PLUGIN_VICTIM_SELECTOR
 set(VICTIMSELECTOR_INC ${CMAKE_SOURCE_DIR}/../entservices-appmanagers/VictimSelector ${CMAKE_SOURCE_DIR}/../entservices-appmanagers/helpers)
-set(VICTIMSELECTOR_LIBS ${NAMESPACE}VictimSelector ${NAMESPACE}VictimSelectorImplementation)
+set(VICTIMSELECTOR_LIBS ${NAMESPACE}VictimSelector ${NAMESPACE}VictimSelectorImplementation AppManagersHelpers)
 add_plugin_test_ex(PLUGIN_VICTIM_SELECTOR tests/test_VictimSelector.cpp "${VICTIMSELECTOR_INC}" "${VICTIMSELECTOR_LIBS}")
 
+# PLUGIN_TELEMETRYMETRICS
+add_plugin_test_ex(PLUGIN_TELEMETRYMETRICS tests/test_TelemetryMetrics.cpp
+    "../../TelemetryMetrics" "${NAMESPACE}TelemetryMetricsImplementation")
+
 # PLUGIN_RESOURCEMONITOR
-set(RESOURCEMONITOR_INC ${CMAKE_SOURCE_DIR}/../entservices-appmanagers/ResourceMonitor ${CMAKE_SOURCE_DIR}../entservices-appmanagers/helpers)
+set(RESOURCEMONITOR_INC ${CMAKE_SOURCE_DIR}/../entservices-appmanagers/ResourceMonitor ${CMAKE_SOURCE_DIR}/../entservices-appmanagers/helpers)
 set(RESOURCEMONITOR_LIBS ${NAMESPACE}ResourceMonitor ${NAMESPACE}ResourceMonitorImplementation)
 add_plugin_test_ex(PLUGIN_RESOURCEMONITOR tests/test_ResourceMonitor.cpp "${RESOURCEMONITOR_INC}" "${RESOURCEMONITOR_LIBS}")
 
@@ -237,6 +241,7 @@ target_link_options(${TEST_RUNNER_NAME} PRIVATE
     -Wl,--wrap,unlink
     -Wl,--wrap,statvfs
     -Wl,--wrap,mkdir
+    -Wl,--wrap,chmod
     -Wl,--wrap,stat
     -Wl,--wrap,open
     -Wl,--wrap,rmdir

@@ -55,6 +55,18 @@ using ::testing::Return;
 
 // Forward-declare real syscalls used in mock forwarding
 extern "C" int __real_open(const char* pathname, int flags, int mode = 0);
+extern "C" int __real_chmod(const char* pathname, mode_t mode);
+
+extern "C" int __wrap_chmod(const char* pathname, mode_t mode)
+{
+    const std::string path(pathname);
+    const std::string bundleRoot = ralf::RALF_APP_ROOTFS_DIR;
+    if (0 == path.compare(0, bundleRoot.size(), bundleRoot))
+    {
+        return 0;
+    }
+    return __real_chmod(pathname, mode);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: write a text file
@@ -553,14 +565,14 @@ TEST_F(RalfParseRalPkgInfoTest, ParseRalPkgInfo_MissingPackagesField)
 }
 
 /* Test Case: ParseRalPkgInfo_EmptyPackagesArray
- * Verifies that an empty packages array succeeds with zero packages.
+ * Verifies that an empty packages array is rejected as non-launchable.
  */
 TEST_F(RalfParseRalPkgInfoTest, ParseRalPkgInfo_EmptyPackagesArray)
 {
     TEST_LOG("Testing parseRalPkgInfo with empty packages array");
     std::vector<ralf::RalfPkgInfoPair> packages;
     bool result = ralf::parseRalPkgInfo(mEmptyPackagesFile, packages);
-    EXPECT_TRUE(result);
+    EXPECT_FALSE(result);
     EXPECT_TRUE(packages.empty());
 }
 
@@ -792,6 +804,28 @@ TEST_F(RalfRemoveDirectoryTest, RemoveDirectoryRecursively_EmptyDirectory)
     EXPECT_FALSE(ralf::checkIfPathExists(dir));
 }
 
+TEST_F(RalfRemoveDirectoryTest, RemoveDirectoryRecursively_DoesNotFollowDirectorySymlink)
+{
+    char tempTemplate[] = "/tmp/ralf_rm_symlink_testXXXXXX";
+    char* tempDirectory = ::mkdtemp(tempTemplate);
+    ASSERT_NE(nullptr, tempDirectory);
+
+    const std::string base(tempDirectory);
+    const std::string root = base + "/root";
+    const std::string outside = base + "/outside";
+    const std::string outsideFile = outside + "/keep.txt";
+    const std::string directoryLink = root + "/outside-link";
+
+    ASSERT_TRUE(ralf::create_directories(root));
+    ASSERT_TRUE(ralf::create_directories(outside));
+    ASSERT_TRUE(writeTextFile(outsideFile, "preserve"));
+    ASSERT_EQ(0, ::symlink(outside.c_str(), directoryLink.c_str()));
+
+    EXPECT_TRUE(ralf::removeDirectoryRecursively(root));
+    EXPECT_TRUE(ralf::checkIfPathExists(outsideFile));
+    EXPECT_TRUE(ralf::removeDirectoryRecursively(base));
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Test suite for ralf::getDevNodeMajorMinor
 // ─────────────────────────────────────────────────────────────────────────────
@@ -891,7 +925,7 @@ TEST_F(RalfGenerateOCIRootfsTest, GenerateOCIRootfs_MountFails)
         }));
 
     std::string ociRootfsPath;
-    bool result = ralf::generateOCIRootfs("test_app_mount_fail_l1", "/mnt/layer1", 0, 0, ociRootfsPath);
+    bool result = ralf::generateOCIRootfs("test_app_mount_fail_l1", "/mnt/layer1", ociRootfsPath);
     EXPECT_FALSE(result);
 
     RemoveMock();
@@ -908,7 +942,7 @@ TEST_F(RalfGenerateOCIRootfsTest, GenerateOCIRootfs_MountSucceeds)
     ON_CALL(*mWrapsImplMock, mount(_, _, _, _, _)).WillByDefault(Return(0));
 
     std::string ociRootfsPath;
-    bool result = ralf::generateOCIRootfs("test_app_mount_ok_l1", "/mnt/layer1", 0, 0, ociRootfsPath);
+    bool result = ralf::generateOCIRootfs("test_app_mount_ok_l1", "/mnt/layer1", ociRootfsPath);
     EXPECT_TRUE(result);
     EXPECT_FALSE(ociRootfsPath.empty());
     EXPECT_NE(std::string::npos, ociRootfsPath.find("test_app_mount_ok_l1"));
@@ -1158,21 +1192,17 @@ TEST_F(RalfOCIConfigGeneratorTest, GenerateRalfOCIConfig_FailsWhenBaseSpecFileMi
     Wraps::setImpl(nullptr);
 }
 
-/* Test Case: GenerateRalfOCIConfig_FailsWhenGraphicsConfigFileMissing
- * Exercises the second if-guard in generateRalfOCIConfig:
- *   if (!JsonFromFile(RALF_GRAPHICS_LAYER_CONFIG, graphicsConfigNode)) return false;
- *
- * open() is mocked to return ENOENT for RALF_GRAPHICS_LAYER_CONFIG only; all
- * other paths (including the base spec) are forwarded to the real syscall so
- * the first guard passes on CI where the base spec file is present.
+/* Test Case: GenerateRalfOCIConfig_UsesProvidedGraphicsConfigWhenFileMissing
+ * The caller supplies the parsed graphics config, so generation must not depend
+ * on reopening the legacy graphics-config file.
  */
-TEST_F(RalfOCIConfigGeneratorTest, GenerateRalfOCIConfig_FailsWhenGraphicsConfigFileMissing)
+TEST_F(RalfOCIConfigGeneratorTest, GenerateRalfOCIConfig_UsesProvidedGraphicsConfigWhenFileMissing)
 {
-    TEST_LOG("Testing generateRalfOCIConfig when graphics config file is missing (second if-guard)");
+    TEST_LOG("Testing generateRalfOCIConfig with caller-provided graphics config");
     NiceMock<WrapsImplMock> mockWraps;
     Wraps::setImpl(&mockWraps);
 
-    // Forward every open() call to the real syscall, except for the graphics config path.
+    // Fail any legacy graphics-config file access; the supplied node should be used instead.
     ON_CALL(mockWraps, open(_, _, _))
         .WillByDefault(Invoke([](const char* path, int flags, mode_t mode) -> int {
             if (std::string(path) == ralf::RALF_GRAPHICS_LAYER_CONFIG) {
@@ -1184,7 +1214,9 @@ TEST_F(RalfOCIConfigGeneratorTest, GenerateRalfOCIConfig_FailsWhenGraphicsConfig
 
     std::vector<ralf::RalfPkgInfoPair> pkgs;
     ralf::RalfOCIConfigGenerator gen(mConfigOutputFile, pkgs);
-    EXPECT_FALSE(gen.generateRalfOCIConfig(makeConfig(), makeRuntimeConfiguration()));
+    Json::Value graphicsConfig(Json::objectValue);
+    graphicsConfig["vendorGpuSupport"]["devNodes"] = Json::Value(Json::arrayValue);
+    EXPECT_TRUE(gen.generateRalfOCIConfig(makeConfig(), makeRuntimeConfiguration(), graphicsConfig));
 
     Wraps::setImpl(nullptr);
 }
@@ -1193,22 +1225,17 @@ TEST_F(RalfOCIConfigGeneratorTest, GenerateRalfOCIConfig_FailsWhenGraphicsConfig
  * Exercises the third if-guard in generateRalfOCIConfig:
  *   if (!applyGraphicsConfigToOCIConfig(...)) return false;
  *
- * Both production file paths are redirected to self-contained stub files so
- * the test does not depend on the host filesystem:
- *   - stubBaseSpec   : minimal valid JSON ({}) so the first guard passes.
- *   - fakeGraphics   : valid JSON with an empty devNodes array, which causes
- *                      addDeviceNodeEntriesToOCIConfig to return false, which
- *                      in turn causes applyGraphicsConfigToOCIConfig to return
- *                      false, triggering the third guard.
+ * The base spec is redirected to a self-contained stub. The in-memory graphics
+ * node uses a malformed devNodes value to exercise the graphics-config failure.
  */
 TEST_F(RalfOCIConfigGeneratorTest, GenerateRalfOCIConfig_FailsWhenApplyGraphicsConfigFails)
 {
     TEST_LOG("Testing generateRalfOCIConfig when applyGraphicsConfigToOCIConfig fails (third if-guard)");
 
     const std::string stubBaseSpec = mTmpDir + "/stub-oci-base-spec.json";
-    const std::string fakeGraphicsConfig = mTmpDir + "/fake-gpu-config.json";
     writeTextFile(stubBaseSpec, "{}");
-    writeTextFile(fakeGraphicsConfig, "{\"vendorGpuSupport\":{\"devNodes\":[]}}");
+    Json::Value malformedGraphicsConfig(Json::objectValue);
+    malformedGraphicsConfig["vendorGpuSupport"]["devNodes"] = "not-an-array";
 
     NiceMock<WrapsImplMock> mockWraps;
     Wraps::setImpl(&mockWraps);
@@ -1217,18 +1244,49 @@ TEST_F(RalfOCIConfigGeneratorTest, GenerateRalfOCIConfig_FailsWhenApplyGraphicsC
         .WillByDefault(Invoke([&](const char* path, int flags, mode_t mode) -> int {
             if (std::string(path) == ralf::RALF_OCI_BASE_SPEC_FILE)
                 return __real_open(stubBaseSpec.c_str(), flags, mode);
-            if (std::string(path) == ralf::RALF_GRAPHICS_LAYER_CONFIG)
-                return __real_open(fakeGraphicsConfig.c_str(), flags, mode);
             return __real_open(path, flags, mode);
         }));
 
     std::vector<ralf::RalfPkgInfoPair> pkgs;
     ralf::RalfOCIConfigGenerator gen(mConfigOutputFile, pkgs);
-    EXPECT_FALSE(gen.generateRalfOCIConfig(makeConfig(), makeRuntimeConfiguration()));
+    EXPECT_FALSE(gen.generateRalfOCIConfig(makeConfig(), makeRuntimeConfiguration(), malformedGraphicsConfig));
 
     Wraps::setImpl(nullptr);
     ::remove(stubBaseSpec.c_str());
-    ::remove(fakeGraphicsConfig.c_str());
+}
+
+TEST_F(RalfOCIConfigGeneratorTest, GenerateRalfOCIConfig_SucceedsWithEmptyOptionalGpuDevices)
+{
+    const std::string stubBaseSpec = mTmpDir + "/stub-oci-base-spec.json";
+    const std::string basePackageConfig = mTmpDir + "/base-package.json";
+    const std::string appPackageConfig = mTmpDir + "/app-package.json";
+    writeTextFile(stubBaseSpec, "{}");
+    writeTextFile(basePackageConfig, "{\"packageType\":\"base\",\"entryPoint\":\"/sbin/init\"}");
+    writeTextFile(appPackageConfig,
+                  "{\"packageType\":\"application\",\"entryPoint\":\"/bin/app\",\"version\":\"1\",\"versionName\":\"1.0\"}");
+
+    NiceMock<WrapsImplMock> mockWraps;
+    Wraps::setImpl(&mockWraps);
+    ON_CALL(mockWraps, open(_, _, _))
+        .WillByDefault(Invoke([&](const char* path, int flags, mode_t mode) -> int {
+            if (std::string(path) == ralf::RALF_OCI_BASE_SPEC_FILE)
+                return __real_open(stubBaseSpec.c_str(), flags, mode);
+            return __real_open(path, flags, mode);
+        }));
+
+    Json::Value graphicsConfig(Json::objectValue);
+    graphicsConfig["vendorGpuSupport"]["devNodes"] = Json::Value(Json::arrayValue);
+    std::vector<ralf::RalfPkgInfoPair> pkgs = {
+        {basePackageConfig, "/tmp/base-package"},
+        {appPackageConfig, "/tmp/app-package"}
+    };
+    ralf::RalfOCIConfigGenerator gen(mConfigOutputFile, pkgs);
+    EXPECT_TRUE(gen.generateRalfOCIConfig(makeConfig(), makeRuntimeConfiguration(), graphicsConfig));
+
+    Wraps::setImpl(nullptr);
+    ::remove(stubBaseSpec.c_str());
+    ::remove(basePackageConfig.c_str());
+    ::remove(appPackageConfig.c_str());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1260,9 +1318,9 @@ public:
     {
         return mGen.addConfigOverridesToOCIConfig(node, configNode);
     }
-    bool addMemoryConfigToOCIConfig(Json::Value& node, const Json::Value& configNode, const std::string& pkgType)
+    void addMemoryConfigToOCIConfig(Json::Value& node, const Json::Value& configNode, const std::string& pkgType)
     {
-        return mGen.addMemoryConfigToOCIConfig(node, configNode, pkgType);
+        mGen.addMemoryConfigToOCIConfig(node, configNode, pkgType);
     }
     bool addStorageConfigToOCIConfig(Json::Value& node, Json::Value& configNode)
     {
@@ -1283,6 +1341,10 @@ public:
     bool addDeviceNodeEntriesToOCIConfig(Json::Value& node, const Json::Value& devNodes)
     {
         return mGen.addDeviceNodeEntriesToOCIConfig(node, devNodes);
+    }
+    bool applyGraphicsConfigToOCIConfig(Json::Value& node, const Json::Value& graphicsConfig)
+    {
+        return mGen.applyGraphicsConfigToOCIConfig(node, graphicsConfig);
     }
     bool applyConfigurationToOCIConfig(Json::Value& node, Json::Value& manifestNode)
     {
@@ -1659,7 +1721,7 @@ TEST_F(RalfOCIConfigGeneratorPrivateTest, AddMemoryConfig_ValidSystemMemory)
     Json::Value root;
     Json::Value configNode;
     configNode[ralf::MEMORY_CONFIG_URN][ralf::SYSTEM_MEMORY] = "256M";
-    EXPECT_TRUE(mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION));
+    mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION);
     uint64_t expected = 256ULL * 1024 * 1024;
     EXPECT_EQ(static_cast<Json::UInt64>(expected),
         root[ralf::LINUX][ralf::RESOURCES][ralf::MEMORY][ralf::MEMORY_LIMIT].asUInt64());
@@ -1675,7 +1737,7 @@ TEST_F(RalfOCIConfigGeneratorPrivateTest, AddMemoryConfig_InvalidValue)
     Json::Value root;
     Json::Value configNode;
     configNode[ralf::MEMORY_CONFIG_URN][ralf::SYSTEM_MEMORY] = "INVALID";
-    EXPECT_FALSE(mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION));
+    mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION);
     bool found = false;
     for (const auto& e : root[ralf::PROCESS][ralf::ENV]) {
         if (e.asString() == std::string("CPU_MEMORY_LIMIT=") + ralf::DEFAULT_RAM_LIMIT)
@@ -1693,7 +1755,7 @@ TEST_F(RalfOCIConfigGeneratorPrivateTest, AddMemoryConfig_NoMemoryNode)
     TEST_LOG("Testing addMemoryConfigToOCIConfig when memory config is absent");
     Json::Value root;
     Json::Value configNode;
-    EXPECT_FALSE(mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION));
+    mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION);
     bool found = false;
     for (const auto& e : root[ralf::PROCESS][ralf::ENV]) {
         if (e.asString().rfind("CPU_MEMORY_LIMIT=", 0) == 0)
@@ -1878,15 +1940,44 @@ TEST_F(RalfOCIConfigGeneratorPrivateTest, AddAppPackageVersion_MissingVersionNam
 // ──────────────────────────────
 
 /* Test Case: AddDeviceNodeEntries_EmptyList
- * Verifies that addDeviceNodeEntriesToOCIConfig returns false for an empty devNodes
- * array (no entries, size == 0 guard).
+ * Verifies that an empty optional devNodes array succeeds without adding devices.
  */
 TEST_F(RalfOCIConfigGeneratorPrivateTest, AddDeviceNodeEntries_EmptyList)
 {
     TEST_LOG("Testing addDeviceNodeEntriesToOCIConfig with empty devNodes");
     Json::Value root;
     Json::Value devNodes(Json::arrayValue);
+    EXPECT_TRUE(mAcc.addDeviceNodeEntriesToOCIConfig(root, devNodes));
+}
+
+TEST_F(RalfOCIConfigGeneratorPrivateTest, AddDeviceNodeEntries_NonArrayFails)
+{
+    Json::Value root;
+    Json::Value devNodes("/dev/dri/card0");
     EXPECT_FALSE(mAcc.addDeviceNodeEntriesToOCIConfig(root, devNodes));
+}
+
+TEST_F(RalfOCIConfigGeneratorPrivateTest, ApplyGraphicsConfig_AddsSocketMount)
+{
+    Json::Value graphicsConfig(Json::objectValue);
+    Json::Value socket(Json::objectValue);
+    socket[ralf::TYPE] = "socket";
+    socket[ralf::SOURCE] = "/run/vendor-gpu.sock";
+    socket[ralf::DESTINATION] = "/run/vendor-gpu.sock";
+    graphicsConfig[ralf::VENDOR_GPU_SUPPORT][ralf::FILES].append(socket);
+
+    Json::Value root;
+    ASSERT_TRUE(mAcc.applyGraphicsConfigToOCIConfig(root, graphicsConfig));
+    bool found = false;
+    for (const Json::Value& mount : root[ralf::MOUNTS])
+    {
+        if (mount[ralf::SOURCE].asString() == "/run/vendor-gpu.sock" &&
+            mount[ralf::DESTINATION].asString() == "/run/vendor-gpu.sock")
+        {
+            found = true;
+        }
+    }
+    EXPECT_TRUE(found);
 }
 
 /* Test Case: AddDeviceNodeEntries_NonExistentDevice

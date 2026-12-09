@@ -30,6 +30,65 @@ The **PackageManager** plugin provides comprehensive package management capabili
 - Does not run containers (handled by RuntimeManager)
 - Does not manage application-specific data (handled by AppStorageManager)
 
+### RALF package boundary
+
+The plugin delegates package verification, persistence, and package-content
+mounting to its linked `libPackage` implementation. A RALF-capable provider
+uses the same persistent repository slot as widgets, `<packages.storageDir>/<appId>/package.wgt`;
+the filename does not imply ZIP content. The provider detects the format from
+package bytes and returns its RALF package-root manifest in the
+`ralfPkgPath` property of the JSON runtime-config payload when the package is locked.
+
+RALF packages are registered in the same `PackageDatabase` as widgets after
+their signed metadata has been read. This makes installed identity, version,
+runtime discovery, metadata, digest, and DIAL membership use the shared package
+lookup. For a RALF lock, the provider resolves dependency IDs across that
+database and checks each declared version constraint before locking. A RALF
+dependency uses libralf's verified mount/extraction path; a ZIP dependency uses
+the existing verified widget extraction cache and remains pinned until the
+last RALF lock is released. Both become ordered rootfs layers in the same
+runtime manifest. ZIP dependencies receive a role/executable layer config
+derived from their verified widget metadata. RALF layers use their signed RDK
+auxiliary config, with missing package role, entry point, arguments, and
+permissions filled from signed RALF metadata. Cyclic and unresolvable
+dependencies fail the whole lock and release prior layers.
+App secrets and credentials-manager material are kept out of the generic
+`envVariables` array in the JSON runtime-config payload; the package provider writes them into a
+restricted per-lock metadata file for RuntimeManager to consume.
+
+The shared persistent filename is a single active slot, not two independent
+installations. Both ZIP-to-RALF and RALF-to-ZIP upgrades verify and stage the
+new bytes before committing an atomic rename, then replace the shared database
+record without deleting the package directory or its settings and data.
+Installed-package lookups then use only the new format. A previously locked
+RALF image keeps its old mount; a locked ZIP app/runtime keeps its verified
+extraction pinned until final unlock. RALF locks also pin ZIP dependency
+layers independently of the active package record. As in legacy appserviced, a verified replacement with the same
+ID **and version** is also allowed without comparing old and new formats.
+Existing locks retain their original mounted or extracted content until unlock;
+later locks after release use the newly installed format. Update detection for
+running apps compares version strings only: a same-version replacement does
+not itself trigger a restart, even if the package format or bytes changed.
+Widget-only launch still follows the original database and Dobby-spec path;
+this mixed-layer bridge does not convert a widget into a RALF application.
+The provider combines ZIP and RALF DIAL descriptors from `PackageDatabase`
+for both the `dial` and unfiltered installed-configuration views. RALF package
+MD5 values are calculated from the committed `package.wgt` artifact and flow
+through the existing `ListPackages` digest field.
+
+`PackageManagerImplementation` forwards that field without changing the
+existing lock/unlock API. An empty `ralfPkgPath` continues to identify the
+legacy widget path; a non-empty value is consumed by a RuntimeManager built
+with `RALF_PACKAGE_SUPPORT=ON`. RuntimeManager cleans up only its per-instance
+overlay, while package-root mount lifetime remains owned by the normal
+PackageManager lock/unlock lifecycle. Thus enabling RALF launch support does
+not change widget storage names or lock semantics.
+
+`USE_LIBPACKAGE_RALF` is not the RALF format-support switch. It enables the
+generic `libPackage` backend's extra runtime-companion lock behavior. Keep it
+disabled for the Sky `libPackage` backend, which resolves that dependency as
+part of its own lock operation.
+
 ---
 
 ## 2. Architectural Overview
@@ -63,6 +122,43 @@ graph TB
     Impl --> FS
 ```
 
+### AppPackageInstallError Telemetry
+
+PackageManager publishes `ENTS_INFO_RDKAMAppPackageInstallError` when an install or uninstall operation fails. The event is enabled by default and includes:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `metricContext` | string | Opaque package identity in `packageId:version` format |
+| `errorTelemetry` | string | Hierarchical error category |
+
+| Category | Value | Description |
+|----------|-------|-------------|
+| Signature | `SIGNATURE_INVALID` | Package signature verification failed |
+| Version | `VERSION_MISMATCH` | Package version mismatch |
+| Version | `VERSION_NOT_FOUND` | Requested version is not available |
+| Metadata | `METADATA_INVALID` | Package metadata is invalid or corrupted |
+| Storage | `STORAGE_WRITE_ERROR` | Unable to persist package data to storage |
+| Uninstall | `UNINSTALL_FAILED` | Generic uninstall failure with no specific reason |
+| Uninstall | `UNINSTALL_SIGNATURE_INVALID` | Signature verification failed during uninstall |
+| Uninstall | `UNINSTALL_VERSION_MISMATCH` | Package version mismatch during uninstall |
+| Uninstall | `UNINSTALL_METADATA_INVALID` | Invalid metadata encountered during uninstall |
+| Uninstall | `UNINSTALL_STORAGE_CLEANUP_FAILED` | Storage cleanup failed after package removal |
+| Uninstall | `UNINSTALL_VERSION_NOT_FOUND` | Requested version was not found during uninstall |
+
+Unclassified install failures are logged and skipped. The current package-manager result interface does not distinguish an install `VERSION_NOT_FOUND` or an uninstall `UNINSTALL_METADATA_INVALID` result; generic uninstall failures use `UNINSTALL_FAILED`.
+
+### AppPackageInstallComplete Telemetry
+
+PackageManager publishes `ENTS_INFO_RDKAMAppPackageInstallComplete` after a successful package install. It measures the install operation from the start of PackageManager's `Install` call through package installation and metadata/state updates; download time is not included. Firmware-preinstalled packages use the same event if they go through this install flow. The event is published only when `APP_MANAGER_OBSERVABILITY_VERBOSE` is enabled.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `metricContext` | string | Opaque package identity in `packageId:version` format |
+| `packageSize` | integer | Package file size in bytes |
+| `appId` | string | Package ID verified against package metadata |
+| `version` | string | Package version verified against package metadata |
+| `installTime` | integer | Install duration in milliseconds |
+
 ### High-Level Package Workflow
 
 The following diagram combines download and installation phases for orientation. `DOWNLOADING` and `DOWNLOADED` are download workflow labels, not values from the `IPackageInstaller::InstallState` enum documented below.
@@ -84,6 +180,32 @@ stateDiagram-v2
 
     DOWNLOADING --> UNINSTALLED: Download Failed
 ```
+
+Installation derives the version from the package artifact and does not wait for
+running-package locks. Package states are keyed internally by `(packageId, version)`
+while public APIs remain versionless. After a successful upgrade, the previously
+installed version is marked `UNINSTALLED` and the new version is `INSTALLED`.
+`ListPackages()` retains the version records; installed-app queries include only
+the installed version. Launch locks the current installed version, while unlock
+releases the applicable version-specific lock. Running-widget pathway handling
+remains unchanged; no separate running-package snapshots are maintained here.
+
+Lock counts follow develop's per-version reference counting: each lock increments
+that version's count, each unlock decrements it, and the final reference releases
+the backend lock. The versionless unlock adapter releases the version that was
+upgraded away from first (the one a running app still holds), otherwise the only
+locked version. Locking is not restricted by other versions' locks, as in develop.
+
+Uninstall deferral follows develop: the selected installed version's lock count
+controls whether uninstall waits. Installation itself does not enter
+`INSTALLATION_BLOCKED` or queue a retry for unlock.
+
+Initialization and installation failure handling follow the supplied develop
+implementation. Backend inventory entries are cached as installed without an
+additional current-artifact selection policy. The attempted version is marked
+`INSTALL_FAILURE` on backend rejection; the previous version is retired only
+after overall installation success. This API adaptation does not add separate
+initialization or post-commit rollback policies.
 
 ---
 
@@ -158,23 +280,23 @@ Core::hresult Delete(const string& fileLocator);
 Core::hresult Progress(const string& downloadId, ProgressInfo& progress);
 
 // IPackageInstaller
-Core::hresult Install(const string& packageId, const string& version,
+Core::hresult Install(const string& packageId,
                       IKeyValueIterator* additionalMetadata,
                       const string& fileLocator, FailReason& failReason);
 Core::hresult Uninstall(const string& packageId, string& errorReason);
 Core::hresult ListPackages(IPackageIterator*& packages);
-Core::hresult Config(const string& packageId, const string& version,
+Core::hresult Config(const string& packageId,
                      string& runtimeConfigPayload);
-Core::hresult PackageState(const string& packageId, const string& version,
+Core::hresult PackageState(const string& packageId,
                            InstallState& state);
 
 // IPackageHandler
-Core::hresult Lock(const string& packageId, const string& version,
-                   LockReason lockReason, uint32_t& lockId,
+Core::hresult Lock(const string& packageId, LockReason lockReason, 
+                   uint32_t& lockId,
                    string& unpackedPath, string& runtimeConfigPayload,
                    ILockIterator*& appMetadata);
-Core::hresult Unlock(const string& packageId, const string& version);
-Core::hresult GetLockedInfo(const string& packageId, const string& version,
+Core::hresult Unlock(const string& packageId);
+Core::hresult GetLockedInfo(const string& packageId,
                             string& unpackedPath, string& runtimeConfigPayload,
                             string& gatewayMetadataPath, bool& locked);
 ```
@@ -253,14 +375,14 @@ interface IPackageInstaller {
         void OnAppInstallationStatus(const string& jsonResponse);
     };
 
-    hresult Install(const string& packageId, const string& version,
+    hresult Install(const string& packageId,
                     IKeyValueIterator* metadata, const string& fileLocator,
                     FailReason& failReason);
     hresult Uninstall(const string& packageId, string& errorReason);
     hresult ListPackages(IPackageIterator*& packages);
-    hresult Config(const string& packageId, const string& version,
+    hresult Config(const string& packageId,
                    string& runtimeConfigPayload);
-    hresult PackageState(const string& packageId, const string& version,
+    hresult PackageState(const string& packageId,
                          InstallState& state);
     hresult Register(INotification* notification);
     hresult Unregister(INotification* notification);
@@ -293,12 +415,12 @@ interface IPackageHandler {
         SYSTEM
     };
 
-    hresult Lock(const string& packageId, const string& version,
+    hresult Lock(const string& packageId,
                  LockReason reason, uint32_t& lockId,
                  string& unpackedPath, string& runtimeConfigPayload,
                  ILockIterator*& metadata);
-    hresult Unlock(const string& packageId, const string& version);
-    hresult GetLockedInfo(const string& packageId, const string& version,
+    hresult Unlock(const string& packageId);
+    hresult GetLockedInfo(const string& packageId,
                           string& unpackedPath, string& runtimeConfigPayload,
                           string& gatewayMetadataPath, bool& locked);
 };
@@ -374,7 +496,7 @@ sequenceDiagram
     participant FS as FileSystem
     participant Verify as Signature Verifier
 
-    Client->>PKG: Install(packageId, version, fileLocator)
+    Client->>PKG: Install(packageId, fileLocator)
     PKG->>FS: Extract package
     FS-->>PKG: Extracted path
     PKG->>Verify: Verify signature
@@ -394,13 +516,27 @@ sequenceDiagram
     participant PKG as PackageManager
     participant State as StateMap
 
-    AM->>PKG: Lock(packageId, version, RUNNING)
+    AM->>PKG: Lock(packageId, RUNNING)
     PKG->>State: Get state
     State-->>PKG: state
     PKG->>PKG: Increment lockCount
     PKG->>PKG: Generate lockId
     PKG-->>AM: lockId, unpackedPath, opaque JSON payload
 ```
+
+**Application lifecycle metadata.** On the first lock of a RALF package, PackageManager reads the package list that libpackage reports in `ralfPkgPath`, then reads the metadata file of the package whose `id` matches the locked package. If that metadata defines `configuration["urn:rdk:config:application-lifecycle"]` as an object, PackageManager copies it unchanged, including unknown members, into the payload as `applicationLifecycle`:
+
+```json
+{"ralfPkgPath":"/tmp/com.example.app_1.0.0_metadata.json",
+ "applicationLifecycle":{"supportedNonActiveStates":["paused","suspended"],"maxSuspendedSystemMemory":"16M","maxTimeToSuspendMemoryState":10}}
+```
+
+The member is omitted in these cases, each of which logs a warning without changing the lock result:
+- the block is absent;
+- the package is not a RALF package;
+- the metadata cannot be read or does not match the package.
+
+`Lock` and `GetLockedInfo` return the same payload. ResourceMonitor uses this member to report lifecycle capabilities.
 
 ### Download Queue Processing
 

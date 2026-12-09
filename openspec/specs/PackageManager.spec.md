@@ -17,6 +17,7 @@ PackageManager handles the full lifecycle of application packages on RDK-based d
 - Install packages by parsing manifests via `libpackage-sky`, validating signatures, extracting contents, and calling AppStorageManager for storage
 - Maintain lock reference counts per package; prevent uninstall while locked
 - Create runtime metadata as a flat opaque JSON payload and return it with `unpackedPath` on `GetLockedInfo`; array-valued fields are real JSON arrays and unknown properties remain available to downstream managers
+- When a RALF package is locked, copy its `urn:rdk:config:application-lifecycle` metadata object, unchanged, into the payload as `applicationLifecycle`. Omit the member when the metadata does not define it or cannot be read, without changing the lock result (RDKEMW-28030)
 - Emit progress, completion, and error notifications to registered listeners
 - Optionally emit telemetry metrics when `AIMANAGERS_TELEMETRY_METRICS_SUPPORT` is enabled
 - Support RALF package format when `USE_LIBPACKAGE_RALF` is enabled
@@ -38,7 +39,8 @@ PackageManagerImplementation
 - **PackageManagerImplementation**: Core logic — download queue, install, lock/unlock state machine
 - **HttpClient**: libcurl-based HTTP download client with pause/resume and rate-limit support
 - **PackageManagerTelemetryReporting**: Optional telemetry instrumentation
-- **Lock State Machine**: Reference-counted lock per `(packageId, version)` pair
+- **Lock State Machine**: Reference-counted lock per `packageId` (single tracked version per package)
+- Installing an upgrade does not change the running version's locks or block installation. Public `Lock()` returns `ERROR_INPROGRESS` while a different version still has lock references; after those references are released, relaunch locks the currently installed version.
 
 ## External Interfaces
 
@@ -51,13 +53,13 @@ PackageManagerImplementation
 | `Cancel(downloadId)` | Cancel and discard download |
 | `Progress(downloadId, percent)` | Query current download progress |
 | `RateLimit(downloadId, limit)` | Throttle download bandwidth |
-| `Install(packageId, version, additionalMetadata, fileLocator, failReason)` | Install downloaded package |
+| `Install(packageId, additionalMetadata, fileLocator, failReason)` | Install downloaded package |
 | `Uninstall(packageId, errorReason)` | Remove installed package |
-| `Lock(packageId, version, lockReason, ...)` | Lock package for app execution |
-| `Unlock(packageId, version)` | Unlock package |
-| `GetLockedInfo(packageId, version, unpackedPath, runtimeConfigPayload, ...)` | Query lock state and opaque JSON payload |
+| `Lock(packageId, lockReason, ...)` | Lock package for app execution |
+| `Unlock(packageId)` | Unlock package |
+| `GetLockedInfo(packageId, unpackedPath, runtimeConfigPayload, ...)` | Query lock state and opaque JSON payload |
 | `ListPackages(packages)` | List installed packages |
-| `PackageState(packageId, version, state)` | Query package install state |
+| `PackageState(packageId, state)` | Query package install state |
 | `Register / Unregister (INotification)` | Subscribe/unsubscribe download or install notifications |
 
 ### Configuration
@@ -75,7 +77,7 @@ PackageManagerImplementation::Download()
         ├→ Report progress (OnProgressUpdate)
         └→ Save to PLUGIN_PACKAGEMANAGER_DOWNLOAD_DIR
 
-Client::Install(packageId, version, fileLocator)
+Client::Install(packageId, fileLocator)
     ↓
 PackageManagerImplementation::Install()
     ├→ Parse package manifest via libpackage-sky
@@ -84,13 +86,13 @@ PackageManagerImplementation::Install()
     ├→ Extract app files to storage path
     └→ Update package state → INSTALLED
 
-Lock(packageId, version):
+Lock(packageId, lockReason):
     ├→ Verify package is INSTALLED
     ├→ Increment lock reference count
     ├→ Return unpackedPath and the flat opaque JSON payload via GetLockedInfo
     └→ Block uninstall while locked
 
-Unlock(packageId, version):
+Unlock(packageId):
     ├→ Decrement lock reference count
     └→ If count == 0, allow uninstall / trigger pending operations
 ```
@@ -115,15 +117,17 @@ Unlock(packageId, version):
 - Download directory permissions should restrict access to the PackageManager process
 
 ## Versioning & Compatibility
-- **API Version**: 1.0.0
+- **API Version**: 2.0.0
 - **Plugin Execution Mode**: Configurable via `PLUGIN_PACKAGEMANAGER_MODE`
-- Multiple package versions are allowed simultaneously (no version conflict enforcement)
+- Versionless API operations identify packages by `packageId`, with one current installed version per package. Internally, `mState` retains historical `(packageId, version)` records, including `UNINSTALLED` entries returned by `ListPackages`. Installing a new version replaces the current installed version but does not discard historical records or outstanding locks on older versions.
 - `USE_LIBPACKAGE_RALF`: optional flag for RALF package format support
+- With `USE_LIBPACKAGE_RALF`, a successful application unlock followed by a failed runtime unlock retains the runtime's package ID and version for retry. While cleanup is pending, `Lock(packageId, ...)` returns `ERROR_INPROGRESS` without acquiring an application or runtime reference, including for the same version; installation remains allowed. The next `Unlock(packageId)` retries only that dependency release and processes the runtime's blocked uninstall when release succeeds. New holders can acquire locks only after cleanup completes, so a normal holder release cannot be mistaken for an earlier holder's cleanup retry.
 
 ## Conformance Testing & Validation
 - **Unit Tests**: `Tests/L1Tests`
 - **Integration Tests**: `Tests/L2Tests`
 - **Test Dependencies**: Mock AppStorageManager, Mock HTTP server
+- Configure L0 tests with `-DUSE_LIBPACKAGE_RALF=ON` to include runtime-unlock retry and deferred-uninstall regression tests in `packagemanager_l0test`.
 
 ## Dependencies
 
@@ -159,13 +163,13 @@ Unlock(packageId, version):
 - **Compiled Artifact**: `lib${NAMESPACE}AppPackageManager.so`
 - **Install Path**: `${CMAKE_INSTALL_PREFIX}/lib/${STORAGE_DIRECTORY}/plugins`
 - **Required Build Flags**: C++11
-- **API Version**: 1.0.0
+- **API Version**: 2.0.0
 - **Build Dependencies**: `libPackage.so` (from libpackage-sky)
 
 ## Constraints & Limitations
 - Downloads are sequential (queued, not parallel by default)
 - Package removal requires all locks to be released
-- No package versioning conflict enforcement (multiple versions allowed)
+- No package versioning conflict enforcement needed: `packageId` is the sole identifier and only one version is tracked per package at a time
 - Download interruption requires manual retry
 - Metadata parsing depends on libpackage-sky format
 - Paused downloads may be lost if daemon restarts
@@ -215,3 +219,4 @@ Unlock(packageId, version):
 
 ## Change History
 - [2026-06-06] - openspec-templater - Restructured to match spec template.
+- [2026-11-10] - RDKEMW-28030 - Added the `applicationLifecycle` runtime payload member.

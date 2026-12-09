@@ -30,6 +30,7 @@ struct RuntimeConfiguration {
     RuntimeConfiguration();
 
     bool dial;
+    bool dialLaunch;
     bool wanLanAccess;
     bool thunder;
     int32_t systemMemoryLimit;
@@ -41,6 +42,8 @@ struct RuntimeConfiguration {
 
     bool resourceManagerClientEnabled;
     std::string dialId;
+    std::string dialUsn;
+    std::string additionalDataUrl;
     std::string command;
     std::string appType;
     std::string appPath;
@@ -57,6 +60,10 @@ struct RuntimeConfiguration {
     std::string fireboltVersion;
     bool enableDebugger;
     std::string unpackedPath;
+    std::vector<std::string> commandArgs;
+    std::string applicationSecret;
+    std::string credentialsCertificate;
+    std::string credentialsPrivateKey;
 };
 
 class RuntimeConfigurationDecoder {

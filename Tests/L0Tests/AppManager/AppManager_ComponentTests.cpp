@@ -481,6 +481,103 @@ uint32_t Test_AM_LifecycleConnectorLaunchPausedApp()
     return tr.failures;
 }
 
+uint32_t Test_AM_LifecycleConnectorLaunchDuringPreload()
+{
+    L0Test::TestResult tr;
+    L0Test::MockLifecycleManager lifecycle;
+    L0Test::MockLifecycleManagerState lifecycleState;
+    L0Test::AppManagerServiceMock::Config cfg;
+    cfg.lifecycleManager = &lifecycle;
+    cfg.lifecycleManagerState = &lifecycleState;
+    L0Test::AppManagerServiceMock service(cfg);
+
+    auto* impl = WPEFramework::Core::Service<
+        WPEFramework::Plugin::AppManagerImplementation>::Create<
+        WPEFramework::Plugin::AppManagerImplementation>();
+
+    lifecycle.isAppLoadedHandler = [](const std::string&, bool& loaded) {
+        loaded = true;
+        return WPEFramework::Core::ERROR_NONE;
+    };
+
+    unsigned setTargetCalls = 0;
+    unsigned spawnCalls = 0;
+    lifecycle.setTargetAppStateHandler =
+        [&](const std::string& appInstanceId,
+            const WPEFramework::Exchange::ILifecycleManager::LifecycleState state,
+            const std::string& intent) {
+            ++setTargetCalls;
+            L0Test::ExpectEqStr(tr, appInstanceId, "inst-preload",
+                "in-progress preload instance is promoted");
+            L0Test::ExpectEqU32(
+                tr, state, WPEFramework::Exchange::ILifecycleManager::ACTIVE,
+                "in-progress preload target state is ACTIVE");
+            L0Test::ExpectEqStr(
+                tr, intent, "intent://foreground",
+                "foreground intent is forwarded");
+            return WPEFramework::Core::ERROR_NONE;
+        };
+    lifecycle.spawnAppHandler =
+        [&](const std::string&, const std::string&,
+            WPEFramework::Exchange::ILifecycleManager::LifecycleState,
+            const std::string&, const std::string&,
+            std::string&, std::string&, bool&) {
+            ++spawnCalls;
+            return WPEFramework::Core::ERROR_NONE;
+        };
+
+    struct PreloadState {
+        WPEFramework::Exchange::IAppManager::AppLifecycleState current;
+        WPEFramework::Exchange::IAppManager::AppLifecycleState target;
+    };
+    const PreloadState states[] = {
+        { WPEFramework::Exchange::IAppManager::APP_STATE_UNLOADED,
+          WPEFramework::Exchange::IAppManager::APP_STATE_PAUSED },
+        { WPEFramework::Exchange::IAppManager::APP_STATE_LOADING,
+          WPEFramework::Exchange::IAppManager::APP_STATE_PAUSED },
+        { WPEFramework::Exchange::IAppManager::APP_STATE_INITIALIZING,
+          WPEFramework::Exchange::IAppManager::APP_STATE_PAUSED }
+    };
+
+    for (const auto state : states) {
+        WPEFramework::Plugin::AppInfoManager::getInstance().clear();
+        WPEFramework::Plugin::AppInfo app;
+        app.setAppInstanceId("inst-preload");
+        app.setAppNewState(state.current);
+        app.setTargetAppState(state.target);
+        WPEFramework::Plugin::AppInfoManager::getInstance().upsert(
+            "NetflixApp", [&](WPEFramework::Plugin::AppInfo& stored) {
+                stored = app;
+            });
+
+        WPEFramework::Plugin::LifecycleInterfaceConnector connector(&service);
+        L0Test::ExpectEqU32(
+            tr, connector.createLifecycleManagerRemoteObject(),
+            WPEFramework::Core::ERROR_NONE,
+            "createLifecycleManagerRemoteObject() succeeds for in-progress preload");
+        std::string runtimeConfigPayload = "{}";
+        L0Test::ExpectEqU32(
+            tr,
+            connector.launch(
+                "NetflixApp", "intent://foreground", "", runtimeConfigPayload),
+            WPEFramework::Core::ERROR_NONE,
+            "launch succeeds while preload is in progress");
+    }
+
+    L0Test::ExpectEqU32(
+        tr, setTargetCalls, 3,
+        "UNLOADED, LOADING, and INITIALIZING preloads retarget the existing instance");
+    L0Test::ExpectEqU32(
+        tr, spawnCalls, 0,
+        "SpawnApp is not called while the preload is in progress");
+
+    L0Test::AppManagerServiceMock fullService(CreateFullServiceConfig());
+    impl->Configure(&fullService);
+    impl->Release();
+    WPEFramework::Plugin::AppInfoManager::getInstance().clear();
+    return tr.failures;
+}
+
 uint32_t Test_AM_LifecycleConnectorLaunchHibernatedApp()
 {
     L0Test::TestResult tr;
@@ -699,6 +796,65 @@ uint32_t Test_AM_LifecycleConnectorTerminateApp()
     }
 
     // CRITICAL: Configure with full dependencies before Release to avoid ASSERT crash in destructor
+    L0Test::AppManagerServiceMock fullService(CreateFullServiceConfig());
+    impl->Configure(&fullService);
+    impl->Release();
+    WPEFramework::Plugin::AppInfoManager::getInstance().clear();
+    return tr.failures;
+}
+
+uint32_t Test_AM_LifecycleConnectorStoresCloseRequestTimeBeforeCall()
+{
+    L0Test::TestResult tr;
+
+    L0Test::MockLifecycleManager lifecycle;
+    L0Test::MockLifecycleManagerState lifecycleState;
+    L0Test::AppManagerServiceMock::Config cfg;
+    cfg.lifecycleManager = &lifecycle;
+    cfg.lifecycleManagerState = &lifecycleState;
+    L0Test::AppManagerServiceMock service(cfg);
+
+    auto* impl = WPEFramework::Core::Service<WPEFramework::Plugin::AppManagerImplementation>::Create<WPEFramework::Plugin::AppManagerImplementation>();
+
+    WPEFramework::Plugin::AppInfoManager::getInstance().clear();
+    WPEFramework::Plugin::AppInfo app;
+    app.setAppInstanceId("inst-time");
+    app.setAppNewState(WPEFramework::Exchange::IAppManager::AppLifecycleState::APP_STATE_ACTIVE);
+    WPEFramework::Plugin::AppInfoManager::getInstance().upsert("com.app.time",
+        [&](WPEFramework::Plugin::AppInfo& a) { a = app; });
+
+    // A completion can arrive before the lifecycle call returns, so the request time
+    // must already be stored when the call is made.
+    time_t seenTime = 0;
+    auto capture = [&](const std::string&, std::string&, bool&) -> WPEFramework::Core::hresult {
+        WPEFramework::Plugin::AppInfo snap;
+        if (WPEFramework::Plugin::AppInfoManager::getInstance().get("com.app.time", snap)) {
+            seenTime = snap.getCurrentActionTime();
+        }
+        return WPEFramework::Core::ERROR_NONE;
+    };
+    lifecycle.unloadAppHandler = capture;
+    lifecycle.killAppHandler = [&](const std::string& i, std::string& e, bool& ok) {
+        auto r = capture(i, e, ok);
+        ok = true;
+        return r;
+    };
+
+    {
+        WPEFramework::Plugin::LifecycleInterfaceConnector connector(&service);
+        L0Test::ExpectEqU32(tr, connector.createLifecycleManagerRemoteObject(), WPEFramework::Core::ERROR_NONE,
+            "createLifecycleManagerRemoteObject() succeeds");
+
+        connector.terminateApp("com.app.time", 1234);
+        L0Test::ExpectEqU32(tr, static_cast<uint32_t>(seenTime), 1234u,
+            "terminateApp() stores the request time before UnloadApp");
+
+        seenTime = 0;
+        connector.killApp("com.app.time", 5678);
+        L0Test::ExpectEqU32(tr, static_cast<uint32_t>(seenTime), 5678u,
+            "killApp() stores the request time before KillApp");
+    }
+
     L0Test::AppManagerServiceMock fullService(CreateFullServiceConfig());
     impl->Configure(&fullService);
     impl->Release();
