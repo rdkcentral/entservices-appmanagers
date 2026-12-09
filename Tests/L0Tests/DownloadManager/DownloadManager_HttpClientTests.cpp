@@ -38,7 +38,9 @@
 #include <iostream>
 #include <string>
 #include <unistd.h>
-
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <thread>
 #include <core/core.h>
 
 #include "DownloadManagerHttpClient.h"
@@ -94,17 +96,30 @@ uint32_t Test_HttpClient_DownloadFileInvalidUrlReturnsHttpError()
 
     const std::string invalidUrl  = "not_a_valid_url";
     const std::string tmpFile     = "/tmp/dm_l0_invalid_url.out";
+    (void) std::remove(tmpFile.c_str());
 
     const auto status = client.downloadFile(invalidUrl, tmpFile, 0u);
 
-    // curl will fail with CURLE_UNSUPPORTED_PROTOCOL or similar → HttpError
     L0Test::ExpectTrue(tr,
-        status == DownloadManagerHttpClient::Status::HttpError ||
-        status == DownloadManagerHttpClient::Status::DiskError,
-        "downloadFile() with invalid URL returns HttpError or DiskError");
+        status == DownloadManagerHttpClient::Status::HttpError,
+        "downloadFile() with invalid URL returns HttpError");
+    L0Test::ExpectTrue(tr, access(tmpFile.c_str(), F_OK) != 0,
+        "downloadFile() rejects invalid URL before creating the destination");
 
-    // Clean up any leftover file
-    (void) std::remove(tmpFile.c_str());
+    return tr.failures;
+}
+
+uint32_t Test_HttpClient_UrlSchemePolicy()
+{
+    L0Test::TestResult tr;
+
+    L0Test::ExpectTrue(tr, DownloadManagerHttpClient::isSupportedUrl("http://example.invalid/file"), "HTTP URL is supported");
+    L0Test::ExpectTrue(tr, DownloadManagerHttpClient::isSupportedUrl("HTTPS://example.invalid/file"), "URL scheme comparison is case-insensitive");
+    L0Test::ExpectTrue(tr, !DownloadManagerHttpClient::isSupportedUrl("file:///tmp/input"), "Local file URL is rejected");
+    L0Test::ExpectTrue(tr, !DownloadManagerHttpClient::isSupportedUrl("gopher://example.invalid/input"), "Unsupported network URL is rejected");
+    L0Test::ExpectTrue(tr, !DownloadManagerHttpClient::isSupportedUrl(" http://example.invalid/file"), "Leading whitespace is rejected");
+    L0Test::ExpectTrue(tr, !DownloadManagerHttpClient::isSupportedUrl("https%3a//example.invalid/file"), "Encoded scheme separator is rejected");
+    L0Test::ExpectTrue(tr, !DownloadManagerHttpClient::isSupportedUrl("example.invalid/file"), "URL without scheme is rejected");
 
     return tr.failures;
 }
@@ -121,7 +136,7 @@ uint32_t Test_HttpClient_DownloadFileUnwritableDestReturnsDiskError()
 
     // Path under a non-existent directory → fopen fails → DiskError
     const std::string badPath = "/nonexistent_dir_dm_l0/file.pkg";
-    const auto status = client.downloadFile("file:///dev/null", badPath, 0u);
+    const auto status = client.downloadFile("http://127.0.0.1:19999/unwritable_dest.pkg", badPath, 0u);
 
     L0Test::ExpectTrue(tr,
         status == DownloadManagerHttpClient::Status::DiskError,
@@ -241,35 +256,138 @@ uint32_t Test_HttpClient_GetStatusCodeReturnsZeroInitially()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// downloadFile to /dev/full triggers CURLE_WRITE_ERROR → DiskError
+// Unsupported file:// URL is rejected before transfer
 // ─────────────────────────────────────────────────────────────────────────────
 
+uint32_t Test_HttpClient_RejectsFileUrlReturnsHttpError()
+{
+    L0Test::TestResult tr;
+
+    DownloadManagerHttpClient client;
+    const auto status = client.downloadFile("file:///tmp/dm_l0_write_err_src.dat", "/dev/full", 0u);
+
+    L0Test::ExpectTrue(tr,
+        status == DownloadManagerHttpClient::Status::HttpError,
+        "downloadFile() rejects file:// source URL with HttpError");
+    return tr.failures;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Verify downloadFile() returns DiskError when downloaded data cannot be
+// written to the destination
+// ─────────────────────────────────────────────────────────────────────────────
 uint32_t Test_HttpClient_WriteErrorCausesDiskError()
 {
     L0Test::TestResult tr;
 
-    const std::string srcFile = "/tmp/dm_l0_write_err_src.dat";
+    const int serverFd = socket(AF_INET, SOCK_STREAM, 0);
+    if (0 > serverFd)
     {
-        FILE* fp = fopen(srcFile.c_str(), "wb");
-        if (nullptr == fp) {
-            L0Test::ExpectTrue(tr, true, "Source file creation failed — skipped");
-            return tr.failures;
-        }
-        const char buf[16u * 1024u] = {};
-        (void) fwrite(buf, 1u, sizeof(buf), fp);
-        fclose(fp);
+        L0Test::ExpectTrue(
+            tr, false, "Failed to create local HTTP server socket");
+        return tr.failures;
     }
 
-    // /dev/full: every fwrite fails with ENOSPC → write_data returns 0 →
-    // curl_easy_perform returns CURLE_WRITE_ERROR → HttpClient returns DiskError.
+    sockaddr_in serverAddress = {};
+    serverAddress.sin_family = AF_INET;
+    serverAddress.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    serverAddress.sin_port = htons(0);
+
+    if (0 != bind(
+            serverFd,
+            reinterpret_cast<const sockaddr*>(&serverAddress),
+            sizeof(serverAddress)))
+    {
+        close(serverFd);
+        L0Test::ExpectTrue(
+            tr, false, "Failed to bind local HTTP server socket");
+        return tr.failures;
+    }
+
+    if (0 != listen(serverFd, 1))
+    {
+        close(serverFd);
+        L0Test::ExpectTrue(
+            tr, false, "Failed to listen on local HTTP server socket");
+        return tr.failures;
+    }
+
+    socklen_t addressLength = sizeof(serverAddress);
+    if (0 != getsockname(
+            serverFd,
+            reinterpret_cast<sockaddr*>(&serverAddress),
+            &addressLength))
+    {
+        close(serverFd);
+        L0Test::ExpectTrue(
+            tr, false, "Failed to retrieve local HTTP server port");
+        return tr.failures;
+    }
+
+    std::thread serverThread([serverFd] {
+        const int connectionFd = accept(serverFd, nullptr, nullptr);
+
+        if (0 <= connectionFd)
+        {
+            char request[1024] = {};
+            (void)recv(connectionFd, request, sizeof(request), 0);
+
+            static const char responseHeader[] =
+                "HTTP/1.1 200 OK\r\n"
+                "Content-Length: 65536\r\n"
+                "Connection: close\r\n"
+                "\r\n";
+
+            static const char responseBody[64u * 1024u] = {};
+
+            const auto sendAll =
+                [connectionFd](const char* data, const size_t size) {
+                    size_t totalSent = 0u;
+
+                    while (totalSent < size)
+                    {
+                        const ssize_t sent = send(
+                            connectionFd,
+                            data + totalSent,
+                            size - totalSent,
+                            MSG_NOSIGNAL);
+
+                        if (0 >= sent)
+                        {
+                            return false;
+                        }
+
+                        totalSent += static_cast<size_t>(sent);
+                    }
+
+                    return true;
+                };
+
+            if (sendAll(
+                    responseHeader,
+                    sizeof(responseHeader) - 1u))
+            {
+                (void)sendAll(responseBody, sizeof(responseBody));
+            }
+
+            close(connectionFd);
+        }
+    });
+
+    const uint16_t port = ntohs(serverAddress.sin_port);
+    const std::string url =
+        "http://127.0.0.1:" + std::to_string(port) + "/write-error";
+
     DownloadManagerHttpClient client;
-    const auto status = client.downloadFile("file://" + srcFile, "/dev/full", 0u);
+    const auto status = client.downloadFile(url, "/dev/full", 0u);
 
-    L0Test::ExpectTrue(tr,
-        status == DownloadManagerHttpClient::Status::DiskError ||
-        status == DownloadManagerHttpClient::Status::HttpError,
-        "downloadFile to /dev/full returns DiskError (HttpClient.cpp L102 B0)");
+    serverThread.join();
+    close(serverFd);
 
-    (void) std::remove(srcFile.c_str());
+    L0Test::ExpectTrue(
+        tr,
+        DownloadManagerHttpClient::Status::DiskError == status,
+        "downloadFile() maps CURLE_WRITE_ERROR to DiskError");
+
     return tr.failures;
 }
