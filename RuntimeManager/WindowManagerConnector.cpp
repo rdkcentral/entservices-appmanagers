@@ -146,23 +146,21 @@ void WindowManagerConnector::getDisplayInfo(const string& appInstanceId , string
         waylandDisplayName = "testdisplay";
         f.close();
         LOGINFO("Debug mode: using testdisplay from /tmp/specchange1");
-        if (xdgRuntimeDirFd >= 0 && close(xdgRuntimeDirFd) < 0)
-        {
-             LOGERR("failed to close XDG_RUNTIME_DIR (errno=%d)", errno);
-        }
-        return;
-    }
-#endif
-    // generate name as wst-appInstanceId and sanity check
-    string displayName = "wst-" + appInstanceId;
-    if (xdgRuntimeDirFd < 0 || faccessat(xdgRuntimeDirFd, displayName.c_str(), F_OK, 0) != 0) //todo required for wst-appinstanceid?
-    {
-        waylandDisplayName = std::move(displayName);
     }
     else
+#endif
     {
-        LOGERR("Display name already exists, using default display name\n");
-        waylandDisplayName = "testdisplay";
+        // generate name as wst-appInstanceId and sanity check
+        string displayName = "wst-" + appInstanceId;
+        if (xdgRuntimeDirFd < 0 || faccessat(xdgRuntimeDirFd, displayName.c_str(), F_OK, 0) != 0) //todo required for wst-appinstanceid?
+        {
+            waylandDisplayName = std::move(displayName);
+        }
+        else
+        {
+            LOGERR("Display name already exists, using default display name\n");
+            waylandDisplayName = "testdisplay";
+        }
     }
     if (xdgRuntimeDirFd >= 0 && close(xdgRuntimeDirFd) < 0)
     {
