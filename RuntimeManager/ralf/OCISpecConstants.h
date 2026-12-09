@@ -95,6 +95,7 @@ namespace ralf
     constexpr const char *SYSTEM_MEMORY = "system";
     constexpr const char *MEMORY_LIMIT = "limit";
     constexpr const char *MEMORY = "memory";
+    constexpr const char *GPU_MEMORY = "gpu";
 
     constexpr const char *VERSION = "version";
     constexpr const char *VERSION_NAME = "versionName";
