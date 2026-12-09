@@ -84,7 +84,7 @@ class TelemetryMetricsVerboseTest : public TelemetryMetricsTest,
 TEST_P(TelemetryMetricsVerboseTest, PublishesOnlyWhenRfcIsEnabled)
 {
     const auto testCase = GetParam();
-    EXPECT_CALL(rfc, getRFCParameter(nullptr, StrEq("Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.RDKAppManager.ObservabilityVerboseEnabled"), _))
+    EXPECT_CALL(rfc, getRFCParameter(nullptr, StrEq("Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.RDKAppManager.VerboseMode"), _))
         .WillOnce([testCase](char*, const char*, RFC_ParamData_t* param) {
             std::strcpy(param->value, testCase.value);
             param->type = WDMP_BOOLEAN;
@@ -108,7 +108,7 @@ INSTANTIATE_TEST_SUITE_P(RfcValues, TelemetryMetricsVerboseTest, ::testing::Valu
 
 TEST_F(TelemetryMetricsTest, HonorsRfcChangesBetweenCalls)
 {
-    EXPECT_CALL(rfc, getRFCParameter(nullptr, StrEq("Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.RDKAppManager.ObservabilityVerboseEnabled"), _))
+    EXPECT_CALL(rfc, getRFCParameter(nullptr, StrEq("Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.RDKAppManager.VerboseMode"), _))
         .WillOnce([](char*, const char*, RFC_ParamData_t* param) {
             std::strcpy(param->value, "false");
             return WDMP_SUCCESS;
