@@ -1,6 +1,5 @@
 #include "Module.h"
 #include "UserIdManager.h"
-#include "Module.h"
 #include "UtilsLogging.h"
 
 namespace WPEFramework {
