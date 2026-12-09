@@ -116,6 +116,8 @@ namespace Plugin {
             string launchArgs;
             string intent;
             string packageVersion;
+            std::shared_ptr<AppInfo> relaunchContext;
+            time_t launchStartTime;
         };
 
         struct AppManagerRequest{
@@ -261,6 +263,13 @@ namespace Plugin {
         LifecycleInterfaceConnector* mLifecycleInterfaceConnector;
         Exchange::IStore2* mPersistentStoreRemoteStoreObject;
         Exchange::IPackageHandler* mPackageManagerHandlerObject;
+        struct UnloadCleanupState
+        {
+            bool instanceLockReleased = false;
+            bool unloadedNotified = false;
+        };
+        std::mutex mUnloadCleanupLock;
+        std::map<std::string, UnloadCleanupState> mUnloadCleanupStates;
         Exchange::IPackageInstaller* mPackageManagerInstallerObject;
         Exchange::IAppStorageManager* mStorageManagerRemoteObject;
     #ifdef APP_MANAGER_RESOURCE_MONITOR
@@ -305,7 +314,8 @@ namespace Plugin {
         // actionTime is stored atomically with the action when non-zero.
         void updateCurrentAction(const std::string& appId, CurrentAction action, time_t actionTime = 0);
         void updateCurrentActionTime(const std::string& appId, time_t currentActionTime, CurrentAction currentAction);
-        Core::hresult releaseDeferredReplacementLock(const std::string& appId, const std::string& requestedVersion);
+        void relaunchAfterCleanup(const std::string& appId, const std::string& intent,
+            const std::string& launchArgs, const AppInfo& launchContext, time_t launchStartTime);
     bool checkInstallUninstallBlock(const std::string& appId);
     };
 } /* namespace Plugin */

@@ -71,7 +71,6 @@ namespace WPEFramework
                 std::string intent;
                 std::string launchArgs;
                 std::string requestedVersion;
-                std::string runtimeConfigPayload;
                 AppManagerTypes::PackageInfo packageInfo;
                 Exchange::IAppManager::AppLifecycleState initialState = Exchange::IAppManager::APP_STATE_UNLOADED;
                 time_t launchStartTime = 0;
