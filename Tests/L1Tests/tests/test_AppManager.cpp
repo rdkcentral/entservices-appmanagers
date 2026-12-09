@@ -316,7 +316,9 @@ protected:
 
         AppInfoManager::getInstance().clear();
         drainWorkerPool();
+
         plugin->Deinitialize(mServiceMock);
+
         delete mServiceMock;
         mAppManagerImpl = nullptr;
     }

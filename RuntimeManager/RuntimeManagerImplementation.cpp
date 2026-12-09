@@ -65,6 +65,11 @@ namespace WPEFramework
             return _instance;
         }
 
+        bool RuntimeManagerImplementation::isUnprivilegedIdentity(const uint32_t userId, const uint32_t groupId)
+        {
+            return 0 != userId && 0 != groupId;
+        }
+
         RuntimeManagerImplementation::~RuntimeManagerImplementation()
         {
             LOGINFO("Call RuntimeManagerImplementation destructor");
@@ -707,8 +712,19 @@ namespace WPEFramework
             gid_t gid;
             {
                 Core::SafeSyncType<Core::CriticalSection> lock(mRuntimeManagerImplLock);
-		uid = runtimeConfigObject.userId;
-		gid = runtimeConfigObject.groupId;
+                uid = runtimeConfigObject.userId;
+                gid = runtimeConfigObject.groupId;
+            }
+
+	     // Validate caller-supplied userId and groupId to prevent privilege escalation
+            // Reject uid 0 (root) and gid 0 (root group) - these are the most dangerous
+            // Allow other system accounts (< 1000) as platform apps may legitimately use them
+            if (!isUnprivilegedIdentity(uid, gid))
+            {
+                LOGERR("Rejected privileged user or group identity from caller");
+                status = Core::ERROR_UNAUTHENTICATED;
+                errorReason = "Privileged user or group identity not allowed";
+                return status;
             }
 
             const bool ralfInstance = isRalfPackage(runtimeConfigObject);
@@ -729,13 +745,12 @@ namespace WPEFramework
                             launchConfig.command.c_str(), launchConfig.runtimePath.c_str());
                 }
             }
-#endif
+#endif // RALF_PACKAGE_SUPPORT_ENABLED
 
-            std::ifstream inFile("/tmp/specchange");
-            if (inFile.good())
-            {
-                uid = 30490;
-            }
+            // SECURITY: Remove /tmp/specchange backdoor (RDKEMW-24510)
+            // This world-writable file was being used to override user/group IDs
+            // for local privilege escalation. The code has been removed.
+
             config.mUserId = uid;
             config.mGroupId = gid;
 
