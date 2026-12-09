@@ -122,8 +122,6 @@ HttpClient::downloadFile(const std::string & url, const std::string & fileName, 
                         }
                         status = Status::DiskError;
                         (void) unlinkat(directoryFd, tempName.c_str(), 0);
-                    } else if (unlinkat(directoryFd, tempName.c_str(), 0) != 0) {
-                        LOGWARN("Published %s but failed to remove temp %s: errno=%d", filename.c_str(), tempName.c_str(), errno);
                     }
                 } else {
                     (void) unlinkat(directoryFd, tempName.c_str(), 0);

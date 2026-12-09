@@ -123,7 +123,7 @@ struct ImplFixture {
     L0Test::ServiceMock service;
     WPEFramework::Plugin::PackageManagerImplementation* impl;
 
-    explicit ImplFixture(const std::string &configLine = "{\"downloadDir\":\"/tmp/\"}")
+    explicit ImplFixture(const std::string &configLine = "{\"downloadDir\":\"/tmp/packagemanager_l0/\"}")
         : storage()
         , subSystem()
         , telemetry()
@@ -144,6 +144,8 @@ struct ImplFixture {
             impl->Release();
             impl = nullptr;
         }
+        std::error_code ec;
+        std::filesystem::remove_all("/tmp/packagemanager_l0", ec);
     }
 
     uint32_t Initialize()
@@ -279,7 +281,7 @@ uint32_t Test_PM_Impl_UnlockFailurePreservesReferenceCount()
 {
     L0Test::TestResult tr;
     packagemanager::IPackageImplDummy::UnlockCalls().clear();
-    ImplFixture fx("{\"downloadDir\":\"/tmp/\",\"testUnlock\":\"unlock-fail-once\"}");
+    ImplFixture fx("{\"downloadDir\":\"/tmp/packagemanager_l0/\",\"testUnlock\":\"unlock-fail-once\"}");
     L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
     uint32_t lockId = 0;
     std::string path;
@@ -353,7 +355,7 @@ uint32_t Test_PM_Impl_RetryRuntimeUnlockProcessesBlockedUninstall()
 {
     L0Test::TestResult tr;
     packagemanager::IPackageImplDummy::UnlockCalls().clear();
-    ImplFixture fx(R"({"downloadDir":"/tmp/","testRuntime":"test-runtime","testUnlock":"unlock-fail-once"})");
+    ImplFixture fx(R"({"downloadDir":"/tmp/packagemanager_l0/","testRuntime":"test-runtime","testUnlock":"unlock-fail-once"})");
     L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() seeds the application and its runtime");
     uint32_t lockId = 0;
     std::string path;
@@ -405,7 +407,7 @@ uint32_t Test_PM_Impl_RuntimeUnlockRetryBlocksNewHolder()
     L0Test::TestResult tr;
     for (const bool upgrade : {false, true}) {
         packagemanager::IPackageImplDummy::UnlockCalls().clear();
-        ImplFixture fx(R"({"downloadDir":"/tmp/","testRuntime":"test-runtime","testUnlock":"unlock-fail-once"})");
+        ImplFixture fx(R"({"downloadDir":"/tmp/packagemanager_l0/","testRuntime":"test-runtime","testUnlock":"unlock-fail-once"})");
         L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() seeds the application and its runtime");
         uint32_t lockId = 0;
         std::string path;
@@ -487,7 +489,7 @@ uint32_t Test_PM_Impl_ApplicationUnlockFailurePreservesRuntime()
 {
     L0Test::TestResult tr;
     packagemanager::IPackageImplDummy::UnlockCalls().clear();
-    ImplFixture fx(R"({"downloadDir":"/tmp/","testRuntime":"test-runtime","testUnlock":"application-unlock-fail-once"})");
+    ImplFixture fx(R"({"downloadDir":"/tmp/packagemanager_l0/","testRuntime":"test-runtime","testUnlock":"application-unlock-fail-once"})");
     L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() seeds the application and its runtime");
     uint32_t lockId = 0;
     std::string path;
