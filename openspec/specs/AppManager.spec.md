@@ -12,6 +12,7 @@ AppManager is the primary entry point for application lifecycle management on RD
 - Provide JSON-RPC API for launching, closing, terminating, and killing applications
 - Maintain an in-memory map of loaded applications and their current lifecycle states
 - Lock packages via PackageManager before launching an app and unlock on close/terminate
+- When replacing a suspended app with a newly installed version, kill the old instance and wait for successful unload cleanup before acquiring the replacement lock. Rebuild the replacement configuration through the normal launch worker, preserving the original launch telemetry context; kill failures and duplicate requests must not unlock the running version.
 - Treat package runtime configuration as a flat opaque JSON string; set `unpackedPath`, preserve the existing preload behavior that appends `launchArgs.env` strings to the `envVariables` array, and preserve unknown properties
 - Forward the enriched payload and launch/close/terminate/kill requests to LifecycleManager
 - Propagate state change notifications received from LifecycleManager to JSON-RPC clients

@@ -159,10 +159,10 @@ namespace String {
                                         "0123456789+/";
 
 
-    inline void imageEncoder(const uint8_t object[], const uint32_t length, const bool padding, string& result)
+    inline void imageEncoder(const uint8_t object[], const uint64_t length, const bool padding, string& result)
     {
         uint8_t state = 0;
-        uint32_t index = 0;
+        uint64_t index = 0;
         uint8_t lastStuff = 0;
 
         while (index < length) {

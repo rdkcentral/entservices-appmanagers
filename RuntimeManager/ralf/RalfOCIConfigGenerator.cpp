@@ -776,8 +776,7 @@ namespace ralf
             LOGDBG("Applied config overrides to OCI config ? %s\n", status ? "true" : "false");
 
             // Apply "urn:rdk:config:memory", reserved
-            status = addMemoryConfigToOCIConfig(ociConfigRootNode, configNode, packageType);
-            LOGDBG("Applied memory config to OCI config ? %s\n", status ? "true" : "false");
+            addMemoryConfigToOCIConfig(ociConfigRootNode, configNode, packageType);
 
             status = addStorageConfigToOCIConfig(ociConfigRootNode, configNode);
             LOGDBG("Applied storage config to OCI config ? %s\n", status ? "true" : "false");
@@ -907,7 +906,7 @@ namespace ralf
 
         return false;
     }
-    bool RalfOCIConfigGenerator::addMemoryConfigToOCIConfig(Json::Value &ociConfigRootNode, const Json::Value &configNode, const std::string &packageType)
+    void RalfOCIConfigGenerator::addMemoryConfigToOCIConfig(Json::Value &ociConfigRootNode, const Json::Value &configNode, const std::string &packageType)
     {
         /*
           Expects a configuration of the form
@@ -936,23 +935,41 @@ namespace ralf
                     ociConfigRootNode[LINUX][RESOURCES][MEMORY][MEMORY_LIMIT] = memoryLimit;
                     LOGDBG("Applied system memory limit to OCI config: %llu\n", memoryLimit);
                     addToEnvironment(ociConfigRootNode, "CPU_MEMORY_LIMIT", std::to_string(memoryLimit));
-                    return true;
                 }
                 else
                 {
                     // Treat a 0 parse result as invalid: keep base-spec limit and use default for env.
                     LOGWARN("Invalid system memory configuration '%s'; keeping base-spec limit and using default CPU_MEMORY_LIMIT\n", systemMemoryStr.c_str());
                     addToEnvironment(ociConfigRootNode, "CPU_MEMORY_LIMIT", DEFAULT_RAM_LIMIT);
-                    return false;
                 }
             }
-            // TODO not sure what to do with GPU memory for now
-        }
+            // Add GPU memory
+            if (memoryConfig.isMember(GPU_MEMORY) && memoryConfig[GPU_MEMORY].isString())
+            {
+                const std::string gpuMemoryStr = memoryConfig[GPU_MEMORY].asString();
+                uint64_t gpuMemoryLimit = parseMemorySize(gpuMemoryStr);
+                if (gpuMemoryLimit > 0)
+                {
+                    // Add GPU memory configuration to rdkPlugins node. GPU node does not exists, so we need to create that one
+                    Json::Value &rdkPluginsNode = ociConfigRootNode["rdkPlugins"];
 
+                    Json::Value gpuNode;
+                    gpuNode["required"] = true;
+                    gpuNode["data"]["memory"] = gpuMemoryLimit;
+
+                    rdkPluginsNode["gpu"] = gpuNode;
+
+                    LOGDBG("Applied GPU memory limit to OCI config: %llu\n", gpuMemoryLimit);
+                    addToEnvironment(ociConfigRootNode, "GPU_MEMORY_LIMIT", std::to_string(gpuMemoryLimit));
+                }
+                else
+                {
+                    LOGWARN("Invalid GPU memory configuration '%s'; ignoring\n", gpuMemoryStr.c_str());
+                }
+            }
+        }
         LOGWARN("Memory configuration not found in the config node. Setting default values\n");
         addToEnvironment(ociConfigRootNode, "CPU_MEMORY_LIMIT", DEFAULT_RAM_LIMIT);
-
-        return false;
     }
     bool RalfOCIConfigGenerator::addFireboltEndPointToConfig(Json::Value &ociConfigRootNode, const std::vector<std::string> &envVars)
     {

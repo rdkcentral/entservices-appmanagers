@@ -16,6 +16,7 @@ RuntimeManager is responsible for all container-level operations on RDK devices.
 - Support checkpoint-based hibernation via CRIU and subsequent wake (restore)
 - Support graceful termination and force-kill of containers
 - Allocate and bind-mount a Wayland display socket for GUI apps
+- Translate the runtime capability `as-player` to the RDKWindowManager client capability `playercontrol` when creating an app display
 - Retrieve app storage paths from AppStorageManager and mount them in the container
 - Monitor container lifecycle events from Dobby and notify LifecycleManager
 - Support optional RALF package format (`RALF_PACKAGE_SUPPORT`)

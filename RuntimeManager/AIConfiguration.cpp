@@ -67,9 +67,6 @@ namespace Plugin
         , mRalfGpuConfigValid(true)
         , mDefaultAllowedLogLevels({"fatal", "error", "warning", "milestone", "info", "debug"})
         , mRialtoOverride(-1)
-        , mHibernationEnabled(false)
-        , mHibernateCompression("lz4")
-        , mHibernateFlashStoragePath("/media/apps/memcr")
     {
         Json::Value vendorGpuSupport(Json::objectValue);
         vendorGpuSupport["devNodes"] = Json::Value(Json::arrayValue);
@@ -216,7 +213,10 @@ namespace Plugin
         mEnableUsbMassStorage = false; // apps.usbMassStorage.enable
         mIPv6Enabled = false; // apps.enableIPv6
         mIonHeapDefaultQuota = 256 * 1024 * 1024; // apps.limits.ion.defaultLimitBytes
-        mDialServerPort = 8009; //.dial.server.port;
+        // gDIAL listens on 56889. Keep this default aligned with the gDIAL
+        // service; an explicit dial.server.port configuration still overrides
+        // it below.
+        mDialServerPort = 56889; //.dial.server.port;
         mDialServerPathPrefix = ""; // dial.server.prefix
         mDialUsn = ""; //.dial.usn
         //mPreloads
@@ -713,11 +713,14 @@ namespace Plugin
     const std::string& AIConfiguration::getHibernateCompression() const { return mHibernateCompression; }
     const std::string& AIConfiguration::getHibernateFlashStoragePath() const { return mHibernateFlashStoragePath; }
 
-    void AIConfiguration::overrideHibernationSettings(bool enabled, const std::string& compression)
+    void AIConfiguration::overrideHibernationSettings(bool enabled, const std::string& compression,
+                                                       const std::string& flashStoragePath)
     {
         mHibernationEnabled = enabled;
         if (compression.empty() || compression == "lz4" || compression == "zstd")
             mHibernateCompression = compression;
+        if (!flashStoragePath.empty())
+            mHibernateFlashStoragePath = flashStoragePath;
     }
 
     void AIConfiguration::readFromConfigFile()
@@ -810,7 +813,7 @@ namespace Plugin
                 if (compression == "lz4" || compression == "zstd")
                     mHibernateCompression = compression;
                 else
-                    LOGWARN("Unsupported hibernate.defaultCompression='%s'; using %s", compression.c_str(), mHibernateCompression.c_str());
+                    LOGWARN("Unsupported hibernate.defaultCompression='%s'; compression will be omitted", compression.c_str());
             }
             if (hibernate["flashStoragePath"].isString())
                 mHibernateFlashStoragePath = hibernate["flashStoragePath"].asString();
@@ -877,4 +880,5 @@ namespace Plugin
     }
 } /* namespace Plugin */
 } /* namespace WPEFramework */
+
 
