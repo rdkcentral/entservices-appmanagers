@@ -59,6 +59,7 @@ extern uint32_t Test_AM_SingletonPointerSetAndCleared();
 extern uint32_t Test_AM_LifecycleConnectorLaunchNewApp();
 extern uint32_t Test_AM_LifecycleConnectorLaunchSuspendedApp();
 extern uint32_t Test_AM_LifecycleConnectorLaunchPausedApp();
+extern uint32_t Test_AM_LifecycleConnectorLaunchDuringPreload();
 extern uint32_t Test_AM_LifecycleConnectorLaunchHibernatedApp();
 extern uint32_t Test_AM_LifecycleConnectorDialLaunchNormalizesArgsAndPreservesPayload();
 extern uint32_t Test_AM_LifecycleConnectorPreloadApp();
@@ -105,6 +106,8 @@ extern uint32_t Test_AM_OnAppInstallationStatusInstalledWithEmptyVersion();
 extern uint32_t Test_AM_HandleOnAppLifecycleStateChangedLoadingToLoading();
 extern uint32_t Test_AM_CreateOrUpdatePackageInfoEmptyVersion();
 extern uint32_t Test_AM_CreateOrUpdatePackageInfoValidData();
+extern uint32_t Test_AM_CreateOrUpdatePackageInfoInvalidAppPath();
+extern uint32_t Test_AM_CreateOrUpdatePackageInfoStorageCapability();
 extern uint32_t Test_AM_RemoveAppInfoByAppIdNotFound();
 extern uint32_t Test_AM_OnAppInstallationStatusEmptyResponse();
 extern uint32_t Test_AM_OnAppInstallationStatusInvalidJson();
@@ -130,6 +133,8 @@ extern uint32_t Test_AM_DispatchLifecycleAllFieldsNoAppInstanceId();
 extern uint32_t Test_AM_CheckInstallUninstallBlockMatchingNotBlocked();
 extern uint32_t Test_AM_PackageUnlockFails();
 extern uint32_t Test_AM_PackageUnlockAppNotInMap();
+extern uint32_t Test_AM_ReplacementKillFailurePreservesRunningLock();
+extern uint32_t Test_AM_ReplacementLocksAfterUnloadCleanup();
 extern uint32_t Test_AM_TerminateAppSuccessPath();
 extern uint32_t Test_AM_LICTerminateUnloadFails();
 extern uint32_t Test_AM_KillAppSuccessPath();
@@ -172,6 +177,7 @@ extern uint32_t Test_AM_CloseAppSuccessPath();
 extern uint32_t Test_AM_GetAppPropertyNullStoreRecreates();
 extern uint32_t Test_AM_RegisterNotificationAlreadyRegistered();
 extern uint32_t Test_AM_PackageLockCreateOrUpdateFails();
+extern uint32_t Test_AM_PackageLockNoStorageEmptyUnpackedPath();
 extern uint32_t Test_AM_PackageLockNullHandlerNonEmptyVersion();
 extern uint32_t Test_AM_PackageLockNullLifecycleConnector();
 extern uint32_t Test_AM_LICLaunchLoadedNotSuspended();
@@ -265,6 +271,7 @@ int main()
         // { "AM_LifecycleConnectorLaunchNewApp", Test_AM_LifecycleConnectorLaunchNewApp },
         { "AM_LifecycleConnectorLaunchSuspendedApp", Test_AM_LifecycleConnectorLaunchSuspendedApp },
         { "AM_LifecycleConnectorLaunchPausedApp", Test_AM_LifecycleConnectorLaunchPausedApp },
+        { "AM_LifecycleConnectorLaunchDuringPreload", Test_AM_LifecycleConnectorLaunchDuringPreload },
         { "AM_LifecycleConnectorLaunchHibernatedApp", Test_AM_LifecycleConnectorLaunchHibernatedApp },
         { "AM_LifecycleConnectorPreloadApp", Test_AM_LifecycleConnectorPreloadApp },
         { "AM_LifecycleConnectorTerminateApp", Test_AM_LifecycleConnectorTerminateApp },
@@ -311,6 +318,8 @@ int main()
         { "AM_HandleOnAppLifecycleStateChangedLoadingToLoading", Test_AM_HandleOnAppLifecycleStateChangedLoadingToLoading },
         { "AM_CreateOrUpdatePackageInfoEmptyVersion", Test_AM_CreateOrUpdatePackageInfoEmptyVersion },
         { "AM_CreateOrUpdatePackageInfoValidData", Test_AM_CreateOrUpdatePackageInfoValidData },
+        { "AM_CreateOrUpdatePackageInfoInvalidAppPath", Test_AM_CreateOrUpdatePackageInfoInvalidAppPath },
+        { "AM_CreateOrUpdatePackageInfoStorageCapability", Test_AM_CreateOrUpdatePackageInfoStorageCapability },
         { "AM_RemoveAppInfoByAppIdNotFound", Test_AM_RemoveAppInfoByAppIdNotFound },
         { "AM_OnAppInstallationStatusEmptyResponse", Test_AM_OnAppInstallationStatusEmptyResponse },
         { "AM_OnAppInstallationStatusInvalidJson", Test_AM_OnAppInstallationStatusInvalidJson },
@@ -336,6 +345,8 @@ int main()
         { "AM_CheckInstallUninstallBlockMatchingNotBlocked", Test_AM_CheckInstallUninstallBlockMatchingNotBlocked },
         { "AM_PackageUnlockFails", Test_AM_PackageUnlockFails },
         { "AM_PackageUnlockAppNotInMap", Test_AM_PackageUnlockAppNotInMap },
+        { "AM_ReplacementKillFailurePreservesRunningLock", Test_AM_ReplacementKillFailurePreservesRunningLock },
+        { "AM_ReplacementLocksAfterUnloadCleanup", Test_AM_ReplacementLocksAfterUnloadCleanup },
         { "AM_TerminateAppSuccessPath", Test_AM_TerminateAppSuccessPath },
         { "AM_LICTerminateUnloadFails", Test_AM_LICTerminateUnloadFails },
         { "AM_KillAppSuccessPath", Test_AM_KillAppSuccessPath },
@@ -378,6 +389,7 @@ int main()
         { "AM_GetAppPropertyNullStoreRecreates", Test_AM_GetAppPropertyNullStoreRecreates },
         { "AM_RegisterNotificationAlreadyRegistered", Test_AM_RegisterNotificationAlreadyRegistered },
         { "AM_PackageLockCreateOrUpdateFails", Test_AM_PackageLockCreateOrUpdateFails },
+        { "AM_PackageLockNoStorageEmptyUnpackedPath", Test_AM_PackageLockNoStorageEmptyUnpackedPath },
         { "AM_PackageLockNullHandlerNonEmptyVersion", Test_AM_PackageLockNullHandlerNonEmptyVersion },
         { "AM_PackageLockNullLifecycleConnector", Test_AM_PackageLockNullLifecycleConnector },
         { "AM_LICLaunchLoadedNotSuspended", Test_AM_LICLaunchLoadedNotSuspended },

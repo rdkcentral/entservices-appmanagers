@@ -1318,9 +1318,9 @@ public:
     {
         return mGen.addConfigOverridesToOCIConfig(node, configNode);
     }
-    bool addMemoryConfigToOCIConfig(Json::Value& node, const Json::Value& configNode, const std::string& pkgType)
+    void addMemoryConfigToOCIConfig(Json::Value& node, const Json::Value& configNode, const std::string& pkgType)
     {
-        return mGen.addMemoryConfigToOCIConfig(node, configNode, pkgType);
+        mGen.addMemoryConfigToOCIConfig(node, configNode, pkgType);
     }
     bool addStorageConfigToOCIConfig(Json::Value& node, Json::Value& configNode)
     {
@@ -1721,7 +1721,7 @@ TEST_F(RalfOCIConfigGeneratorPrivateTest, AddMemoryConfig_ValidSystemMemory)
     Json::Value root;
     Json::Value configNode;
     configNode[ralf::MEMORY_CONFIG_URN][ralf::SYSTEM_MEMORY] = "256M";
-    EXPECT_TRUE(mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION));
+    mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION);
     uint64_t expected = 256ULL * 1024 * 1024;
     EXPECT_EQ(static_cast<Json::UInt64>(expected),
         root[ralf::LINUX][ralf::RESOURCES][ralf::MEMORY][ralf::MEMORY_LIMIT].asUInt64());
@@ -1737,7 +1737,7 @@ TEST_F(RalfOCIConfigGeneratorPrivateTest, AddMemoryConfig_InvalidValue)
     Json::Value root;
     Json::Value configNode;
     configNode[ralf::MEMORY_CONFIG_URN][ralf::SYSTEM_MEMORY] = "INVALID";
-    EXPECT_FALSE(mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION));
+    mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION);
     bool found = false;
     for (const auto& e : root[ralf::PROCESS][ralf::ENV]) {
         if (e.asString() == std::string("CPU_MEMORY_LIMIT=") + ralf::DEFAULT_RAM_LIMIT)
@@ -1755,7 +1755,7 @@ TEST_F(RalfOCIConfigGeneratorPrivateTest, AddMemoryConfig_NoMemoryNode)
     TEST_LOG("Testing addMemoryConfigToOCIConfig when memory config is absent");
     Json::Value root;
     Json::Value configNode;
-    EXPECT_FALSE(mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION));
+    mAcc.addMemoryConfigToOCIConfig(root, configNode, ralf::PKG_TYPE_APPLICATION);
     bool found = false;
     for (const auto& e : root[ralf::PROCESS][ralf::ENV]) {
         if (e.asString().rfind("CPU_MEMORY_LIMIT=", 0) == 0)

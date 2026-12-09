@@ -19,8 +19,14 @@ The **RuntimeManager** plugin manages application execution through OCI-complian
 
 The `RUNTIMEMANAGER_ENABLE_DIALCONFIG` CMake option (default `ON`) enables DIAL
 environment-variable generation in `DobbySpecGenerator` for DIAL-enabled
-applications. Set `-DRUNTIMEMANAGER_ENABLE_DIALCONFIG=ON` when configuring both
+applications. Set `-DRUNTIMEMANAGER_ENABLE_DIALCONFIG=ON` when configuring
 RuntimeManager and its standalone L0 tests to build and test this behavior.
+
+The `RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST` CMake option (default `OFF`)
+independently enables the XCast additional-data lookup. Set
+`-DRUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST=ON` to compile and use the XCast
+integration. DIAL configuration is enabled by default; XCast integration is
+disabled by default.
 
 ### Vendor Bind Mounts
 
@@ -55,6 +61,15 @@ these display settings.
 | RDKWindowManager | COM-RPC (outbound) | Creates displays for applications |
 | OCIContainer (Dobby) | COM-RPC (outbound) | Executes container operations |
 | AppStorageManager | COM-RPC (outbound) | Gets application storage paths |
+
+### Window Manager Capability Translation
+
+When `WindowManagerConnector::createDisplay` creates an app display, it maps
+runtime capability tokens to RDKWindowManager client capabilities. The exact
+`as-player` token maps to `playercontrol`; it composes with other mapped
+capabilities and lookalike tokens do not grant player control. This controls
+the display's capability list only; it does not itself transfer player
+ownership or start playback.
 
 ### RALF Package Launch
 
@@ -552,6 +567,29 @@ end()
 ans(configuration)
 ```
 
+RuntimeManager accepts optional `enable` and `defaultCompression` overrides in
+its plugin JSON configuration:
+
+```json
+{
+  "hibernate": {
+    "enable": true,
+    "defaultCompression": "lz4",
+    "flashStoragePath": "/media/apps/memcr"
+  }
+}
+```
+
+`defaultCompression` supports `lz4` and `zstd`. When an override is omitted,
+the value loaded from `/etc/rdk/rdkappmanagers.json` is retained. The optional
+`flashStoragePath` override is useful for test or deployment-specific plugin
+configuration; otherwise the path is loaded from the shared configuration.
+RuntimeManager has no built-in compression or flash-destination fallback. If
+hibernation is enabled but `apps.hibernate.flashStoragePath` is missing or
+empty, the Hibernate request is rejected. The flash destination is shared
+with AppManager's flash-space check when it is loaded from the shared
+configuration.
+
 ### CMake Build Options
 
 | Option | Description | Default |
@@ -827,3 +865,4 @@ TEST(RuntimeManagerTest, ContainerFailureRecovery) {
 2. Implement custom container isolation features
 3. Optimize container startup time
 4. Add new runtime states for advanced lifecycle management
+

@@ -110,6 +110,7 @@ extern uint32_t Test_DobbySpecGenerator_GenerateSpecContainsMemLimit();
 extern uint32_t Test_DobbySpecGenerator_ConstructionAndDestruction();
 extern uint32_t Test_DobbySpecGenerator_GenerateWithRuntimePath();
 extern uint32_t Test_DobbySpecGenerator_GenerateWithoutRuntimePath();
+extern uint32_t Test_DobbySpecGenerator_PrivateDataMount();
 extern uint32_t Test_DobbySpecGenerator_GenerateSpecContainsCpu();
 extern uint32_t Test_DobbySpecGenerator_GenerateSpecContainsNetwork();
 extern uint32_t Test_DobbySpecGenerator_GenerateSpecContainsRdkPlugins();
@@ -311,7 +312,7 @@ extern uint32_t Test_DobbySpecGenerator_GenerateWithEnvVariablesInRuntimeConfigu
 extern uint32_t Test_DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled();
 extern uint32_t Test_DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled();
 extern uint32_t Test_DobbySpecGenerator_GenerateThunderPluginFromCapabilities();
-extern uint32_t Test_DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue();
+extern uint32_t Test_DobbySpecGenerator_GenerateDialEnvFromPackageDialId();
 extern uint32_t Test_DobbySpecGenerator_GenerateWithEmptyCapabilitiesString();
 extern uint32_t Test_DobbySpecGenerator_GenerateIgnoresRuntimeLogLevelsForEthanLog();
 extern uint32_t Test_DobbySpecGenerator_GstRegistryInjectedWhenRialtoInactive();
@@ -347,6 +348,12 @@ uint32_t Test_WindowManagerCapabilities_CompositorAccess()
                         "", "ordinary apps do not receive compositor privileges");
     L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("not-compositor-app,compositor-app-extra"),
                         "", "only exact compositor capability names grant access");
+    L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("as-player"),
+                        "playercontrol", "AS-player apps can control player surfaces");
+    L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("storage,as-player,suspend-mode"),
+                        "playercontrol,suspendable", "AS-player access combines with existing window permissions");
+    L0Test::ExpectEqStr(result, buildWindowManagerCapabilities("not-as-player,as-player-extra"),
+                        "", "only the exact AS-player capability grants player control");
     L0Test::ExpectEqStr(result,
                         buildWindowManagerCapabilities("issue-notifications,suspend-mode,refresh-rate-60hz,mediarite-underlay,game-controller"),
                         "overlayenabled,suspendable,60hz,mediarite,gamecontrollersupport",
@@ -472,6 +479,7 @@ int main()
         { "DobbySpecGenerator_ConstructionAndDestruction",                           Test_DobbySpecGenerator_ConstructionAndDestruction },
         { "DobbySpecGenerator_GenerateWithRuntimePath",                              Test_DobbySpecGenerator_GenerateWithRuntimePath },
         { "DobbySpecGenerator_GenerateWithoutRuntimePath",                           Test_DobbySpecGenerator_GenerateWithoutRuntimePath },
+        { "DobbySpecGenerator_PrivateDataMount",                                     Test_DobbySpecGenerator_PrivateDataMount },
         { "DobbySpecGenerator_GenerateSpecContainsCpu",                              Test_DobbySpecGenerator_GenerateSpecContainsCpu },
         { "DobbySpecGenerator_GenerateSpecContainsNetwork",                          Test_DobbySpecGenerator_GenerateSpecContainsNetwork },
         { "DobbySpecGenerator_GenerateSpecContainsRdkPlugins",                       Test_DobbySpecGenerator_GenerateSpecContainsRdkPlugins },
@@ -520,7 +528,7 @@ int main()
         { "DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled",    Test_DobbySpecGenerator_GenerateInjectsWebInspectorEnvWhenDebuggerEnabled },
         { "DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled",     Test_DobbySpecGenerator_GenerateSkipsWebInspectorEnvWhenDebuggerDisabled },
         { "DobbySpecGenerator_GenerateThunderPluginFromCapabilities",                Test_DobbySpecGenerator_GenerateThunderPluginFromCapabilities },
-        { "DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue",            Test_DobbySpecGenerator_GenerateDialEnvFromEscapedCapabilityValue },
+        { "DobbySpecGenerator_GenerateDialEnvFromPackageDialId",                     Test_DobbySpecGenerator_GenerateDialEnvFromPackageDialId },
         { "DobbySpecGenerator_GenerateWithEmptyCapabilitiesString",                  Test_DobbySpecGenerator_GenerateWithEmptyCapabilitiesString },
         { "DobbySpecGenerator_GenerateIgnoresRuntimeLogLevelsForEthanLog",           Test_DobbySpecGenerator_GenerateIgnoresRuntimeLogLevelsForEthanLog },
         { "DobbySpecGenerator_GstRegistryInjectedWhenRialtoInactive",                Test_DobbySpecGenerator_GstRegistryInjectedWhenRialtoInactive },

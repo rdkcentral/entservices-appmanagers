@@ -8,15 +8,18 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(PLUGIN_RUNTIME_MANAGER    "Build RuntimeManager L0 test target"    ON)
 option(RUNTIMEMANAGER_ENABLE_DIALCONFIG "Enable RuntimeManager DIAL configuration" ON)
+option(RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST "Enable RuntimeManager XCast additional-data lookup" OFF)
 option(ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG "Enable RuntimeManager YAML configuration tests" OFF)
 option(PLUGIN_LIFECYCLE_MANAGER  "Build LifecycleManager L0 test target"  ON)
 option(PLUGIN_RDK_WINDOW_MANAGER "Build RDKWindowManager L0 test target"  ON)
 option(PLUGIN_DOWNLOAD_MANAGER   "Build DownloadManager L0 test target"   ON)
 option(PLUGIN_APP_STORAGE_MANAGER "Build AppStorageManager L0 test target" ON)
 option(PLUGIN_PACKAGE_MANAGER    "Build PackageManager L0 test target"    ON)
+option(USE_LIBPACKAGE_RALF "Enable RALF runtime dependency locking in PackageManager L0 tests" OFF)
 option(PLUGIN_PREINSTALL_MANAGER "Build PreinstallManager L0 test target" ON)
 option(PLUGIN_APP_MANAGER        "Build AppManager L0 test target"        ON)
 option(PLUGIN_VICTIM_SELECTOR    "Build VictimSelector L0 test target"    ON)
+option(PLUGIN_RESOURCE_MONITOR   "Build ResourceMonitor L0 test target"   ON)
 
 option(ENTOS_RALF_SUPPORT "Build RuntimeManager L0 tests for EntOS RALF support" OFF)
 option(APPMGR_ENABLE_COVERAGE  "Enable coverage flags for runtimemanager_l0test"    ON)
@@ -28,6 +31,7 @@ option(APPPKG_ENABLE_COVERAGE  "Enable coverage flags for packagemanager_l0test"
 option(APPMGR_PREINSTALL_ENABLE_COVERAGE  "Enable coverage flags for preinstall_manager_l0test"  ON)
 option(APPMANAGER_ENABLE_COVERAGE         "Enable coverage flags for appmanager_l0test"           ON)
 option(VICTIM_SELECTOR_ENABLE_COVERAGE    "Enable coverage flags for victimselector_l0test"       ON)
+option(RESOURCE_MONITOR_ENABLE_COVERAGE   "Enable coverage flags for resourcemonitor_l0test"      ON)
 option(L0_ENABLE_WARNINGS      "Enable additional compiler warnings for L0 targets" ON)
 
 # ---------------------------------------------------------------------------
@@ -212,6 +216,20 @@ set(VICTIM_SELECTOR_L0_SOURCES
     common/L0Bootstrap.cpp
 )
 
+set(RESOURCE_MONITOR_L0_SOURCES
+    ${CMAKE_SOURCE_DIR}/../../ResourceMonitor/ResourceMonitorImplementation.cpp
+    ${CMAKE_SOURCE_DIR}/../../ResourceMonitor/ResourceMonitorConfig.cpp
+    ${CMAKE_SOURCE_DIR}/../../ResourceMonitor/Module.cpp
+    ${CMAKE_SOURCE_DIR}/../../ResourceMonitor/AppLifecycleConfig.cpp
+    ${CMAKE_SOURCE_DIR}/../../ResourceMonitor/PackageLifecycleConfigProvider.cpp
+    ${CMAKE_SOURCE_DIR}/../../helpers/RuntimeConfigPayload.cpp
+    ResourceMonitor/ResourceMonitorTest.cpp
+    ResourceMonitor/ResourceMonitor_LifecycleConfigTests.cpp
+    ResourceMonitor/ResourceMonitor_LifecycleConcurrencyTests.cpp
+    ResourceMonitor/ResourceMonitor_LifecycleEnforcementTests.cpp
+    common/L0Bootstrap.cpp
+)
+
 set(PACKAGE_MANAGER_L0_SOURCES
     ${CMAKE_SOURCE_DIR}/../../PackageManager/Module.cpp
     ${CMAKE_SOURCE_DIR}/../../PackageManager/PackageManager.cpp
@@ -316,8 +334,46 @@ if(PLUGIN_VICTIM_SELECTOR)
     endif()
 endif()
 
-if(NOT PLUGIN_RUNTIME_MANAGER AND NOT PLUGIN_LIFECYCLE_MANAGER AND NOT PLUGIN_RDK_WINDOW_MANAGER AND NOT PLUGIN_PACKAGE_MANAGER AND NOT PLUGIN_DOWNLOAD_MANAGER AND NOT PLUGIN_APP_STORAGE_MANAGER AND NOT PLUGIN_PREINSTALL_MANAGER AND NOT PLUGIN_APP_MANAGER AND NOT PLUGIN_VICTIM_SELECTOR)
-    message(FATAL_ERROR "No L0 target enabled. Enable at least one of PLUGIN_RUNTIME_MANAGER, PLUGIN_LIFECYCLE_MANAGER, PLUGIN_RDK_WINDOW_MANAGER, PLUGIN_PACKAGE_MANAGER, PLUGIN_DOWNLOAD_MANAGER, PLUGIN_APP_STORAGE_MANAGER, PLUGIN_PREINSTALL_MANAGER, PLUGIN_APP_MANAGER, or PLUGIN_VICTIM_SELECTOR.")
+if(PLUGIN_RESOURCE_MONITOR)
+    add_executable(resourcemonitor_l0test ${RESOURCE_MONITOR_L0_SOURCES})
+    target_compile_definitions(resourcemonitor_l0test PRIVATE
+        MODULE_NAME=ResourceMonitor_L0Test
+    )
+    target_compile_options(resourcemonitor_l0test PRIVATE
+        -include ${CMAKE_CURRENT_SOURCE_DIR}/common/L0TestConfig.h
+        -Wno-error=deprecated-declarations
+    )
+    if(RESOURCE_MONITOR_ENABLE_COVERAGE)
+        target_compile_options(resourcemonitor_l0test PRIVATE -O0 -g --coverage)
+        target_link_options(resourcemonitor_l0test PRIVATE --coverage)
+    endif()
+    if(L0_ENABLE_WARNINGS)
+        target_compile_options(resourcemonitor_l0test PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    endif()
+    target_include_directories(resourcemonitor_l0test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/ResourceMonitor
+        ${CMAKE_CURRENT_SOURCE_DIR}/common
+        ${CMAKE_SOURCE_DIR}/../..
+        ${CMAKE_SOURCE_DIR}/../../ResourceMonitor
+        ${CMAKE_SOURCE_DIR}/../../helpers
+    )
+    target_include_directories(resourcemonitor_l0test SYSTEM PRIVATE
+        ${PREFIX}/include
+        ${PREFIX}/include/${NAMESPACE}
+    )
+    if(EXISTS "${PREFIX}/lib")
+        target_link_directories(resourcemonitor_l0test PRIVATE "${PREFIX}/lib")
+    endif()
+    if(EXISTS "${PREFIX}/lib/${STORAGE_DIRECTORY}/plugins")
+        target_link_directories(resourcemonitor_l0test PRIVATE "${PREFIX}/lib/${STORAGE_DIRECTORY}/plugins")
+    endif()
+else()
+    message(STATUS "PLUGIN_RESOURCE_MONITOR=OFF; skipping resourcemonitor_l0test target")
+endif()
+
+if(NOT PLUGIN_RUNTIME_MANAGER AND NOT PLUGIN_LIFECYCLE_MANAGER AND NOT PLUGIN_RDK_WINDOW_MANAGER AND NOT PLUGIN_PACKAGE_MANAGER AND NOT PLUGIN_DOWNLOAD_MANAGER AND NOT PLUGIN_APP_STORAGE_MANAGER AND NOT PLUGIN_PREINSTALL_MANAGER AND NOT PLUGIN_APP_MANAGER AND NOT PLUGIN_VICTIM_SELECTOR AND NOT PLUGIN_RESOURCE_MONITOR)
+    message(FATAL_ERROR "No L0 target enabled. Enable at least one of PLUGIN_RUNTIME_MANAGER, PLUGIN_LIFECYCLE_MANAGER, PLUGIN_RDK_WINDOW_MANAGER, PLUGIN_PACKAGE_MANAGER, PLUGIN_DOWNLOAD_MANAGER, PLUGIN_APP_STORAGE_MANAGER, PLUGIN_PREINSTALL_MANAGER, PLUGIN_APP_MANAGER, PLUGIN_VICTIM_SELECTOR, or PLUGIN_RESOURCE_MONITOR.")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -339,7 +395,14 @@ if(PLUGIN_RUNTIME_MANAGER)
         RALF_PACKAGE_SUPPORT_ENABLED=1
     )
     if(RUNTIMEMANAGER_ENABLE_DIALCONFIG)
-        target_compile_definitions(runtimemanager_l0test PRIVATE RUNTIMEMANAGER_ENABLE_DIALCONFIG)
+        target_compile_definitions(runtimemanager_l0test PRIVATE
+            RUNTIMEMANAGER_ENABLE_DIALCONFIG)
+    endif()
+    if(RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST)
+        target_compile_definitions(runtimemanager_l0test PRIVATE
+            RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST)
+        target_sources(runtimemanager_l0test PRIVATE
+            ${CMAKE_SOURCE_DIR}/../../RuntimeManager/XCastDataProvider.cpp)
     endif()
     if(ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG)
         find_package(yaml-cpp REQUIRED)
@@ -624,6 +687,9 @@ if(PLUGIN_PACKAGE_MANAGER)
         MODULE_NAME=PackageManager_L0Test
         ENABLE_AIMANAGERS_TELEMETRY_METRICS=1
     )
+    if(USE_LIBPACKAGE_RALF)
+        target_compile_definitions(packagemanager_l0test PRIVATE USE_LIBPACKAGE_RALF)
+    endif()
 
     # Force include L0TestConfig.h in all source files
     target_compile_options(packagemanager_l0test PRIVATE
@@ -921,6 +987,9 @@ endif()
 if(PLUGIN_VICTIM_SELECTOR)
     list(APPEND _L0_TARGETS victimselector_l0test)
 endif()
+if(PLUGIN_RESOURCE_MONITOR)
+    list(APPEND _L0_TARGETS resourcemonitor_l0test)
+endif()
 
 foreach(_target IN LISTS _L0_TARGETS)
     if(THUNDER_CORE_LIB)
@@ -1096,6 +1165,13 @@ if(PLUGIN_VICTIM_SELECTOR)
     )
 endif()
 
+if(PLUGIN_RESOURCE_MONITOR)
+    set_target_properties(resourcemonitor_l0test PROPERTIES
+        BUILD_RPATH   "$ORIGIN;${PREFIX}/lib;${PREFIX}/lib/${STORAGE_DIRECTORY};${PREFIX}/lib/${STORAGE_DIRECTORY}/plugins;${PREFIX}/lib/plugins"
+        INSTALL_RPATH "${PREFIX}/lib;${PREFIX}/lib/${STORAGE_DIRECTORY};${PREFIX}/lib/${STORAGE_DIRECTORY}/plugins;${PREFIX}/lib/plugins"
+    )
+endif()
+
 # ---------------------------------------------------------------------------
 # Utility targets
 # ---------------------------------------------------------------------------
@@ -1181,6 +1257,15 @@ if(PLUGIN_VICTIM_SELECTOR)
     )
 endif()
 
+if(PLUGIN_RESOURCE_MONITOR)
+    add_custom_target(run_resourcemonitor
+        DEPENDS resourcemonitor_l0test
+        COMMAND $<TARGET_FILE:resourcemonitor_l0test>
+        COMMENT "Running resourcemonitor_l0test"
+        VERBATIM
+    )
+endif()
+
 find_program(LCOV_EXECUTABLE    lcov)
 find_program(GENHTML_EXECUTABLE genhtml)
 
@@ -1216,6 +1301,9 @@ else()
     endif()
     if(PLUGIN_VICTIM_SELECTOR)
         list(APPEND COVERAGE_DEPENDS victimselector_l0test)
+    endif()
+    if(PLUGIN_RESOURCE_MONITOR)
+        list(APPEND COVERAGE_DEPENDS resourcemonitor_l0test)
     endif()
 
     if(PLUGIN_DOWNLOAD_MANAGER)
