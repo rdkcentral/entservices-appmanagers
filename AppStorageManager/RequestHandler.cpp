@@ -689,6 +689,7 @@ namespace WPEFramework
             std::string appDir = "";
             StorageAppInfo storageInfo;
             LOGINFO("Entered CreateStorage Implementation appId: %s", appId.c_str());
+            path.clear();
             if (appId.empty())
             {
                 LOGERR("Invalid App ID");
