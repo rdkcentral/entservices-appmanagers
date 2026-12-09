@@ -635,6 +635,15 @@ uint32_t Test_Impl_PIM_IsNewerVersion_TrailingDotInvalid()
     return tr.failures;
 }
 
+/* PIM-NEG-010 — leading dot (.1.2.3) is invalid */
+uint32_t Test_Impl_PIM_IsNewerVersion_LeadingDotInvalid()
+{
+    L0Test::TestResult tr;
+    L0Test::ExpectEqU32(tr, RunVersionComparison(".1.2.3", "1.0.0"), 0U,
+                        ".1.2.3 has empty leading token → invalid → Install not called");
+    return tr.failures;
+}
+
 /* PIM-NEG-010 — double dot (1..2.3) is invalid */
 uint32_t Test_Impl_PIM_IsNewerVersion_DoubleDotInvalid()
 {
