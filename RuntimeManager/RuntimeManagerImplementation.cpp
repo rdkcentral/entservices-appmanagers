@@ -115,7 +115,11 @@ namespace WPEFramework
 
         Core::hresult RuntimeManagerImplementation::Register(Exchange::IRuntimeManager::INotification *notification)
         {
-            ASSERT(nullptr != notification);
+            if (nullptr == notification)
+            {
+                LOGERR("Failed to register - notification is null");
+                return Core::ERROR_BAD_REQUEST;
+            }
 
             Core::SafeSyncType<Core::CriticalSection> lock(mRuntimeManagerImplLock);
 
@@ -134,7 +138,11 @@ namespace WPEFramework
         {
             Core::hresult status = Core::ERROR_GENERAL;
 
-            ASSERT(nullptr != notification);
+            if (nullptr == notification)
+            {
+                LOGERR("Failed to unregister - notification is null");
+                return Core::ERROR_BAD_REQUEST;
+            }
 
             Core::SafeSyncType<Core::CriticalSection> lock(mRuntimeManagerImplLock);
 
@@ -433,7 +441,6 @@ namespace WPEFramework
 
         void RuntimeManagerImplementation::releaseOCIContainerPluginObject()
         {
-            ASSERT(nullptr != mOciContainerObject);
             if (mOciContainerObject)
             {
                 LOGINFO("releaseOCIContainerPluginObject\n");
@@ -446,6 +453,10 @@ namespace WPEFramework
                 }
                 mOciContainerObject->Release();
                 mOciContainerObject = nullptr;
+            }
+            else
+            {
+                LOGWARN("OCIContainer object is already null, nothing to release");
             }
         }
 
@@ -489,12 +500,15 @@ namespace WPEFramework
 
         void RuntimeManagerImplementation::releaseStorageManagerPluginObject()
         {
-            ASSERT(nullptr != mStorageManagerObject);
             if (mStorageManagerObject)
             {
                 LOGINFO("Storage Manager object released\n");
                 mStorageManagerObject->Release();
                 mStorageManagerObject = nullptr;
+            }
+            else
+            {
+                LOGWARN("Storage Manager object is already null, nothing to release");
             }
         }
 
