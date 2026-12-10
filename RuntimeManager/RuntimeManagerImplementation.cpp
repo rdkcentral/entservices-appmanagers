@@ -115,7 +115,11 @@ namespace WPEFramework
 
         Core::hresult RuntimeManagerImplementation::Register(Exchange::IRuntimeManager::INotification *notification)
         {
-            ASSERT(nullptr != notification);
+            if (nullptr == notification)
+            {
+                LOGERR("Failed to register - notification is null");
+                return Core::ERROR_BAD_REQUEST;
+            }
 
             Core::SafeSyncType<Core::CriticalSection> lock(mRuntimeManagerImplLock);
 
@@ -134,7 +138,11 @@ namespace WPEFramework
         {
             Core::hresult status = Core::ERROR_GENERAL;
 
-            ASSERT(nullptr != notification);
+            if (nullptr == notification)
+            {
+                LOGERR("Failed to unregister - notification is null");
+                return Core::ERROR_BAD_REQUEST;
+            }
 
             Core::SafeSyncType<Core::CriticalSection> lock(mRuntimeManagerImplLock);
 
@@ -267,7 +275,10 @@ namespace WPEFramework
 #ifdef ENABLE_RIALTO
                 if (usesRialto)
                 {
-                    mRialtoConnector->deactivateSession(appInstanceId);
+                    if (!mRialtoConnector->deactivateSession(appInstanceId))
+                    {
+                        LOGERR("Rialto session deactivate failed for %s", appInstanceId.c_str());
+                    }
                     if (!mRialtoConnector->waitForStateChange(appInstanceId, RialtoServerStates::NOT_RUNNING, RIALTO_TIMEOUT_MILLIS))
                     {
                         LOGERR("Rialto session state change failed when changing to not running.");
@@ -433,19 +444,25 @@ namespace WPEFramework
 
         void RuntimeManagerImplementation::releaseOCIContainerPluginObject()
         {
-            ASSERT(nullptr != mOciContainerObject);
             if (mOciContainerObject)
             {
                 LOGINFO("releaseOCIContainerPluginObject\n");
                 /* Deinitialize DobbyEventListener */
                 if (nullptr != mDobbyEventListener)
                 {
-                    mDobbyEventListener->deinitialize();
+                    if (!mDobbyEventListener->deinitialize())
+                    {
+                        LOGWARN("DobbyEventListener deinitialize failed");
+                    }
                     delete mDobbyEventListener;
                     mDobbyEventListener = nullptr;
                 }
                 mOciContainerObject->Release();
                 mOciContainerObject = nullptr;
+            }
+            else
+            {
+                LOGWARN("OCIContainer object is already null, nothing to release");
             }
         }
 
@@ -489,12 +506,15 @@ namespace WPEFramework
 
         void RuntimeManagerImplementation::releaseStorageManagerPluginObject()
         {
-            ASSERT(nullptr != mStorageManagerObject);
             if (mStorageManagerObject)
             {
                 LOGINFO("Storage Manager object released\n");
                 mStorageManagerObject->Release();
                 mStorageManagerObject = nullptr;
+            }
+            else
+            {
+                LOGWARN("Storage Manager object is already null, nothing to release");
             }
         }
 
@@ -590,7 +610,10 @@ namespace WPEFramework
             if (ralfMode)
             {
                 ralf::RalfPackageBuilder ralfBuilder;
-                ralfBuilder.unmountOverlayfsIfExists(appInstanceId);
+                if (!ralfBuilder.unmountOverlayfsIfExists(appInstanceId))
+                {
+                    LOGERR("Failed to clean up RALF overlayfs for %s", appInstanceId.c_str());
+                }
             }
 #else
             (void)appInstanceId;
@@ -730,12 +753,14 @@ namespace WPEFramework
                 }
             }
 #endif
-
+#ifdef RDK_APPMANAGERS_DEBUG
             std::ifstream inFile("/tmp/specchange");
             if (inFile.good())
             {
                 uid = 30490;
+                LOGINFO("Debug mode: overriding uid to 30490 from /tmp/specchange");
             }
+#endif
             config.mUserId = uid;
             config.mGroupId = gid;
 
@@ -1359,7 +1384,11 @@ namespace WPEFramework
            if (mRuntimeAppInfo.count(appInstanceId) && mRuntimeAppInfo[appInstanceId].usesRialto)
            {
                LOGINFO("Rialto session deactivate on terminate.");
-               mRialtoConnector->deactivateSession(appInstanceId);
+               if (!mRialtoConnector->deactivateSession(appInstanceId))
+               {
+                   LOGERR("Rialto session deactivate failed for %s", appInstanceId.c_str());
+                   status = Core::ERROR_GENERAL;
+               }
                if (!mRialtoConnector->waitForStateChange(appInstanceId, RialtoServerStates::NOT_RUNNING, RIALTO_TIMEOUT_MILLIS))
                {
                    LOGERR("Rialto session state change failed when changing to not running.");
@@ -1428,7 +1457,11 @@ namespace WPEFramework
             if (mRuntimeAppInfo.count(appInstanceId) && mRuntimeAppInfo[appInstanceId].usesRialto)
             {
                 LOGINFO("Rialto Session deactivate on kill..");
-                mRialtoConnector->deactivateSession(appInstanceId);
+                if (!mRialtoConnector->deactivateSession(appInstanceId))
+                {
+                    LOGERR("Rialto session deactivate failed for %s", appInstanceId.c_str());
+                    status = Core::ERROR_GENERAL;
+                }
                 if (!mRialtoConnector->waitForStateChange(appInstanceId, RialtoServerStates::NOT_RUNNING, RIALTO_TIMEOUT_MILLIS))
                 {
                     LOGERR("Rialto session state change failed when changing to not running ");
