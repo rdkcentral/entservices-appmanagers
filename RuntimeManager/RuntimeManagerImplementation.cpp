@@ -275,7 +275,10 @@ namespace WPEFramework
 #ifdef ENABLE_RIALTO
                 if (usesRialto)
                 {
-                    mRialtoConnector->deactivateSession(appInstanceId);
+                    if (!mRialtoConnector->deactivateSession(appInstanceId))
+                    {
+                        LOGERR("Rialto session deactivate failed for %s", appInstanceId.c_str());
+                    }
                     if (!mRialtoConnector->waitForStateChange(appInstanceId, RialtoServerStates::NOT_RUNNING, RIALTO_TIMEOUT_MILLIS))
                     {
                         LOGERR("Rialto session state change failed when changing to not running.");
@@ -447,7 +450,10 @@ namespace WPEFramework
                 /* Deinitialize DobbyEventListener */
                 if (nullptr != mDobbyEventListener)
                 {
-                    mDobbyEventListener->deinitialize();
+                    if (!mDobbyEventListener->deinitialize())
+                    {
+                        LOGWARN("DobbyEventListener deinitialize failed");
+                    }
                     delete mDobbyEventListener;
                     mDobbyEventListener = nullptr;
                 }
@@ -604,7 +610,10 @@ namespace WPEFramework
             if (ralfMode)
             {
                 ralf::RalfPackageBuilder ralfBuilder;
-                ralfBuilder.unmountOverlayfsIfExists(appInstanceId);
+                if (!ralfBuilder.unmountOverlayfsIfExists(appInstanceId))
+                {
+                    LOGERR("Failed to clean up RALF overlayfs for %s", appInstanceId.c_str());
+                }
             }
 #else
             (void)appInstanceId;
@@ -1375,7 +1384,11 @@ namespace WPEFramework
            if (mRuntimeAppInfo.count(appInstanceId) && mRuntimeAppInfo[appInstanceId].usesRialto)
            {
                LOGINFO("Rialto session deactivate on terminate.");
-               mRialtoConnector->deactivateSession(appInstanceId);
+               if (!mRialtoConnector->deactivateSession(appInstanceId))
+               {
+                   LOGERR("Rialto session deactivate failed for %s", appInstanceId.c_str());
+                   status = Core::ERROR_GENERAL;
+               }
                if (!mRialtoConnector->waitForStateChange(appInstanceId, RialtoServerStates::NOT_RUNNING, RIALTO_TIMEOUT_MILLIS))
                {
                    LOGERR("Rialto session state change failed when changing to not running.");
@@ -1444,7 +1457,11 @@ namespace WPEFramework
             if (mRuntimeAppInfo.count(appInstanceId) && mRuntimeAppInfo[appInstanceId].usesRialto)
             {
                 LOGINFO("Rialto Session deactivate on kill..");
-                mRialtoConnector->deactivateSession(appInstanceId);
+                if (!mRialtoConnector->deactivateSession(appInstanceId))
+                {
+                    LOGERR("Rialto session deactivate failed for %s", appInstanceId.c_str());
+                    status = Core::ERROR_GENERAL;
+                }
                 if (!mRialtoConnector->waitForStateChange(appInstanceId, RialtoServerStates::NOT_RUNNING, RIALTO_TIMEOUT_MILLIS))
                 {
                     LOGERR("Rialto session state change failed when changing to not running ");
