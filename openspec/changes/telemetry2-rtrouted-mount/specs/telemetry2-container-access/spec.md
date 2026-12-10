@@ -41,9 +41,9 @@ If `/tmp/rtrouted` does not exist on the host when the spec is generated, Runtim
 - **THEN** spec generation SHALL succeed without a `/tmp/rtrouted` mount
 - **AND** a warning SHALL be logged identifying the missing path and app
 
-### Requirement: No rtrouted mount without the capability
-RuntimeManager SHALL NOT add the `/tmp/rtrouted` mount for apps whose capabilities do not contain `telemetry2.0`; such apps SHALL keep their existing mount set.
+### Requirement: No telemetry-driven mount without the capability
+For apps whose capabilities do not contain `telemetry2.0`, RuntimeManager SHALL preserve existing mount-generation behavior and SHALL NOT add a mount on behalf of `telemetry2.0`.
 
 #### Scenario: App without telemetry2.0
 - **WHEN** an app without the `telemetry2.0` capability is launched
-- **THEN** the generated spec `mounts` SHALL NOT contain an entry with destination `/tmp/rtrouted`
+- **THEN** the generated spec `mounts` SHALL remain unchanged by this feature, including any existing vendorMounts or extraMounts entries

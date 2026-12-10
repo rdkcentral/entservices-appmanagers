@@ -669,8 +669,6 @@ Json::Value DobbySpecGenerator::createMounts(const ApplicationConfiguration& con
 
     mounts.append(createBindMount("/etc/ssl/certs", "/etc/ssl/certs",
                                (MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV)));
-    std::vector<std::pair<std::string, std::string>> capabilities;
-    parseCapabilities(runtimeConfig.capabilities, capabilities);
 
     if (!runtimeConfig.ralfPkgPath.empty() && !config.mAppStorageInfo.path.empty())
     {
