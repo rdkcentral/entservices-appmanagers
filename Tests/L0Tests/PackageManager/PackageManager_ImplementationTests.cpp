@@ -622,19 +622,19 @@ uint32_t Test_PM_Impl_PackagesRequired()
     }
 
     Installer::FailReason failReason = Installer::FailReason::NONE;
-    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyApp", "1.0", nullptr, "/tmp/dependency-app.pkg", failReason),
+    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyApp", nullptr, "/tmp/dependency-app.pkg", failReason),
         ERROR_NONE, "Dependent application installs");
     L0Test::ExpectEqU32(tr, fx.impl->PackagesRequired("DependencyApp", "1.0", packages),
         ERROR_GENERAL, "A missing dependency fails the query");
     L0Test::ExpectTrue(tr, nullptr == packages, "Missing dependencies return no iterator");
 
-    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyRuntime", "2.1", nullptr, "/tmp/dependency-runtime.pkg", failReason),
+    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyRuntime", nullptr, "/tmp/dependency-runtime.pkg", failReason),
         ERROR_NONE, "A different runtime version installs");
     L0Test::ExpectEqU32(tr, fx.impl->PackagesRequired("DependencyApp", "1.0", packages),
         ERROR_GENERAL, "An installed dependency with the wrong version does not satisfy the query");
     L0Test::ExpectTrue(tr, nullptr == packages, "Wrong-version dependencies return no iterator");
 
-    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyRuntime", "2.0", nullptr, "/tmp/dependency-runtime.pkg", failReason),
+    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyRuntime", nullptr, "/tmp/dependency-runtime.pkg", failReason),
         ERROR_NONE, "The required runtime version installs");
     L0Test::ExpectEqU32(tr, fx.impl->PackagesRequired("DependencyApp", "1.0", packages),
         ERROR_NONE, "An exact installed dependency satisfies the query");
@@ -677,7 +677,7 @@ uint32_t Test_PM_Impl_PackagesRequiredErrors()
 
     Installer::FailReason failReason = Installer::FailReason::NONE;
     for (const auto& appId : { "DependencyFailApp", "InvalidDependencyApp" }) {
-        L0Test::ExpectEqU32(tr, fx.impl->Install(appId, "1.0", nullptr, "/tmp/dependency-error.pkg", failReason),
+        L0Test::ExpectEqU32(tr, fx.impl->Install(appId,  nullptr, "/tmp/dependency-error.pkg", failReason),
             ERROR_NONE, "The test application installs");
         L0Test::ExpectEqU32(tr, fx.impl->PackagesRequired(appId, "1.0", packages),
             ERROR_GENERAL, "Backend failures and invalid dependency identities are rejected");

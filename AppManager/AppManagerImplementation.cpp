@@ -1788,6 +1788,7 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
         status = Core::ERROR_GENERAL;
     }
     else if (Core::ERROR_NONE != dependencyStatus) {
+        reportLaunchError(Exchange::IAppManager::APP_ERROR_UNKNOWN);
         status = Core::ERROR_GENERAL;
     }
     else if (nullptr != mLifecycleInterfaceConnector) {
