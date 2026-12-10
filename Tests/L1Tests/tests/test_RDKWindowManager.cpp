@@ -1564,8 +1564,9 @@ TEST_F(RDKWindowManagerImplementationTest, Impl_RegisterUnregisterAndDispatch_Al
     EXPECT_CALL(n2, OnBlur("app")).Times(1);
     windowManagerImplementation->Dispatch(Plugin::RDKWindowManagerImplementation::Event::RDK_WINDOW_MANAGER_EVENT_APPLICATION_BLUR, JsonValue("app"));
 
-    EXPECT_CALL(n1, OnScreenshotComplete(true, _)).Times(1);
-    EXPECT_CALL(n2, OnScreenshotComplete(true, _)).Times(1);
+    // No notification is sent when no screenshot image data is available
+    EXPECT_CALL(n1, OnScreenshotComplete(_, _)).Times(0);
+    EXPECT_CALL(n2, OnScreenshotComplete(_, _)).Times(0);
     windowManagerImplementation->Dispatch(Plugin::RDKWindowManagerImplementation::Event::RDK_WINDOW_MANAGER_EVENT_SCREENSHOT_COMPLETE, JsonValue(true));
 
     EXPECT_CALL(n1, Release()).Times(1).WillOnce(Return(0u));

@@ -238,35 +238,22 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                         string appId = appRequestParam->appId;
                         // Capture timestamp before packageLock to include packageManager lock time
                         AppManagerTelemetryReporting& appManagerTelemetryReporting = AppManagerTelemetryReporting::getInstance();
-                        time_t actualStartTime = appManagerTelemetryReporting.getCurrentTimestampMs();
+                        time_t actualStartTime = appRequestParam->launchStartTime != 0
+                            ? appRequestParam->launchStartTime : appManagerTelemetryReporting.getCurrentTimestampMs();
                         PackageInfo packageData;
                         packageData.version = appRequestParam->packageVersion;
                         AppInfo existingAppInfo;
                         const bool appInfoExistedBefore = AppInfoManager::getInstance().get(appId, existingAppInfo);
                         // Request-local telemetry context: it is installed on the live AppInfo only once the
                         // package lock is accepted, so a rejected request cannot reset a running app's launch state.
-                        AppInfo launchContext = existingAppInfo;
-                        launchContext.setLaunchTelemetryContext(existingAppInfo.getAppNewState(),
-                            appRequestParam->intent, packageData.version);
-                        Exchange::IPackageHandler::LockReason lockReason = Exchange::IPackageHandler::LockReason::LAUNCH;
-                        bool deferredReplacementLockCandidate = false;
-                        std::string deferredReplacementVersion;
-                        if ((APP_ACTION_LAUNCH == action) && (false == packageData.version.empty()) && (nullptr != mLifecycleInterfaceConnector))
+                        AppInfo launchContext = appRequestParam->relaunchContext
+                            ? *appRequestParam->relaunchContext : existingAppInfo;
+                        if (!appRequestParam->relaunchContext)
                         {
-                            bool loadedForLaunch = false;
-                            const Core::hresult loadedStatus = mLifecycleInterfaceConnector->isAppLoaded(appId, loadedForLaunch);
-                            if ((Core::ERROR_NONE == loadedStatus) && loadedForLaunch &&
-                                (Exchange::IAppManager::AppLifecycleState::APP_STATE_SUSPENDED ==
-                                 AppInfoManager::getInstance().getAppNewState(appId)))
-                            {
-                                const std::string runningVersion = AppInfoManager::getInstance().getPackageInfoVersion(appId);
-                                if ((false == runningVersion.empty()) && (0 != runningVersion.compare(packageData.version)))
-                                {
-                                    deferredReplacementLockCandidate = true;
-                                    deferredReplacementVersion = packageData.version;
-                                }
-                            }
+                            launchContext.setLaunchTelemetryContext(existingAppInfo.getAppNewState(),
+                                appRequestParam->intent, packageData.version);
                         }
+                        Exchange::IPackageHandler::LockReason lockReason = Exchange::IPackageHandler::LockReason::LAUNCH;
                         if ((APP_ACTION_PRELOAD == action) && (false == packageData.version.empty()) && (nullptr != mLifecycleInterfaceConnector))
                         {
                             bool loadedForPreload = false;
@@ -287,8 +274,6 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
 
                         bool packageLockAcquired = false;
                         Core::hresult status = packageLock(appId, packageData, lockReason, &packageLockAcquired, action, &launchContext);
-                        bool launchInvoked = false;
-                        const bool deferredReplacementLockAcquired = (deferredReplacementLockCandidate && (Core::ERROR_NONE == status) && (false == packageLockAcquired));
                         if (status == Core::ERROR_NONE)
                         {
                             {
@@ -423,7 +408,6 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                                     }
                                     else if (action == APP_ACTION_LAUNCH)
                                     {
-                                        launchInvoked = true;
                                         status = mLifecycleInterfaceConnector->launch(appId, appRequestParam->intent, launchArgs, runtimeConfigPayload);
                                         LOGINFO("Application Launch from thread returns with status %d", status);
 
@@ -434,7 +418,6 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                                     }
                                     else if (action == APP_ACTION_PRELOAD)
                                     {
-                                        launchInvoked = true;
                                         string errorReason;
                                         status = mLifecycleInterfaceConnector->preLoadApp(appId, appRequestParam->intent, launchArgs, runtimeConfigPayload, errorReason);
                                         LOGINFO("Application preLoad from thread returns with status %d error %s", status, errorReason.c_str());
@@ -455,15 +438,6 @@ void AppManagerImplementation::AppManagerWorkerThread(void)
                                     Exchange::IAppManager::APP_STATE_UNLOADED,
                                     (Core::ERROR_INVALID_PARAMETER == status) ? Exchange::IAppManager::APP_ERROR_INVALID_PARAM : Exchange::IAppManager::APP_ERROR_UNKNOWN);
                                 removeAppInfoByAppId(appId);
-                            }
-                            else if ((Core::ERROR_NONE != status) && deferredReplacementLockAcquired && (false == launchInvoked))
-                            {
-                                const Core::hresult releaseStatus = releaseDeferredReplacementLock(appId, deferredReplacementVersion);
-                                if (Core::ERROR_NONE != releaseStatus)
-                                {
-                                    LOGERR("Failed to release deferred replacement lock after pre-launch failure for appId=%s requestedVersion=%s status=%d",
-                                        appId.c_str(), deferredReplacementVersion.c_str(), releaseStatus);
-                                }
                             }
                         }
                         else
@@ -711,20 +685,40 @@ void AppManagerImplementation::Dispatch(EventNames event, const JsonObject param
                 if (storedAppInstanceId == appInstanceId)
                 {
                     mAdminLock.Lock();
-                    Core::hresult unlockStatus = packageUnLock(appId);
+                    std::unique_lock<std::mutex> cleanupLock(mUnloadCleanupLock);
+                    auto& cleanup = mUnloadCleanupStates[appId];
+                    Core::hresult unlockStatus = Core::ERROR_NONE;
+                    if (!cleanup.instanceLockReleased)
+                    {
+                        unlockStatus = packageUnLock(appId);
+                        cleanup.instanceLockReleased = (Core::ERROR_NONE == unlockStatus);
 
-                    LOGINFO("Package unlock triggered for old instance appId=%s appInstanceId=%s status=%d",
-                    appId.c_str(), appInstanceId.c_str(), unlockStatus);
+                        LOGINFO("Package unlock triggered for old instance appId=%s appInstanceId=%s status=%d",
+                            appId.c_str(), appInstanceId.c_str(), unlockStatus);
+                    }
 
-                   for (auto& notification : mAppManagerNotification)
+                   if (!cleanup.unloadedNotified)
                    {
-                       notification->OnAppUnloaded(appId, appInstanceId);
+                       cleanup.unloadedNotified = true;
+                       for (auto& notification : mAppManagerNotification)
+                       {
+                           notification->OnAppUnloaded(appId, appInstanceId);
+                       }
                    }
+                   if (Core::ERROR_NONE == unlockStatus)
+                   {
+                       removeAppInfoByAppId(appId);
+                       mUnloadCleanupStates.erase(appId);
+                   }
+                   cleanupLock.unlock();
                    mAdminLock.Unlock();
 
-                   removeAppInfoByAppId(appId);
-
-                   if (nullptr != mLifecycleInterfaceConnector)
+                   if (Core::ERROR_NONE != unlockStatus)
+                   {
+                      LOGERR("Package lock cleanup failed for appId=%s; retaining instance and pending relaunch for the next unload notification",
+                          appId.c_str());
+                   }
+                   else if (nullptr != mLifecycleInterfaceConnector)
                    {
                       mLifecycleInterfaceConnector->handlePendingRelaunch(appInstanceId);
                    }
@@ -1334,38 +1328,83 @@ Core::hresult AppManagerImplementation::SetInactiveTargetState(const string& app
 }
 #endif
 
+static bool hasStorageCapability(const std::string& capabilities)
+{
+    std::string token;
+    bool escaped = false;
+
+    for (size_t i = 0; i <= capabilities.size(); ++i)
+    {
+        const bool atEnd = (i == capabilities.size());
+        if (!atEnd && escaped)
+        {
+            token += capabilities[i];
+            escaped = false;
+        }
+        else if (!atEnd && '\\' == capabilities[i])
+        {
+            escaped = true;
+        }
+        else if (atEnd || ',' == capabilities[i])
+        {
+            std::string name = token.substr(0, token.find('='));
+            std::transform(name.begin(), name.end(), name.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if ("storage" == name || "private-storage" == name)
+            {
+                return true;
+            }
+            token.clear();
+        }
+        else
+        {
+            token += capabilities[i];
+        }
+    }
+    return false;
+}
+
 bool AppManagerImplementation::createOrUpdatePackageInfoByAppId(const string& appId, PackageInfo &packageData)
 {
     bool result = false;
-    if( packageData.version.empty() || packageData.unpackedPath.empty())
+    Json::Value config;
+    Json::Reader reader;
+    const bool configParsed = !packageData.configMetadata.empty()
+        && reader.parse(packageData.configMetadata, config)
+        && config.isObject();
+
+    if (packageData.version.empty())
     {
-        LOGWARN("AppId[%s] unpacked path is empty! or version is empty ", appId.c_str());
+        LOGWARN("AppId[%s] version is empty", appId.c_str());
+    }
+    else if (!configParsed)
+    {
+        LOGWARN("Unable to parse package config metadata for appId=%s", appId.c_str());
+    }
+    else if ((!config["ralfPkgPath"].isString() || config["ralfPkgPath"].asString().empty())
+        && (!config["appPath"].isString() || config["appPath"].asString().empty()))
+    {
+        LOGWARN("AppId[%s] neither appPath nor ralfPkgPath is a nonempty string in config metadata", appId.c_str());
+    }
+    else if (config["capabilities"].isString()
+        && hasStorageCapability(config["capabilities"].asString())
+        && packageData.unpackedPath.empty())
+    {
+    LOGWARN("AppId[%s] has storage capability but unpacked path is empty", appId.c_str());
     }
     else
     {
         AppManagerTypes::ApplicationType packageType = AppManagerTypes::APPLICATION_TYPE_UNKNOWN;
-        if (!packageData.configMetadata.empty())
+        if (config["appType"].isString())
         {
-            Json::Value config;
-            Json::Reader reader;
-            if (reader.parse(packageData.configMetadata, config) && config.isObject())
+            const std::string appType = config["appType"].asString();
+            if ("SYSTEM" == appType)
             {
-                if (config["appType"].isString())
-                {
-                    const std::string appType = config["appType"].asString();
-                    if ("SYSTEM" == appType)
-                    {
-                        packageType = AppManagerTypes::APPLICATION_TYPE_SYSTEM;
-                    }
-                    else if ("INTERACTIVE" == appType)
-                    {
-                        packageType = AppManagerTypes::APPLICATION_TYPE_INTERACTIVE;
-                    }
-                }
+                packageType = AppManagerTypes::APPLICATION_TYPE_SYSTEM;
             }
-            else
+            else if ("INTERACTIVE" == appType)
             {
-                LOGWARN("Unable to parse package config metadata for appId=%s", appId.c_str());
+                packageType = AppManagerTypes::APPLICATION_TYPE_INTERACTIVE;
             }
         }
 
@@ -1437,6 +1476,18 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
 
     mAdminLock.Lock();
 
+    {
+        std::lock_guard<std::mutex> cleanupLock(mUnloadCleanupLock);
+        if (mUnloadCleanupStates.find(appId) != mUnloadCleanupStates.end())
+        {
+            LOGERR("Cannot lock package for appId=%s while unload cleanup is pending", appId.c_str());
+            appManagerTelemetryReporting.reportTelemetryErrorData(
+                appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_PACKAGE_UNLOCK);
+            mAdminLock.Unlock();
+            return Core::ERROR_GENERAL;
+        }
+    }
+
     if (nullptr != mLifecycleInterfaceConnector)
     {
         status = mLifecycleInterfaceConnector->isAppLoaded(appId, loaded);
@@ -1474,12 +1525,32 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
                 if ((nullptr != mPackageManagerHandlerObject) && !packageData.version.empty())
                 {
                     Exchange::IPackageHandler::ILockIterator *appMetadata = nullptr;
-                    status = mPackageManagerHandlerObject->Lock(appId, packageData.version, lockReason, packageData.lockId, packageData.unpackedPath, packageData.configMetadata, appMetadata);
+                    status = mPackageManagerHandlerObject->Lock(appId, lockReason, packageData.lockId, packageData.unpackedPath, packageData.configMetadata, appMetadata);
                     if (Core::ERROR_NONE == status)
                     {
                         if (nullptr != lockAcquired)
                         {
                             *lockAcquired = true;
+                        }
+
+                        /* Lock() selects the version itself and reports it in the payload; record that one, not the version captured before queuing. */
+                        Utils::RuntimeConfigPayload lockedConfig;
+                        std::string lockedVersion;
+                        std::string payloadError;
+                        bool versionPresent = false;
+                        if (lockedConfig.Parse(packageData.configMetadata, payloadError) &&
+                            lockedConfig.GetString("packageVersion", lockedVersion, versionPresent, payloadError) &&
+                            versionPresent && !lockedVersion.empty())
+                        {
+                            if (lockedVersion != packageData.version)
+                            {
+                                LOGWARN("Installed version of appId %s changed before lock (queued '%s', locked '%s')", appId.c_str(), packageData.version.c_str(), lockedVersion.c_str());
+                            }
+                            packageData.version = lockedVersion;
+                        }
+                        else
+                        {
+                            LOGWARN("Lock result for appId %s carries no packageVersion, keeping '%s'", appId.c_str(), packageData.version.c_str());
                         }
                         LOGINFO("Fetching package entry updated for appId: %s version: %s lockId: %d unpackedPath: %s appMetadata: %s",
                                  appId.c_str(), packageData.version.c_str(), packageData.lockId, packageData.unpackedPath.c_str(), packageData.appMetadata.c_str());
@@ -1489,7 +1560,26 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
                         if (!result)
                         {
                             LOGERR("Failed to createOrUpdate the PackageInfo");
-                            appManagerTelemetryReporting.reportTelemetryErrorData(appId, reportAction, AppManagerImplementation::ERROR_PACKAGE_INVALID, launchContext);
+                            appManagerTelemetryReporting.reportTelemetryErrorData(
+                                appId, reportAction, AppManagerImplementation::ERROR_PACKAGE_INVALID, launchContext);
+
+                            const Core::hresult unlockStatus =
+                                mPackageManagerHandlerObject->Unlock(appId);
+                            if (Core::ERROR_NONE == unlockStatus)
+                            {
+                                if (nullptr != lockAcquired)
+                                {
+                                    *lockAcquired = false;
+                                }
+                            }
+                            else
+                            {
+                                LOGERR("Failed to release package lock after validation failure for appId=%s version=%s status=%d",
+                                    appId.c_str(), packageData.version.c_str(), unlockStatus);
+                                appManagerTelemetryReporting.reportTelemetryErrorData(
+                                    appId, reportAction, AppManagerImplementation::ERROR_PACKAGE_UNLOCK, launchContext);
+                            }
+
                             status = Core::ERROR_GENERAL;
                         }
                     }
@@ -1537,36 +1627,12 @@ Core::hresult AppManagerImplementation::packageLock(const string& appId, Package
         }
         else
         {
-            LOGINFO("Loaded appId %s requested with new package version %s while running %s; locking requested version",
+            LOGINFO("Loaded appId %s requested with new package version %s while running %s; deferring lock until unload cleanup",
                 appId.c_str(), packageData.version.c_str(), cachedPackageData.version.c_str());
-
-            if ((nullptr != mPackageManagerHandlerObject) && (false == packageData.version.empty()))
-            {
-                Exchange::IPackageHandler::ILockIterator* appMetadata = nullptr;
-                status = mPackageManagerHandlerObject->Lock(appId, packageData.version, lockReason, packageData.lockId, packageData.unpackedPath, packageData.configMetadata, appMetadata);
-                if (nullptr != appMetadata)
-                {
-                    appMetadata->Release();
-                    appMetadata = nullptr;
-                }
-                if (Core::ERROR_NONE == status)
-                {
-                    LOGINFO("Locked requested package version for loaded appId %s; AppInfo update deferred until replacement launch", appId.c_str());
-                }
-                else
-                {
-                    LOGERR("Failed to lock requested package version %s for loaded appId %s", packageData.version.c_str(), appId.c_str());
-                    appManagerTelemetryReporting.reportTelemetryErrorData(appId, reportAction, AppManagerImplementation::ERROR_PACKAGE_LOCK, launchContext);
-                    packageData.version.clear();
-                }
-            }
-            else
-            {
-                LOGERR("PackageManager handler is %s", ((nullptr != mPackageManagerHandlerObject) ? "valid, but package version is empty" : "null"));
-                CurrentActionError errorCode = (packageData.version.empty() ? AppManagerImplementation::ERROR_PACKAGE_INVALID : AppManagerImplementation::ERROR_INTERNAL);
-                appManagerTelemetryReporting.reportTelemetryErrorData(appId, reportAction, errorCode, launchContext);
-                status = Core::ERROR_GENERAL;
-            }
+            const string requestedVersion = packageData.version;
+            packageData = cachedPackageData;
+            packageData.version = requestedVersion;
+            status = Core::ERROR_NONE;
         }
     }
     else
@@ -1585,12 +1651,11 @@ Core::hresult AppManagerImplementation::packageUnLock(const string& appId)
         Core::hresult status = Core::ERROR_GENERAL;
         AppManagerTelemetryReporting& appManagerTelemetryReporting =AppManagerTelemetryReporting::getInstance();
 
-        const std::string pkgVersion = AppInfoManager::getInstance().getPackageInfoVersion(appId);
-        if (!pkgVersion.empty() || AppInfoManager::getInstance().exists(appId))
+        if (AppInfoManager::getInstance().exists(appId))
         {
             if (nullptr != mPackageManagerHandlerObject)
             {
-                status = mPackageManagerHandlerObject->Unlock(appId, pkgVersion);
+                status = mPackageManagerHandlerObject->Unlock(appId);
 
                 if(Core::ERROR_NONE != status)
                 {
@@ -1606,33 +1671,25 @@ Core::hresult AppManagerImplementation::packageUnLock(const string& appId)
         }
         if (!AppInfoManager::getInstance().exists(appId))
         {
-            LOGERR("AppId not found in map to get the version");
+            LOGERR("AppId not found in map to unlock");
             appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_CLOSE, AppManagerImplementation::ERROR_INVALID_PARAMS);
         }
         return status;
 }
 
-Core::hresult AppManagerImplementation::releaseDeferredReplacementLock(const string& appId, const string& requestedVersion)
+void AppManagerImplementation::relaunchAfterCleanup(const string& appId, const string& intent,
+    const string& launchArgs, const AppInfo& launchContext, time_t launchStartTime)
 {
-    if (true == requestedVersion.empty())
+    auto request = std::make_shared<AppManagerRequest>();
+    request->mRequestAction = APP_ACTION_LAUNCH;
+    request->mRequestParam = std::make_shared<AppLaunchRequestParam>(AppLaunchRequestParam{
+        appId, launchArgs, intent, launchContext.getRequestedLaunchVersion(),
+        std::make_shared<AppInfo>(launchContext), launchStartTime});
     {
-        return Core::ERROR_NONE;
+        std::lock_guard<std::mutex> lock(mAppManagerLock);
+        mAppRequestList.push_back(std::move(request));
     }
-
-    if (nullptr == mPackageManagerHandlerObject)
-    {
-        LOGERR("Cannot release deferred replacement lock: package handler null for appId=%s version=%s", appId.c_str(), requestedVersion.c_str());
-        AppManagerTelemetryReporting::getInstance().reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_PACKAGE_UNLOCK);
-        return Core::ERROR_GENERAL;
-    }
-
-    const Core::hresult status = mPackageManagerHandlerObject->Unlock(appId, requestedVersion);
-    if (Core::ERROR_NONE != status)
-    {
-        LOGERR("Failed to release deferred replacement lock for appId=%s version=%s status=%d", appId.c_str(), requestedVersion.c_str(), status);
-        AppManagerTelemetryReporting::getInstance().reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_PACKAGE_UNLOCK);
-    }
-    return status;
+    mAppRequestListCV.notify_one();
 }
 
 /*
@@ -1709,7 +1766,7 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
         if (request != nullptr)
         {
             request->mRequestAction = APP_ACTION_LAUNCH;
-            request->mRequestParam = std::make_shared<AppLaunchRequestParam>(AppLaunchRequestParam{appId, launchArgs, intent, packageData.version});
+            request->mRequestParam = std::make_shared<AppLaunchRequestParam>(AppLaunchRequestParam{appId, launchArgs, intent, packageData.version, nullptr, 0});
             if (request->mRequestParam != nullptr)
             {
 #ifdef APP_MANAGER_RESOURCE_MONITOR
@@ -1967,7 +2024,7 @@ Core::hresult AppManagerImplementation::PreloadApp(const string& appId , const s
     {
 #ifdef APP_MANAGER_RESOURCE_MONITOR
         status = Core::ERROR_NONE;
-        const std::shared_ptr<AppLaunchRequestParam> preloadRequest = std::make_shared<AppLaunchRequestParam>(AppLaunchRequestParam{appId, launchArgs, intent, packageData.version});
+        const std::shared_ptr<AppLaunchRequestParam> preloadRequest = std::make_shared<AppLaunchRequestParam>(AppLaunchRequestParam{appId, launchArgs, intent, packageData.version, nullptr, 0});
         if (nullptr == preloadRequest)
         {
             error = "Failed to perform operation due to no memory";
@@ -2015,7 +2072,7 @@ Core::hresult AppManagerImplementation::PreloadApp(const string& appId , const s
         {
             LOGINFO(" PreloadApp enter with appId %s", appId.c_str());
             request->mRequestAction = APP_ACTION_PRELOAD;
-            request->mRequestParam = std::make_shared<AppLaunchRequestParam>(AppLaunchRequestParam{appId, launchArgs, intent, packageData.version});
+            request->mRequestParam = std::make_shared<AppLaunchRequestParam>(AppLaunchRequestParam{appId, launchArgs, intent, packageData.version, nullptr, 0});
             if (request->mRequestParam != nullptr)
             {
                 mAppManagerLock.lock();

@@ -153,7 +153,7 @@ public:
     MOCK_METHOD(bool, getVirtualDisplayEnabled, (const std::string& client, bool& enabled), (override));
     MOCK_METHOD(bool, getLastKeyPress, (uint32_t& keyCode, uint32_t& modifiers, uint64_t& timestampInSeconds), (override));
     MOCK_METHOD(bool, ignoreKeyInputs, (bool ignore), (override));
-    MOCK_METHOD(bool, screenShot, (uint8_t*& data, uint32_t& size), (override));
+    MOCK_METHOD(bool, screenShot, (uint8_t*& data, uint64_t& size), (override));
     MOCK_METHOD(bool, enableInputEvents, (const std::string& client, bool enable), (override));
     MOCK_METHOD(bool, showCursor, (), (override));
     MOCK_METHOD(bool, hideCursor, (), (override));

@@ -200,12 +200,86 @@ namespace WPEFramework
             }
 
             std::string normalizedLaunchArgs = ::Utils::LaunchArgs::normalizeLaunchArgs(launchArgs);
+                LOGINFO("launch: received launch arguments bytes=%zu normalizedBytes=%zu",
+                    launchArgs.size(), normalizedLaunchArgs.size());
             if (normalizedLaunchArgs == "{}" || normalizedLaunchArgs == "{ }") {
                 normalizedLaunchArgs.clear();
             }
 
-            if (!payload.UpsertEnvironment(std::string("APPLICATION_LAUNCH_PARAMETERS=") + LifecycleInterfaceConnector::base64Encode(normalizedLaunchArgs), error)
-                || !payload.Serialize(runtimeConfigPayload, error))
+            if (!payload.UpsertEnvironment(std::string("APPLICATION_LAUNCH_PARAMETERS=") + LifecycleInterfaceConnector::base64Encode(normalizedLaunchArgs), error))
+            {
+                return false;
+            }
+
+            Json::Value launchArgsObject;
+            Json::CharReaderBuilder readerBuilder;
+            readerBuilder["collectComments"] = false;
+            std::string parseErrors;
+            std::unique_ptr<Json::CharReader> reader(readerBuilder.newCharReader());
+            std::string additionalDataUrl;
+            bool dialLaunch = false;
+            if (reader->parse(normalizedLaunchArgs.data(),
+                              normalizedLaunchArgs.data() + normalizedLaunchArgs.size(),
+                              &launchArgsObject, &parseErrors)
+                && launchArgsObject.isObject())
+            {
+                if (launchArgsObject["dialusn"].isString())
+                {
+                    dialLaunch = true;
+                    payload.SetString("dialUsn", launchArgsObject["dialusn"].asString());
+                }
+                if (launchArgsObject["additionaldataurl"].isString())
+                {
+                    dialLaunch = true;
+                    additionalDataUrl = launchArgsObject["additionaldataurl"].asString();
+                    payload.SetString("additionalDataUrl", additionalDataUrl);
+                    LOGINFO("launch: extracted additionalDataUrl from JSON launch arguments bytes=%zu",
+                            additionalDataUrl.size());
+                }
+            }
+            else
+            {
+                // DIAL launch parameters can be query-string arguments rather
+                // than JSON. Extract the metadata keys without changing the
+                // original APPLICATION_LAUNCH_PARAMETERS value.
+                std::istringstream arguments(normalizedLaunchArgs);
+                std::string argument;
+                while (std::getline(arguments, argument, '&'))
+                {
+                    const size_t separator = argument.find('=');
+                    if (separator == std::string::npos)
+                        continue;
+
+                    std::string key = argument.substr(0, separator);
+                    if (!key.empty() && key[0] == '?')
+                        key.erase(0, 1);
+                    const std::string value = argument.substr(separator + 1);
+                    if (key == "dialusn")
+                    {
+                        dialLaunch = true;
+                        payload.SetString("dialUsn", value);
+                        LOGINFO("launch: extracted dialUsn from query launch arguments bytes=%zu", value.size());
+                    }
+                    else if (key == "additionaldataurl")
+                    {
+                        dialLaunch = true;
+                        std::string decodedValue;
+                        additionalDataUrl =
+                            ::Utils::LaunchArgs::decodePercentEncoded(value, decodedValue)
+                                ? decodedValue : value;
+                        payload.SetString("additionalDataUrl", additionalDataUrl);
+                        LOGINFO("launch: extracted additionalDataUrl='%s' from query launch arguments",
+                                additionalDataUrl.c_str());
+                    }
+                }
+            }
+
+            if (dialLaunch)
+            {
+                payload.SetBoolean("dialLaunch", true);
+            }
+
+            if (!payload.Serialize(runtimeConfigPayload, error))
             {
                 return false;
             }
@@ -307,14 +381,6 @@ namespace WPEFramework
                Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
 	       mPendingRelaunches.erase(suspendedAppInstanceId);
 
-               const Core::hresult releaseStatus = appManagerImplInstance->releaseDeferredReplacementLock(appId, requestedVersion);
-
-               if (Core::ERROR_NONE != releaseStatus)
-               {
-                   LOGERR("Failed to release deferred replacement lock after LifecycleManager unavailable for appId=%s requestedVersion=%s status=%d",
-                   appId.c_str(), requestedVersion.c_str(), releaseStatus);
-               }
-
                appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_INTERNAL);
 
                return Core::ERROR_GENERAL;
@@ -330,14 +396,6 @@ namespace WPEFramework
                     appId.c_str(), status, success, errorReason.c_str());
                 Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
                 mPendingRelaunches.erase(suspendedAppInstanceId);
-		const Core::hresult releaseStatus = appManagerImplInstance->releaseDeferredReplacementLock(
-                appId, requestedVersion);
-
-               if (Core::ERROR_NONE != releaseStatus)
-               {
-                  LOGERR("Failed to release deferred replacement lock after KillApp failure for appId=%s requestedVersion=%s status=%d",
-                  appId.c_str(), requestedVersion.c_str(), releaseStatus);
-               }
                appManagerTelemetryReporting.reportTelemetryErrorData(appId, AppManagerImplementation::APP_ACTION_LAUNCH, AppManagerImplementation::ERROR_KILL_APP);
                if (Core::ERROR_NONE == status)
                {
@@ -346,8 +404,8 @@ namespace WPEFramework
             }
             else
             {
-                LOGINFO("Kill succeeded for appId=%s suspendedAppInstanceId=%s, waiting for UNLOADED event to process pending relaunch",
-                    appId.c_str(), suspendedAppInstanceId.c_str());
+                LOGINFO("Kill succeeded for appId=%s suspendedAppInstanceId=%s, waiting for UNLOADED event before locking version %s",
+                    appId.c_str(), suspendedAppInstanceId.c_str(), requestedVersion.c_str());
                 status = Core::ERROR_NONE;
             }
 
@@ -379,40 +437,23 @@ namespace WPEFramework
             }
             LOGINFO("Relaunching appId=%s after old-instance cleanup for suspendedAppInstanceId=%s",
             pendingRelaunch.appId.c_str(),suspendedAppInstanceId.c_str());
-            mAdminLock.Lock();
-            AppInfoManager::getInstance().upsert(pendingRelaunch.appId, [&](AppInfo& a) {
-                a.setPackageInfo(pendingRelaunch.packageInfo);
-                a.setRequestedLaunchVersion(pendingRelaunch.requestedVersion);
-                a.setLaunchTelemetryContext(pendingRelaunch.initialState, pendingRelaunch.intent,
-                    pendingRelaunch.requestedVersion);
-                a.setCurrentActionTime(pendingRelaunch.launchStartTime);
-            });
-            std::string runtimeConfigPayload = pendingRelaunch.runtimeConfigPayload;
-            Core::hresult status = launchRequestedPackage(pendingRelaunch.appId, pendingRelaunch.intent,
-                pendingRelaunch.launchArgs, runtimeConfigPayload);
-            mAdminLock.Unlock();
-
-            if (Core::ERROR_NONE != status)
+            AppManagerImplementation* appManagerImplInstance = AppManagerImplementation::getInstance();
+            if (nullptr == appManagerImplInstance)
             {
-                LOGERR("Failed to relaunch appId=%s after unload confirmation status=%d", pendingRelaunch.appId.c_str(), status);
-                AppManagerImplementation* appManagerImplInstance = AppManagerImplementation::getInstance();
-                if (nullptr != appManagerImplInstance)
-                {
-                   const Core::hresult releaseStatus = appManagerImplInstance->releaseDeferredReplacementLock(
-                    pendingRelaunch.appId, pendingRelaunch.requestedVersion);
-
-                   if (Core::ERROR_NONE != releaseStatus)
-                   {
-                      LOGERR("Failed to release deferred replacement lock after relaunch failure for appId=%s requestedVersion=%s status=%d",
-                      pendingRelaunch.appId.c_str(), pendingRelaunch.requestedVersion.c_str(), releaseStatus);
-                   }
-                }
-                else
-                {
-                   LOGERR("Cannot release deferred replacement lock because AppManagerImplementation instance is null for appId=%s requestedVersion=%s",
-                   pendingRelaunch.appId.c_str(), pendingRelaunch.requestedVersion.c_str());
-                }
+                LOGERR("Cannot relaunch appId=%s because AppManagerImplementation instance is null",
+                    pendingRelaunch.appId.c_str());
+                AppManagerTelemetryReporting::getInstance().reportTelemetryErrorData(
+                    pendingRelaunch.appId, AppManagerImplementation::APP_ACTION_LAUNCH,
+                    AppManagerImplementation::ERROR_INTERNAL);
+                return;
             }
+            AppInfo launchContext;
+            launchContext.setPackageInfo(pendingRelaunch.packageInfo);
+            launchContext.setRequestedLaunchVersion(pendingRelaunch.requestedVersion);
+            launchContext.setLaunchTelemetryContext(pendingRelaunch.initialState, pendingRelaunch.intent,
+                pendingRelaunch.requestedVersion);
+            appManagerImplInstance->relaunchAfterCleanup(pendingRelaunch.appId, pendingRelaunch.intent,
+                pendingRelaunch.launchArgs, launchContext, pendingRelaunch.launchStartTime);
         }
 
 
@@ -462,6 +503,12 @@ namespace WPEFramework
                         const string requestedVersion = appInfoSnap.getRequestedLaunchVersion();
                         const bool versionKnown = ((false == runningVersion.empty()) && (false == requestedVersion.empty()));
                         const bool versionChanged = (true == versionKnown) && (0 != runningVersion.compare(requestedVersion));
+                        const bool launchInProgress =
+                            (Exchange::IAppManager::AppLifecycleState::APP_STATE_LOADING == currentState) ||
+                            (Exchange::IAppManager::AppLifecycleState::APP_STATE_INITIALIZING == currentState) ||
+                            ((Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED == currentState) &&
+                             (Exchange::IAppManager::AppLifecycleState::APP_STATE_PAUSED ==
+                              appInfoSnap.getTargetAppState()));
                         if ((true == loaded) &&
                             (Core::ERROR_NONE == status) &&
                             appInMap &&
@@ -493,6 +540,35 @@ namespace WPEFramework
                         else if ((true == loaded) &&
                             (Core::ERROR_NONE == status) &&
                             appInMap &&
+                            launchInProgress)
+                        {
+                            LOGINFO("Promoting in-progress preload to active appId=%s appInstanceId=%s state=%d",
+                                appId.c_str(), appInfoSnap.getAppInstanceId().c_str(),
+                                static_cast<int>(currentState));
+                            appManagerImplInstance->updateCurrentAction(
+                                appId, AppManagerImplementation::APP_ACTION_RESUME);
+                            status = mLifecycleManagerRemoteObject->SetTargetAppState(
+                                appInfoSnap.getAppInstanceId(),
+                                Exchange::ILifecycleManager::LifecycleState::ACTIVE,
+                                intent);
+
+                            if (Core::ERROR_NONE == status)
+                            {
+                                AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
+                                    a.setTargetAppState(
+                                        Exchange::IAppManager::AppLifecycleState::APP_STATE_ACTIVE);
+                                    a.setAppIntent(intent);
+                                });
+                            }
+                            else
+                            {
+                                LOGERR("Failed to promote in-progress preload for appId=%s status=%d",
+                                    appId.c_str(), static_cast<int>(status));
+                            }
+                        }
+                        else if ((true == loaded) &&
+                            (Core::ERROR_NONE == status) &&
+                            appInMap &&
                             (Exchange::IAppManager::AppLifecycleState::APP_STATE_SUSPENDED == appInfoSnap.getAppNewState()) &&
                             versionChanged)
                         {
@@ -511,18 +587,7 @@ namespace WPEFramework
                                 {
                                     LOGWARN("Pending relaunch already queued for appId=%s ""suspendedAppInstanceId=%s; ignoring duplicate request",
 				             appId.c_str(),suspendedAppInstanceId.c_str());
-                                    const Core::hresult releaseStatus = appManagerImplInstance->releaseDeferredReplacementLock(appId, requestedVersion);
-                                    if (Core::ERROR_NONE != releaseStatus)
-                                    {
-                                        LOGERR("Failed to release duplicate replacement lock for appId=%s requestedVersion=%s status=%d",
-                                        appId.c_str(), requestedVersion.c_str(), releaseStatus);
-
-                                        status = releaseStatus;
-                                    }
-                                    else
-                                    {
-                                       status = Core::ERROR_NONE;
-                                    }
+                                    status = Core::ERROR_NONE;
                                 }
                                 else
                                 {
@@ -531,7 +596,6 @@ namespace WPEFramework
                                    pendingRelaunch.intent = intent;
                                    pendingRelaunch.launchArgs = launchArgs;
                                    pendingRelaunch.requestedVersion = requestedVersion;
-                                   pendingRelaunch.runtimeConfigPayload = runtimeConfigPayload;
                                    pendingRelaunch.packageInfo = appInfoSnap.getPackageInfo();
                                    pendingRelaunch.initialState = appInfoSnap.getLaunchInitialState();
                                    pendingRelaunch.launchStartTime = appInfoSnap.getCurrentActionTime();
