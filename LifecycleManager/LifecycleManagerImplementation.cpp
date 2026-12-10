@@ -40,8 +40,35 @@ namespace WPEFramework
             {
                 std::istringstream stream(capabilities);
                 std::string token;
-                while (std::getline(stream, token, ','))
+                while (stream.good())
                 {
+                    token.clear();
+                    bool escaped = false;
+                    char ch;
+                    while (stream.get(ch))
+                    {
+                        if (escaped)
+                        {
+                            token.push_back(ch);
+                            escaped = false;
+                        }
+                        else if ('\\' == ch)
+                        {
+                            escaped = true;
+                        }
+                        else if (',' == ch)
+                        {
+                            break;
+                        }
+                        else
+                        {
+                            token.push_back(ch);
+                        }
+                    }
+                    if (escaped)
+                    {
+                        token.push_back('\\');
+                    }
                     const size_t parameterStart = token.find('=');
                     if (parameterStart != std::string::npos)
                     {
