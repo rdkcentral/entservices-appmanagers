@@ -81,10 +81,15 @@ namespace Plugin {
             return false;
         }
 
-        // Reject path traversal sequences
-        if (fileLocator.find("..") != std::string::npos)
+        // Reject path traversal components
+        const bool hasTraversalComponent =
+            (fileLocator == "..") ||
+            (fileLocator.compare(0, 3, "../") == 0) ||
+            (fileLocator.find("/../") != std::string::npos) ||
+            (fileLocator.size() >= 3 && fileLocator.compare(fileLocator.size() - 3, 3, "/..") == 0);
+        if (hasTraversalComponent)
         {
-LOGWARN("Rejected path with traversal sequence: %s", fileLocator.c_str());
+            LOGWARN("Rejected path with traversal sequence: %s", fileLocator.c_str());
             return false;
         }
 
@@ -481,7 +486,7 @@ LOGWARN("Rejected path with traversal sequence: %s", fileLocator.c_str());
 
         if (fileLocator.find("..") != std::string::npos)
         {
-            LOGERR("DM: Delete failed - traversal sequence in path: %s", fileLocator.c_str());
+            LOGWARN("DM: Delete failed - traversal sequence in path: %s", fileLocator.c_str());
             return Core::ERROR_BAD_REQUEST;
         }
 
