@@ -1,6 +1,6 @@
 ## Context
 
-The widget change added `PackagesRequired(packageId, version, IPackageIterator*&)` to check a package's required runtime before `PackageLock`. RALF metadata is registered in `PackageDatabase` with its MIME type in `PackageMetadata.runtime`; the existing `findRuntime` mapping can therefore resolve a RALF app's `application/<type>` runtime to an installed `runtime/<type>` package.
+The widget change added `GetPackagesRequired(packageId, version, IPackageIterator*&)` to check a package's required runtime before `PackageLock`. RALF metadata is registered in `PackageDatabase` with its MIME type in `PackageMetadata.runtime`; the existing `findRuntime` mapping can therefore resolve a RALF app's `application/<type>` runtime to an installed `runtime/<type>` package.
 
 ## Goals / Non-Goals
 
@@ -18,7 +18,7 @@ The widget change added `PackagesRequired(packageId, version, IPackageIterator*&
 
 ## Decisions
 
-1. **Runtime lookup.** Do not special-case RALF package format in `PackagesRequired`; use the registered `PackageMetadata.runtime` value with `PackageDatabase::findRuntime`, as for widget packages.
+1. **Runtime lookup.** Do not special-case RALF package format in `GetPackagesRequired`; use the registered `PackageMetadata.runtime` value with `PackageDatabase::findRuntime`, as for widget packages.
 2. **No-runtime cases.** Runtime packages, `application/system`, and built-in runtimes need no package dependency and retain the existing success behavior.
 3. **Result shape.** Return the exact installed runtime `{id, version}`. The existing PackageManager wrapper verifies that exact state is `INSTALLED`.
 4. **Failure policy.** Missing runtime metadata, an unresolved required runtime, or a runtime without a concrete installed version returns `FAILED`; the output remains empty.

@@ -351,9 +351,9 @@ public:
         return WPEFramework::Core::ERROR_NONE;
     }
 
-    WPEFramework::Core::hresult PackagesRequired(const string& packageId, IPackageIterator*& packages) override
+    WPEFramework::Core::hresult GetPackagesRequired(const string& packageId, IPackageIterator*& packages) override
     {
-        packagesRequiredCount++;
+        getPackagesRequiredCount++;
         if (dependenciesHandler) {
             return dependenciesHandler(packageId, packages);
         }
@@ -379,7 +379,7 @@ public:
     std::atomic<uint32_t> registerCount { 0 };
     std::atomic<uint32_t> unregisterCount { 0 };
     std::atomic<uint32_t> listPackagesCount { 0 };
-    std::atomic<uint32_t> packagesRequiredCount { 0 };
+    std::atomic<uint32_t> getPackagesRequiredCount { 0 };
     std::atomic<uint32_t> getConfigCount { 0 };
     std::vector<Package> installedPackages;
     std::vector<Package> requiredPackages;

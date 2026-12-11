@@ -169,7 +169,7 @@ class PackageManagerImplementation
         Core::hresult Install(const string &packageId, IPackageInstaller::IKeyValueIterator* const& additionalMetadata, const string &fileLocator, Exchange::IPackageInstaller::FailReason &failReason) override;
         Core::hresult Uninstall(const string &packageId, string &errorReason ) override;
         Core::hresult ListPackages(Exchange::IPackageInstaller::IPackageIterator*& packages);
-        Core::hresult PackagesRequired(const string& packageId, Exchange::IPackageInstaller::IPackageIterator*& packages) override;
+        Core::hresult GetPackagesRequired(const string& packageId, Exchange::IPackageInstaller::IPackageIterator*& packages) override;
         Core::hresult Config(const string &packageId, string& configMetadata) override;
         Core::hresult PackageState(const string &packageId, Exchange::IPackageInstaller::InstallState &state) override;
         Core::hresult GetConfigForPackage(const string &fileLocator, string& id, string &version, string& config) override;

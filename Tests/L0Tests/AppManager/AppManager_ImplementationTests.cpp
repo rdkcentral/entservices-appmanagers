@@ -2900,7 +2900,7 @@ uint32_t Test_AM_LaunchAppDependencyFailures()
 
         L0Test::ExpectEqU32(tr, impl->LaunchApp(app.packageId, "defaultIntent", ""),
             WPEFramework::Core::ERROR_GENERAL, "Invalid dependency queries reject launch synchronously");
-        L0Test::ExpectEqU32(tr, installer.packagesRequiredCount.load(), 1u, "Launch performs dependency preflight");
+        L0Test::ExpectEqU32(tr, installer.getPackagesRequiredCount.load(), 1u, "Launch performs dependency preflight");
         L0Test::ExpectEqU32(tr, packageHandler.lockCount.load(), 0u, "Failed dependency preflight does not lock packages");
         {
             std::lock_guard<std::mutex> lock(impl->mAppManagerLock);
@@ -3218,7 +3218,7 @@ uint32_t Test_AM_WorkerThreadLaunchSuccess()
     L0Test::ExpectEqU32(tr,
         impl->LaunchApp("app.worker.launch", "defaultIntent", R"({"env":["EXTRA_ONE=1","EXTRA_TWO=two"]})"),
         WPEFramework::Core::ERROR_NONE, "Installed dependencies permit launch");
-    L0Test::ExpectEqU32(tr, packageInstaller.packagesRequiredCount.load(), 1u, "Successful launch checks dependencies");
+    L0Test::ExpectEqU32(tr, packageInstaller.getPackagesRequiredCount.load(), 1u, "Successful launch checks dependencies");
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
     while (!spawnCalled.load(std::memory_order_acquire) &&
