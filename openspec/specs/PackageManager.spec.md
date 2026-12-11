@@ -16,6 +16,7 @@ PackageManager handles the full lifecycle of application packages on RDK-based d
 - Support per-download bandwidth rate limiting
 - Install packages by parsing manifests via `libpackage-sky`, validating signatures, extracting contents, and calling AppStorageManager for storage
 - Maintain lock reference counts per package; prevent uninstall while locked
+- Expose `GetPackagesRequired(packageId, packages)` for the installed widget version (resolved internally, no version argument, consistent with `Install`/`Config`); resolve its runtime through the backend and return only exact `INSTALLED` dependencies, with a valid empty iterator when none are needed. RALF dependency discovery and constraints are deferred; the RALF provider returns success with no dependencies.
 - Create runtime metadata as a flat opaque JSON payload and return it with `unpackedPath` on `GetLockedInfo`; array-valued fields are real JSON arrays and unknown properties remain available to downstream managers
 - When a RALF package is locked, copy its `urn:rdk:config:application-lifecycle` metadata object, unchanged, into the payload as `applicationLifecycle`. Omit the member when the metadata does not define it or cannot be read, without changing the lock result (RDKEMW-28030)
 - Emit progress, completion, and error notifications to registered listeners
@@ -59,6 +60,7 @@ PackageManagerImplementation
 | `Unlock(packageId)` | Unlock package |
 | `GetLockedInfo(packageId, unpackedPath, runtimeConfigPayload, ...)` | Query lock state and opaque JSON payload |
 | `ListPackages(packages)` | List installed packages |
+| `GetPackagesRequired(packageId, packages)` | Query resolved widget runtime dependencies; fail if unavailable |
 | `PackageState(packageId, state)` | Query package install state |
 | `Register / Unregister (INotification)` | Subscribe/unsubscribe download or install notifications |
 

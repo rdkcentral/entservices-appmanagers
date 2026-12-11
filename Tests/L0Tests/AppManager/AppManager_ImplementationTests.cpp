@@ -2841,6 +2841,77 @@ uint32_t Test_AM_LaunchAppNotInstalled()
     return tr.failures;
 }
 
+uint32_t Test_AM_LaunchAppDependencyFailures()
+{
+    L0Test::TestResult tr;
+    using Installer = WPEFramework::Exchange::IPackageInstaller;
+    struct Case {
+        WPEFramework::Core::hresult status;
+        bool returnIterator;
+        const char* dependencyId;
+        const char* dependencyVersion;
+        Installer::InstallState state;
+    };
+    const Case cases[] = {
+        { WPEFramework::Core::ERROR_GENERAL, false, "runtime", "2.0", Installer::InstallState::INSTALLED },
+        { WPEFramework::Core::ERROR_GENERAL, true, "runtime", "2.0", Installer::InstallState::INSTALLED },
+        { WPEFramework::Core::ERROR_NONE, false, "runtime", "2.0", Installer::InstallState::INSTALLED },
+        { WPEFramework::Core::ERROR_NONE, true, "runtime", "2.0", Installer::InstallState::UNINSTALLED },
+        { WPEFramework::Core::ERROR_NONE, true, "runtime", "2.0", Installer::InstallState::INSTALLING },
+        { WPEFramework::Core::ERROR_NONE, true, "runtime", "2.0", Installer::InstallState::UNINSTALL_BLOCKED },
+        { WPEFramework::Core::ERROR_NONE, true, "runtime", "", Installer::InstallState::INSTALLED },
+        { WPEFramework::Core::ERROR_NONE, true, "", "2.0", Installer::InstallState::INSTALLED },
+    };
+
+    for (const auto& testCase : cases) {
+        L0Test::MockPackageInstaller installer;
+        Installer::Package app {};
+        app.packageId = "app.dependency.failure";
+        app.version = "1.0";
+        app.state = Installer::InstallState::INSTALLED;
+        installer.installedPackages.push_back(app);
+        installer.dependenciesHandler = [&tr, &testCase](const string& appId, Installer::IPackageIterator*& packages) {
+            L0Test::ExpectEqStr(tr, appId, "app.dependency.failure", "Dependencies are queried for the selected app");
+            packages = nullptr;
+            if (testCase.returnIterator) {
+                Installer::Package dependency {};
+                dependency.packageId = testCase.dependencyId;
+                dependency.version = testCase.dependencyVersion;
+                dependency.state = testCase.state;
+                packages = L0Test::CreatePackageIterator({ dependency });
+            }
+            return testCase.status;
+        };
+
+        L0Test::MockPackageHandler packageHandler;
+        L0Test::MockLifecycleManager lifecycleManager;
+        L0Test::MockLifecycleManagerState lifecycleState;
+        L0Test::MockStore2 store;
+        L0Test::MockStorageManager storage;
+        L0Test::AppManagerServiceMock::Config cfg(&installer);
+        cfg.packageHandler = &packageHandler;
+        cfg.lifecycleManager = &lifecycleManager;
+        cfg.lifecycleManagerState = &lifecycleState;
+        cfg.store2 = &store;
+        cfg.storageManager = &storage;
+        L0Test::AppManagerServiceMock service(cfg);
+        auto* impl = CreateImpl();
+        impl->Configure(&service);
+
+        L0Test::ExpectEqU32(tr, impl->LaunchApp(app.packageId, "defaultIntent", ""),
+            WPEFramework::Core::ERROR_GENERAL, "Invalid dependency queries reject launch synchronously");
+        L0Test::ExpectEqU32(tr, installer.getPackagesRequiredCount.load(), 1u, "Launch performs dependency preflight");
+        L0Test::ExpectEqU32(tr, packageHandler.lockCount.load(), 0u, "Failed dependency preflight does not lock packages");
+        {
+            std::lock_guard<std::mutex> lock(impl->mAppManagerLock);
+            L0Test::ExpectTrue(tr, impl->mAppRequestList.empty(), "Failed dependency preflight does not queue a launch");
+        }
+        impl->Release();
+        WPEFramework::Plugin::AppInfoManager::getInstance().clear();
+    }
+    return tr.failures;
+}
+
 uint32_t Test_AM_LaunchAppFetchFails()
 {
     L0Test::TestResult tr;
@@ -3126,6 +3197,12 @@ uint32_t Test_AM_WorkerThreadLaunchSuccess()
     pkg.state     = WPEFramework::Exchange::IPackageInstaller::InstallState::INSTALLED;
     packageInstaller.installedPackages.push_back(pkg);
 
+    WPEFramework::Exchange::IPackageInstaller::Package runtime {};
+    runtime.packageId = "runtime.worker.launch";
+    runtime.version = "2.0";
+    runtime.state = WPEFramework::Exchange::IPackageInstaller::InstallState::INSTALLED;
+    packageInstaller.requiredPackages.push_back(runtime);
+
     L0Test::AppManagerServiceMock::Config cfg;
     cfg.lifecycleManager      = &lifecycleManager;
     cfg.lifecycleManagerState = &lifecycleState;
@@ -3138,7 +3215,10 @@ uint32_t Test_AM_WorkerThreadLaunchSuccess()
     auto* impl = CreateImpl();
     impl->Configure(&service);
 
-    impl->LaunchApp("app.worker.launch", "defaultIntent", R"({"env":["EXTRA_ONE=1","EXTRA_TWO=two"]})");
+    L0Test::ExpectEqU32(tr,
+        impl->LaunchApp("app.worker.launch", "defaultIntent", R"({"env":["EXTRA_ONE=1","EXTRA_TWO=two"]})"),
+        WPEFramework::Core::ERROR_NONE, "Installed dependencies permit launch");
+    L0Test::ExpectEqU32(tr, packageInstaller.getPackagesRequiredCount.load(), 1u, "Successful launch checks dependencies");
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
     while (!spawnCalled.load(std::memory_order_acquire) &&

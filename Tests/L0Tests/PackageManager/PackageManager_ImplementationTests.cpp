@@ -603,6 +603,108 @@ uint32_t Test_PM_Impl_ListPackagesAndPackageStateForDummyData()
     return tr.failures;
 }
 
+uint32_t Test_PM_Impl_GetPackagesRequired()
+{
+    L0Test::TestResult tr;
+    ImplFixture fx;
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+
+    using Installer = WPEFramework::Exchange::IPackageInstaller;
+    Installer::IPackageIterator* packages = nullptr;
+    L0Test::ExpectEqU32(tr, fx.impl->GetPackagesRequired("YouTube", packages),
+        ERROR_NONE, "Dependency-free packages succeed");
+    L0Test::ExpectTrue(tr, nullptr != packages, "Dependency-free query returns a valid iterator");
+    if (nullptr != packages) {
+        Installer::Package package {};
+        L0Test::ExpectTrue(tr, !packages->Next(package), "Dependency-free iterator is empty");
+        packages->Release();
+        packages = nullptr;
+    }
+
+    Installer::FailReason failReason = Installer::FailReason::NONE;
+    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyApp", nullptr, "/tmp/dependency-app.pkg", failReason),
+        ERROR_NONE, "Dependent application installs");
+    L0Test::ExpectEqU32(tr, fx.impl->GetPackagesRequired("DependencyApp", packages),
+        ERROR_GENERAL, "A missing dependency fails the query");
+    L0Test::ExpectTrue(tr, nullptr == packages, "Missing dependencies return no iterator");
+
+    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyRuntime", nullptr, "/tmp/dependency-runtime.pkg", failReason),
+        ERROR_NONE, "A different runtime version installs");
+    L0Test::ExpectEqU32(tr, fx.impl->GetPackagesRequired("DependencyApp", packages),
+        ERROR_GENERAL, "An installed dependency with the wrong version does not satisfy the query");
+    L0Test::ExpectTrue(tr, nullptr == packages, "Wrong-version dependencies return no iterator");
+
+    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyRuntime", nullptr, "/tmp/dependency-runtime.pkg", failReason),
+        ERROR_NONE, "The required runtime version installs");
+    L0Test::ExpectEqU32(tr, fx.impl->GetPackagesRequired("DependencyApp", packages),
+        ERROR_NONE, "An exact installed dependency satisfies the query");
+    L0Test::ExpectTrue(tr, nullptr != packages, "Installed dependencies return an iterator");
+    if (nullptr != packages) {
+        Installer::Package package {};
+        L0Test::ExpectTrue(tr, packages->Next(package), "The runtime is returned");
+        L0Test::ExpectEqStr(tr, package.packageId, "DependencyRuntime", "The runtime ID is preserved");
+        L0Test::ExpectEqStr(tr, package.version, "2.0", "The exact runtime version is preserved");
+        L0Test::ExpectTrue(tr, Installer::InstallState::INSTALLED == package.state, "The runtime is installed");
+        L0Test::ExpectEqStr(tr, package.packageType, "runtime", "Cached dependency metadata is returned");
+        L0Test::ExpectTrue(tr, !packages->Next(package), "The app itself is excluded");
+        packages->Release();
+        packages = nullptr;
+    }
+
+    std::string errorReason;
+    L0Test::ExpectEqU32(tr, fx.impl->Uninstall("DependencyRuntime", errorReason),
+        ERROR_NONE, "The runtime uninstalls");
+    L0Test::ExpectEqU32(tr, fx.impl->GetPackagesRequired("DependencyApp", packages),
+        ERROR_GENERAL, "An uninstalled dependency no longer satisfies the query");
+    L0Test::ExpectTrue(tr, nullptr == packages, "Uninstalled dependencies return no iterator");
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_GetPackagesRequiredErrors()
+{
+    L0Test::TestResult tr;
+    ImplFixture fx;
+    L0Test::ExpectEqU32(tr, fx.Initialize(), ERROR_NONE, "Initialize() succeeds");
+    using Installer = WPEFramework::Exchange::IPackageInstaller;
+    Installer::IPackageIterator* packages = nullptr;
+
+    L0Test::ExpectEqU32(tr, fx.impl->GetPackagesRequired("", packages),
+        ERROR_INVALID_PARAMETER, "Empty package ID is rejected");
+    L0Test::ExpectTrue(tr, nullptr == packages, "Empty package ID returns no iterator");
+    L0Test::ExpectEqU32(tr, fx.impl->GetPackagesRequired("UnknownPackage", packages),
+        ERROR_INVALID_PARAMETER, "An unknown package ID is rejected");
+    L0Test::ExpectTrue(tr, nullptr == packages, "Unknown package ID returns no iterator");
+
+    Installer::FailReason failReason = Installer::FailReason::NONE;
+    for (const auto& appId : { "DependencyFailApp", "InvalidDependencyApp" }) {
+        L0Test::ExpectEqU32(tr, fx.impl->Install(appId,  nullptr, "/tmp/dependency-error.pkg", failReason),
+            ERROR_NONE, "The test application installs");
+        L0Test::ExpectEqU32(tr, fx.impl->GetPackagesRequired(appId, packages),
+            ERROR_GENERAL, "Backend failures and invalid dependency identities are rejected");
+        L0Test::ExpectTrue(tr, nullptr == packages, "Failed dependency queries return no iterator");
+    }
+
+    std::string errorReason;
+    L0Test::ExpectEqU32(tr, fx.impl->Uninstall("YouTube", errorReason), ERROR_NONE, "The root package uninstalls");
+    L0Test::ExpectEqU32(tr, fx.impl->GetPackagesRequired("YouTube", packages),
+        ERROR_GENERAL, "A known but uninstalled root package has no installed version to query");
+    L0Test::ExpectTrue(tr, nullptr == packages, "Uninstalled root package returns no iterator");
+    return tr.failures;
+}
+
+uint32_t Test_PM_Impl_GetPackagesRequiredCacheUnavailable()
+{
+    L0Test::TestResult tr;
+    auto* impl = WPEFramework::Core::Service<WPEFramework::Plugin::PackageManagerImplementation>::Create<
+        WPEFramework::Plugin::PackageManagerImplementation>();
+    WPEFramework::Exchange::IPackageInstaller::IPackageIterator* packages = nullptr;
+    L0Test::ExpectEqU32(tr, impl->GetPackagesRequired("YouTube", packages),
+        WPEFramework::Core::ERROR_UNAVAILABLE, "Dependency queries fail before cache initialization");
+    L0Test::ExpectTrue(tr, nullptr == packages, "Unavailable cache returns no iterator");
+    impl->Release();
+    return tr.failures;
+}
+
 uint32_t Test_PM_Impl_SystemApplicationClassification()
 {
     L0Test::TestResult tr;
