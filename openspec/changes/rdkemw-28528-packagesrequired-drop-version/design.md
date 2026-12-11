@@ -1,19 +1,19 @@
 ## Context
 
-Related specs: `openspec/specs/PackageManager.spec.md`, `openspec/specs/AppManager.spec.md`, and the in-flight change `validate-widget-package-dependencies`, which introduced `PackagesRequired(packageId, version, packages)`.
+Related specs: `openspec/specs/PackageManager.spec.md`, `openspec/specs/AppManager.spec.md`, and the in-flight change `validate-widget-package-dependencies`, which introduced `GetPackagesRequired(packageId, version, packages)`.
 
-Other public PackageManager methods (`Config`, `PackageState`, `Lock`, `Unlock`, `GetLockedInfo`) take only `packageId` and look up the version with `GetInstalledVersion(packageId)`. `PackagesRequired` is aligned with them.
+Other public PackageManager methods (`Config`, `PackageState`, `Lock`, `Unlock`, `GetLockedInfo`) take only `packageId` and look up the version with `GetInstalledVersion(packageId)`. `GetPackagesRequired` is aligned with them.
 
 ## Data flow
 
 ```text
 LaunchApp(appId)
   -> ListPackages -> checkInstallDetails (installed? version for logs/telemetry)
-  -> IPackageInstaller::PackagesRequired(appId)
+  -> IPackageInstaller::GetPackagesRequired(appId)
        -> PackageManagerImplementation
             version = GetInstalledVersion(appId)        (under mtxState)
             root must be INSTALLED
-            -> IPackageImpl::PackagesRequired(appId, version, NameValues)   (backend unchanged)
+            -> IPackageImpl::GetPackagesRequired(appId, version, NameValues)   (backend renamed, keeps version)
             <- exact dependency ID/version pairs, each checked INSTALLED
   <- IPackageIterator (may be empty)
   -> validate entries -> enqueue launch
@@ -30,7 +30,7 @@ Before:
 After:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"org.rdk.AppPackageManager.packagesRequired","params":{"packageId":"CobaltApp"}}
+{"jsonrpc":"2.0","id":1,"method":"org.rdk.AppPackageManager.getPackagesRequired","params":{"packageId":"CobaltApp"}}
 ```
 
 Response is unchanged (existing `Package` iterator schema):
@@ -39,7 +39,7 @@ Response is unchanged (existing `Package` iterator schema):
 {"jsonrpc":"2.0","id":1,"result":[{"packageId":"CobaltRuntime","version":"2.0","state":"INSTALLED","digest":"","sizeKb":0,"packageType":"runtime"}]}
 ```
 
-COM-RPC: `Core::hresult PackagesRequired(const string& packageId, IPackageIterator*& requiredPackages /* @out @text packages */)`.
+COM-RPC: `Core::hresult GetPackagesRequired(const string& packageId, IPackageIterator*& requiredPackages /* @out @text packages */)`, declared after `GetConfigForPackage` so the existing `IPackageInstaller` method order (and COM-RPC method indices) is unchanged.
 
 ## Error contract
 

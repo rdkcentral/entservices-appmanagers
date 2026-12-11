@@ -162,7 +162,7 @@ protected:
         mLifecycleManagerStateMock = new NiceMock<LifecycleManagerStateMock>;
         mPackageManagerMock = new NiceMock<PackageManagerMock>;
         mPackageInstallerMock = new NiceMock<PackageInstallerMock>;
-        ON_CALL(*mPackageInstallerMock, PackagesRequired(::testing::_, ::testing::_))
+        ON_CALL(*mPackageInstallerMock, GetPackagesRequired(::testing::_, ::testing::_))
             .WillByDefault([](const string&, Exchange::IPackageInstaller::IPackageIterator*& packages) {
                 const std::list<Exchange::IPackageInstaller::Package> dependencies;
                 packages = Core::Service<RPC::IteratorType<Exchange::IPackageInstaller::IPackageIterator>>::Create<

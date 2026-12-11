@@ -188,7 +188,7 @@ namespace packagemanager
         }
         virtual Result Uninstall(const std::string &packageId) { return SUCCESS; }
 
-        virtual Result PackagesRequired(const std::string &packageId, const std::string &version, NameValues &packages) {
+        virtual Result GetPackagesRequired(const std::string &packageId, const std::string &version, NameValues &packages) {
             packages.clear();
             if (packageId.empty() || version.empty() || ("DependencyFailApp" == packageId)) {
                 return FAILED;

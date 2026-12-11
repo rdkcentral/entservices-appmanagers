@@ -32,7 +32,7 @@ The **PackageManager** plugin provides comprehensive package management capabili
 
 ### Required package query
 
-`IPackageInstaller::PackagesRequired(packageId, packages)` returns
+`IPackageInstaller::GetPackagesRequired(packageId, packages)` returns
 the resolved dependency packages for the installed version of a package.
 Like `Config` and `PackageState`, it takes no version: AppPackageManager looks
 up the installed version itself and queries the backend for that exact version.
@@ -312,7 +312,7 @@ Core::hresult Install(const string& packageId,
                       const string& fileLocator, FailReason& failReason);
 Core::hresult Uninstall(const string& packageId, string& errorReason);
 Core::hresult ListPackages(IPackageIterator*& packages);
-Core::hresult PackagesRequired(const string& packageId,
+Core::hresult GetPackagesRequired(const string& packageId,
                                IPackageIterator*& packages);
 Core::hresult Config(const string& packageId,
                      string& runtimeConfigPayload);

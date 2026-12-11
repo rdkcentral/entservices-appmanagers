@@ -1,10 +1,10 @@
 ## MODIFIED Requirements
 
 ### Requirement: Query required packages for an installed package
-`IPackageInstaller::PackagesRequired` SHALL take only a package ID and an output iterator. PackageManager SHALL resolve the installed version itself, the same way `Config` and `PackageState` do, and query the backend for that exact version. It SHALL return only exact `INSTALLED` dependencies, excluding the requested package, and a valid empty iterator when none are needed.
+`IPackageInstaller::GetPackagesRequired` SHALL take only a package ID and an output iterator. PackageManager SHALL resolve the installed version itself, the same way `Config` and `PackageState` do, and query the backend for that exact version. It SHALL return only exact `INSTALLED` dependencies, excluding the requested package, and a valid empty iterator when none are needed.
 
 #### Scenario: Query without a version
-- **WHEN** a client calls `PackagesRequired("DependencyApp", packages)` and version `1.0` of `DependencyApp` is installed
+- **WHEN** a client calls `GetPackagesRequired("DependencyApp", packages)` and version `1.0` of `DependencyApp` is installed
 - **THEN** PackageManager queries dependencies for `DependencyApp:1.0` and returns them with `ERROR_NONE`
 
 #### Scenario: No package dependencies
