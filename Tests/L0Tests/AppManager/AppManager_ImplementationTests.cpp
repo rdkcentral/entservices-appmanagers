@@ -2870,9 +2870,8 @@ uint32_t Test_AM_LaunchAppDependencyFailures()
         app.version = "1.0";
         app.state = Installer::InstallState::INSTALLED;
         installer.installedPackages.push_back(app);
-        installer.dependenciesHandler = [&tr, &testCase](const string& appId, const string& version, Installer::IPackageIterator*& packages) {
+        installer.dependenciesHandler = [&tr, &testCase](const string& appId, Installer::IPackageIterator*& packages) {
             L0Test::ExpectEqStr(tr, appId, "app.dependency.failure", "Dependencies are queried for the selected app");
-            L0Test::ExpectEqStr(tr, version, "1.0", "Dependencies are queried for the selected version");
             packages = nullptr;
             if (testCase.returnIterator) {
                 Installer::Package dependency {};
