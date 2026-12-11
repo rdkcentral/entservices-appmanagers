@@ -400,7 +400,7 @@ if(PLUGIN_RUNTIME_MANAGER)
     endif()
     if(ENABLE_DIALCONFIG_XCAST)
         target_compile_definitions(runtimemanager_l0test PRIVATE
-            ENABLE_DIALCONFIG_XCAST)
+            DIALCONFIG_XCAST)
         target_sources(runtimemanager_l0test PRIVATE
             ${CMAKE_SOURCE_DIR}/../../RuntimeManager/XCastDataProvider.cpp)
     endif()
