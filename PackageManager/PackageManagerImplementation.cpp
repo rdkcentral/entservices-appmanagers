@@ -784,18 +784,27 @@ namespace Plugin {
     }
 
     Core::hresult PackageManagerImplementation::PackagesRequired(
-        const string& packageId, const string& version, Exchange::IPackageInstaller::IPackageIterator*& packages)
+        const string& packageId, Exchange::IPackageInstaller::IPackageIterator*& packages)
     {
         packages = nullptr;
-        if (packageId.empty() || version.empty()) {
-            LOGERR("PackagesRequired called with an empty package ID or version");
+        if (packageId.empty()) {
+            LOGERR("PackagesRequired called with an empty package ID");
             return Core::ERROR_INVALID_PARAMETER;
         }
         CHECK_CACHE()
         std::lock_guard<std::recursive_mutex> lock(mtxState);
-        const auto appIt = mState.find({ packageId, version });
+        // Like Config/PackageState, the caller no longer passes a version: use the installed one.
+        const string version = GetInstalledVersion(packageId);
+        const auto appIt = version.empty() ? mState.end() : mState.find({ packageId, version });
         if (mState.end() == appIt) {
-            LOGERR("Package %s:%s was not found for dependency checking", packageId.c_str(), version.c_str());
+            const auto known = mState.lower_bound({ packageId, string() });
+            const bool knownPackage = ((mState.end() != known) && (known->first.first == packageId)) ||
+                (mLastInstallState.end() != mLastInstallState.find(packageId));
+            if (knownPackage) {
+                LOGERR("Package %s has no installed version for dependency checking", packageId.c_str());
+                return Core::ERROR_GENERAL;
+            }
+            LOGERR("Package %s was not found for dependency checking", packageId.c_str());
             return Core::ERROR_INVALID_PARAMETER;
         }
         if (InstallState::INSTALLED != appIt->second.installState) {
