@@ -823,7 +823,7 @@ TEST_F(LifecycleManagerTest, opaqueRuntimeConfigIsEnrichedAndDecodedEndToEnd)
                 EXPECT_EQ(30002u, decoded.groupId);
                 EXPECT_EQ(4096u, decoded.dataImageSize);
                 EXPECT_TRUE(decoded.resourceManagerClientEnabled);
-                EXPECT_EQ(appId, decoded.dialId);
+                EXPECT_EQ("package.dial", decoded.dialId);
                 EXPECT_EQ("launcher", decoded.command);
                 EXPECT_EQ("INTERACTIVE", decoded.appType);
                 EXPECT_EQ("/apps/test", decoded.appPath);
