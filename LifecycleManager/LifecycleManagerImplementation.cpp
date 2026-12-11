@@ -805,21 +805,27 @@ namespace WPEFramework
 	    bool success = false;
             bool activate = false;
             string errorReason("");
-        if (true == hasSuspendModeCapability(context->getApplicationLaunchParams().mRuntimeConfigPayload))
+        // Restart requests (KILL_AND_RUN / KILL_AND_ACTIVATE) keep the existing kill-then-respawn behaviour.
+        // Only plain closes of suspend-mode apps are turned into a PAUSED transition.
+        if ((false == shouldRespawn) &&
+            (true == hasSuspendModeCapability(context->getApplicationLaunchParams().mRuntimeConfigPayload)))
         {
                 LOGINFO("App %s has suspend-mode capability; requesting PAUSED state", appId.c_str());
                 status = SetTargetAppState(
                     appInstanceId,
                     Exchange::ILifecycleManager::LifecycleState::PAUSED,
                     context->getMostRecentIntent());
-                mAdminLock.Lock();
-                mPendingRespawns.erase(appInstanceId);
-                mAdminLock.Unlock();
-                if (Core::ERROR_NONE != status)
+                if (Core::ERROR_NONE == status)
                 {
-                    LOGERR("Failed to pause suspendable app appId=%s status=%d", appId.c_str(), status);
+                    mAdminLock.Lock();
+                    mPendingRespawns.erase(appInstanceId);
+                    mAdminLock.Unlock();
+                    return status;
                 }
-                return status;
+                // Pausing failed (for example, another state change is pending). Do not leave the
+                // app running after it asked to close: fall back to the normal kill path below.
+                LOGWARN("Failed to pause suspendable app appId=%s status=%d; closing it instead", appId.c_str(), status);
+                status = Core::ERROR_NONE;
         }
 	    status = KillApp(appInstanceId, errorReason, success); 
 	    if ((Core::ERROR_NONE != status) || (false == success))
