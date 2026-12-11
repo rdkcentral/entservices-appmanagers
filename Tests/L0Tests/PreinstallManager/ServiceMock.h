@@ -308,7 +308,7 @@ public:
         return WPEFramework::Core::ERROR_GENERAL;
     }
 
-    WPEFramework::Core::hresult PackagesRequired(const string&, IPackageIterator*& packages) override
+    WPEFramework::Core::hresult GetPackagesRequired(const string&, IPackageIterator*& packages) override
     {
         packages = nullptr;
         return WPEFramework::Core::ERROR_NOT_SUPPORTED;

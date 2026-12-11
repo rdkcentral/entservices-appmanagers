@@ -783,12 +783,12 @@ namespace Plugin {
         return result;
     }
 
-    Core::hresult PackageManagerImplementation::PackagesRequired(
+    Core::hresult PackageManagerImplementation::GetPackagesRequired(
         const string& packageId, Exchange::IPackageInstaller::IPackageIterator*& packages)
     {
         packages = nullptr;
         if (packageId.empty()) {
-            LOGERR("PackagesRequired called with an empty package ID");
+            LOGERR("GetPackagesRequired called with an empty package ID");
             return Core::ERROR_INVALID_PARAMETER;
         }
         CHECK_CACHE()
@@ -813,7 +813,7 @@ namespace Plugin {
         }
 
         packagemanager::NameValues requiredPackages;
-        const packagemanager::Result result = packageImpl->PackagesRequired(packageId, version, requiredPackages);
+        const packagemanager::Result result = packageImpl->GetPackagesRequired(packageId, version, requiredPackages);
         if (packagemanager::SUCCESS != result) {
             LOGERR("Dependency discovery failed for %s:%s: status=%u",
                 packageId.c_str(), version.c_str(), static_cast<unsigned>(result));
