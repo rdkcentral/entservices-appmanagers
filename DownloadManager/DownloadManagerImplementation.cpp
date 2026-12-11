@@ -18,8 +18,13 @@
 **/
 
 #include <chrono>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <cerrno>
 #include <cstring>
+#include <cstdio>
 #include <sys/stat.h>
 
 #include "DownloadManagerImplementation.h"
@@ -65,6 +70,98 @@ namespace Plugin {
             }
         }
         mDownloadManagerNotification.clear();
+    }
+
+    // Validate that a file path is within the download directory
+    // Prevents arbitrary file deletion via path traversal
+    bool DownloadManagerImplementation::isValidDownloadPath(const std::string& fileLocator) const
+    {
+        if (fileLocator.empty())
+        {
+            return false;
+        }
+
+        // Reject path traversal components
+        const bool hasTraversalComponent =
+            (fileLocator == "..") ||
+            (fileLocator.compare(0, 3, "../") == 0) ||
+            (fileLocator.find("/../") != std::string::npos) ||
+            (fileLocator.size() >= 3 && fileLocator.compare(fileLocator.size() - 3, 3, "/..") == 0);
+        if (hasTraversalComponent)
+        {
+            LOGWARN("Rejected path with traversal sequence: %s", fileLocator.c_str());
+            return false;
+        }
+
+        // Canonicalize the download directory once
+        char resolvedDownloadDir[PATH_MAX];
+        std::string canonicalDownloadDir;
+        if (!mDownloadPath.empty())
+        {
+            if (realpath(mDownloadPath.c_str(), resolvedDownloadDir) == nullptr)
+            {
+                LOGERR("Failed to canonicalize download directory: %s", mDownloadPath.c_str());
+                return false;
+            }
+            canonicalDownloadDir = resolvedDownloadDir;
+        }
+
+        // Canonicalize the target path to resolve symlinks
+        char resolvedPath[PATH_MAX];
+        if (realpath(fileLocator.c_str(), resolvedPath) == nullptr)
+        {
+            // Path doesn't exist - this is acceptable for deletion of non-existent files
+            // but we should still validate the format against the download directory
+            // Check if the path would be within the download directory if it existed
+            if (!canonicalDownloadDir.empty())
+            {
+                // Ensure the path starts with the canonical download directory
+                if (fileLocator.compare(0, canonicalDownloadDir.length(), canonicalDownloadDir) != 0)
+                {
+                    LOGERR("Rejected path outside download directory: %s (expected prefix: %s)",
+                           fileLocator.c_str(), canonicalDownloadDir.c_str());
+                    return false;
+                }
+                // Ensure path-component boundary (not just string prefix)
+                // e.g., reject /opt/downloads-evil/file when download dir is /opt/downloads
+                if (canonicalDownloadDir.length() > 1 &&
+                    fileLocator.length() > canonicalDownloadDir.length() &&
+                    fileLocator[canonicalDownloadDir.length()] != '/')
+                {
+                    LOGERR("Rejected path not within download directory: %s", fileLocator.c_str());
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // Check if the resolved path is within the download directory
+        std::string resolved(resolvedPath);
+        if (!canonicalDownloadDir.empty())
+        {
+            // Ensure the resolved path starts with the canonical download directory
+            if (resolved.compare(0, canonicalDownloadDir.length(), canonicalDownloadDir) != 0)
+            {
+                LOGERR("Rejected path outside download directory: %s (expected prefix: %s)",
+                       resolved.c_str(), canonicalDownloadDir.c_str());
+                return false;
+            }
+            // Ensure path-component boundary
+            if (resolved.length() > canonicalDownloadDir.length() &&
+                resolved[canonicalDownloadDir.length()] != '/')
+            {
+                LOGERR("Rejected path not within download directory: %s", resolved.c_str());
+                return false;
+            }
+            // Reject deleting the download directory itself
+            if (resolved == canonicalDownloadDir)
+            {
+                LOGERR("Rejected attempt to delete download directory itself: %s", resolved.c_str());
+                return false;
+            }
+        }
+
+        return true;
     }
 
     Core::hresult DownloadManagerImplementation::Register(Exchange::IDownloadManager::INotification* notification)
@@ -387,16 +484,79 @@ namespace Plugin {
             }
         }
 
-        if (remove(fileLocator.c_str()) == 0)
+        if (fileLocator.find("..") != std::string::npos)
+        {
+            LOGWARN("DM: Delete failed - traversal sequence in path: %s", fileLocator.c_str());
+            return Core::ERROR_BAD_REQUEST;
+        }
+
+        int dirFd = open(mDownloadPath.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dirFd < 0)
+        {
+            LOGERR("DM: Delete failed - cannot open download directory '%s' errno=%d", mDownloadPath.c_str(), errno);
+            return result;
+        }
+
+        if (!isValidDownloadPath(fileLocator))
+        {
+            LOGERR("DM: Delete failed - invalid file path: %s", fileLocator.c_str());
+            close(dirFd);
+            return Core::ERROR_BAD_REQUEST;
+        }
+
+        char canonicalDownloadDir[PATH_MAX];
+        char fdPath[64];
+        int rc = snprintf(fdPath, sizeof(fdPath), "/proc/self/fd/%d", dirFd);
+        if ((rc < 0) || (rc >= static_cast<int>(sizeof(fdPath))) ||
+            (realpath(fdPath, canonicalDownloadDir) == nullptr))
+        {
+            LOGERR("DM: Delete failed - cannot resolve opened download directory errno=%d", errno);
+            close(dirFd);
+            return result;
+        }
+
+        char resolvedPath[PATH_MAX];
+        std::string pathForValidation = fileLocator;
+        if (realpath(fileLocator.c_str(), resolvedPath) != nullptr)
+        {
+            pathForValidation = resolvedPath;
+        }
+
+        const std::string canonicalDir(canonicalDownloadDir);
+        const std::string canonicalPrefix = ("/" == canonicalDir) ? canonicalDir : (canonicalDir + "/");
+        if (pathForValidation.compare(0, canonicalPrefix.length(), canonicalPrefix) != 0)
+        {
+            LOGERR("DM: Delete failed - path outside download directory: %s", fileLocator.c_str());
+            close(dirFd);
+            return Core::ERROR_BAD_REQUEST;
+        }
+
+        // Preserve delete semantics: remove the requested entry (e.g., symlink), not its resolved target.
+        if (fileLocator.compare(0, canonicalPrefix.length(), canonicalPrefix) != 0)
+        {
+            LOGERR("DM: Delete failed - path outside download directory: %s", fileLocator.c_str());
+            close(dirFd);
+            return Core::ERROR_BAD_REQUEST;
+        }
+
+        const std::string fileName = fileLocator.substr(canonicalPrefix.length());
+        if (fileName.empty() || fileName.find('/') != std::string::npos)
+        {
+            LOGERR("DM: Delete failed - not a direct child of download directory: %s", fileLocator.c_str());
+            close(dirFd);
+            return Core::ERROR_BAD_REQUEST;
+        }
+
+        if (unlinkat(dirFd, fileName.c_str(), 0) == 0)
         {
             LOGINFO("DM: fileLocator %s Deleted", fileLocator.c_str());
             result = Core::ERROR_NONE;
         }
         else
         {
-            LOGERR("DM: fileLocator '%s' delete failed", fileLocator.c_str());
+            LOGERR("DM: fileLocator '%s' delete failed errno=%d", fileLocator.c_str(), errno);
         }
-
+        close(dirFd);
         return result;
     }
 

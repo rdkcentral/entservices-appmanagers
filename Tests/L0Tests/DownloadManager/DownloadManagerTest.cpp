@@ -78,6 +78,10 @@ extern uint32_t Test_Impl_DeleteEmptyFileLocatorReturnsError();
 extern uint32_t Test_Impl_DeleteNonCurrentFileReturnsNone();
 extern uint32_t Test_Impl_DeleteNonExistentFileReturnsError();
 extern uint32_t Test_Impl_ProgressNoActiveDownloadReturnsError();
+extern uint32_t Test_Impl_DeleteTraversalPathReturnsBadRequest();
+extern uint32_t Test_Impl_DeleteSiblingPrefixPathReturnsBadRequest();
+extern uint32_t Test_Impl_DeleteSymlinkEscapeReturnsBadRequest();
+extern uint32_t Test_Impl_DeleteRootDownloadDirNonExistentReturnsError();
 extern uint32_t Test_Impl_ProgressEmptyIdReturnsError();
 extern uint32_t Test_Impl_RateLimitEmptyIdReturnsError();
 extern uint32_t Test_Impl_RateLimitNoActiveDownloadReturnsError();
@@ -206,6 +210,10 @@ int main()
     RUN_TEST(Test_Impl_DeleteNonCurrentFileReturnsNone);
     RUN_TEST(Test_Impl_DeleteNonExistentFileReturnsError);
     RUN_TEST(Test_Impl_ProgressNoActiveDownloadReturnsError);
+    RUN_TEST(Test_Impl_DeleteTraversalPathReturnsBadRequest);
+    RUN_TEST(Test_Impl_DeleteSiblingPrefixPathReturnsBadRequest);
+    RUN_TEST(Test_Impl_DeleteSymlinkEscapeReturnsBadRequest);
+    RUN_TEST(Test_Impl_DeleteRootDownloadDirNonExistentReturnsError);
     RUN_TEST(Test_Impl_RateLimitEmptyIdReturnsError);
     RUN_TEST(Test_Impl_RateLimitNoActiveDownloadReturnsError);
 
