@@ -19,7 +19,7 @@
 
 // Spec: entservices-appmanagers
 #include "DobbySpecGenerator.h"
-#ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST
+#ifdef DIALCONFIG_XCAST
 #include "XCastDataProvider.h"
 #endif
 #include "ApplicationConfiguration.h"
@@ -501,7 +501,7 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
                                               const std::vector<std::pair<std::string, std::string>>& capabilities,
                                               PluginHost::IShell* service) const
 {
-#if !defined(RUNTIMEMANAGER_ENABLE_DIALCONFIG) || !defined(RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST)
+#if !defined(ENABLE_DIALCONFIG) || !defined(DIALCONFIG_XCAST)
     (void)service;
 #endif
     Json::Value env(Json::arrayValue);
@@ -565,7 +565,7 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
            env.append("WESTEROS_SINK_USE_ESSRMGR=1");
        }
    }	     
-#ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG
+#ifdef ENABLE_DIALCONFIG
    const bool dialEnabled = !runtimeConfig.dialId.empty() &&
                            (runtimeConfig.dial || hasCapability(capabilities, "dial-app"));
    if (dialEnabled)
@@ -580,7 +580,7 @@ Json::Value DobbySpecGenerator::createEnvVars(const ApplicationConfiguration& co
        if (!dialId.empty())
            env.append(std::string("APPLICATION_DIAL_NAME=") + dialId);
        std::string additionalDataUrl = runtimeConfig.additionalDataUrl;
-#ifdef RUNTIMEMANAGER_ENABLE_DIALCONFIG_XCAST
+#ifdef DIALCONFIG_XCAST
        XCastAdditionalData xcastData;
        if (!dialId.empty() && XCastDataProvider::GetAdditionalDataURL(
                service, dialId, xcastData))
