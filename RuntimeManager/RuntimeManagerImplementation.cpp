@@ -567,7 +567,15 @@ namespace WPEFramework
                 }
                 return ralfBuilder.generateRalfDobbySpec(config, runtimeConfigObject, dobbySpec, gpuConfig);
 #else
-                return ralfBuilder.generateRalfDobbySpec(config, runtimeConfigObject, dobbySpec);
+            {
+                std::string additinalUrl = "";
+                if(runtimeConfigObject.dial)
+                {
+                    LOGINFO("Fetching additional URL for dialId=%s", runtimeConfigObject.dialId.c_str());
+                    additinalUrl = ServiceUtility::getAdditionalURL(*this, runtimeConfigObject.dialId);
+                }
+                return ralfBuilder.generateRalfDobbySpec(config, runtimeConfigObject, dobbySpec, additinalUrl);
+            }
 #endif
             }
             LOGINFO("ralfPkgPath is empty, using legacy Dobby spec generation");
@@ -1058,6 +1066,8 @@ namespace WPEFramework
                 LOGWARN("Hibernate rejected: hibernation is disabled by rdkappmanagers.json");
                 return Core::ERROR_UNAVAILABLE;
             }
+            LOGWARN("Hibernating : %s", appInstanceId.c_str());
+
             const std::string& destination = mAIConfiguration->getHibernateFlashStoragePath();
             const std::string& compression = mAIConfiguration->getHibernateCompression();
             if (destination.empty())

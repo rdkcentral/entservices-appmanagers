@@ -39,6 +39,7 @@ namespace ralf
 {
     bool RalfOCIConfigGenerator::generateRalfOCIConfig(const WPEFramework::Plugin::ApplicationConfiguration &config,
                                                        const WPEFramework::Plugin::RuntimeConfiguration &runtimeConfigObject,
+                                                       const std::string &additionalUrl,
                                                        const Json::Value &graphicsConfigNode)
     {
         Json::Value ociConfigRootNode;
@@ -114,6 +115,9 @@ namespace ralf
         addLogNameToOCIConfig(ociConfigRootNode, config.mAppStorageInfo.path, config.mAppId);
         // Add Timezone info
         addTimezoneInfo(ociConfigRootNode);
+        //Finally add the additional URL to the OCI config environment
+        LOGINFO("Adding additional data URL to OCI config: %s", additionalUrl.c_str());
+        addToEnvironment(ociConfigRootNode, "ADDITIONAL_DATA_URL", additionalUrl);
         // Finally save the modified OCI config to file
         return saveOCIConfigToFile(ociConfigRootNode, config.mUserId, config.mGroupId);
     }

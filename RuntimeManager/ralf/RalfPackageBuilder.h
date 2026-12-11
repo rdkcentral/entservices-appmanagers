@@ -59,11 +59,15 @@ namespace ralf
          * @param config The application configuration.
          * @param runtimeConfigObject The runtime configuration.
          * @param dobbySpec Output parameter that will hold the path to the RALF rootfs
+         * @param additionalUrl Additional URL for fetching resources, if any.
+         * @param graphicsConfigNode Graphics configuration node.
+         * 
          * @return true if the dobby specification was generated successfully, false otherwise.
          */
         bool generateRalfDobbySpec(const WPEFramework::Plugin::ApplicationConfiguration &config,
                        const WPEFramework::Plugin::RuntimeConfiguration &runtimeConfigObject,
                        std::string &dobbySpec,
+                       const std::string &additionalUrl = "",
                        const Json::Value &graphicsConfigNode = Json::Value(Json::objectValue));
 
         bool unmountOverlayfsIfExists(const std::string &appInstanceId);

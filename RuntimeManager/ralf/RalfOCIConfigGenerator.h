@@ -38,6 +38,7 @@ namespace ralf
          */
         bool generateRalfOCIConfig(const WPEFramework::Plugin::ApplicationConfiguration &config,
                        const WPEFramework::Plugin::RuntimeConfiguration &runtimeConfigObject,
+                       const std::string &additionalUrl,
                        const Json::Value &graphicsConfigNode = Json::Value());
 
     private:
