@@ -1740,7 +1740,7 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
             checkInstallDetails(appId, installed, packageData.version, packageList);
             if (installed && !packageData.version.empty()) {
                 Exchange::IPackageInstaller::IPackageIterator* dependencies = nullptr;
-                dependencyStatus = mPackageManagerInstallerObject->PackagesRequired(appId, packageData.version, dependencies);
+                dependencyStatus = mPackageManagerInstallerObject->PackagesRequired(appId, dependencies);
                 if (Core::ERROR_NONE != dependencyStatus) {
                     LOGERR("Failed to query dependencies for app %s:%s: status=%d",
                         appId.c_str(), packageData.version.c_str(), dependencyStatus);

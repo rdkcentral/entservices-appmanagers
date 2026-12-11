@@ -39,8 +39,8 @@ The **AppManager** plugin serves as the primary entry point for application mana
 ### Launch dependency preflight
 
 `LaunchApp` first selects an `INSTALLED` application version from `ListPackages`,
-then calls `IPackageInstaller::PackagesRequired` for that exact version before
-queuing launch work. A failed query, null iterator, invalid dependency identity,
+then calls `IPackageInstaller::PackagesRequired(appId, packages)` before
+queuing launch work (no version is passed; AppPackageManager uses the installed version). A failed query, null iterator, invalid dependency identity,
 or dependency state other than `INSTALLED` causes a synchronous failure.
 A valid empty iterator permits applications without package dependencies.
 
