@@ -531,15 +531,25 @@ namespace Plugin {
             return Core::ERROR_BAD_REQUEST;
         }
 
-        // Preserve delete semantics: remove the requested entry (e.g., symlink), not its resolved target.
-        if (fileLocator.compare(0, canonicalPrefix.length(), canonicalPrefix) != 0)
-        {
+        std::string configuredPrefix = mDownloadPath;
+        if ((configuredPrefix != "/") && !configuredPrefix.empty() && configuredPrefix.back() != '/') {
+             configuredPrefix += "/";
+        }
+
+        const std::string* matchedPrefix = nullptr;
+        if (fileLocator.compare(0, configuredPrefix.length(), configuredPrefix) == 0) {
+            matchedPrefix = &configuredPrefix;
+        }
+        else if (fileLocator.compare(0, canonicalPrefix.length(), canonicalPrefix) == 0) {
+          matchedPrefix = &canonicalPrefix;
+        }
+        else{
             LOGERR("DM: Delete failed - path outside download directory: %s", fileLocator.c_str());
             close(dirFd);
             return Core::ERROR_BAD_REQUEST;
         }
 
-        const std::string fileName = fileLocator.substr(canonicalPrefix.length());
+        const std::string fileName = fileLocator.substr(matchedPrefix->length());
         if (fileName.empty() || fileName.find('/') != std::string::npos)
         {
             LOGERR("DM: Delete failed - not a direct child of download directory: %s", fileLocator.c_str());
