@@ -49,8 +49,6 @@
 namespace WPEFramework {
 namespace Plugin {
 
-extern thread_local bool gAppManagerNotificationCallback;
-
     class AppManagerImplementation : public Exchange::IAppManager, public Exchange::IConfiguration {
 
     public:
@@ -294,12 +292,9 @@ extern thread_local bool gAppManagerNotificationCallback;
                         }
                     }
                     if (deliver) {
-                        const bool previousCallbackContext = gAppManagerNotificationCallback;
-                        gAppManagerNotificationCallback = true;
                         try {
                             mRegistration->notification->OnAppLifecycleStateChanged(mAppId, mAppInstanceId, mNewState, mOldState, mErrorReason);
                         } catch (...) {
-                            gAppManagerNotificationCallback = previousCallbackContext;
                             {
                                 std::lock_guard<std::mutex> lock(mRegistration->lock);
                                 --mRegistration->inFlight;
@@ -308,7 +303,6 @@ extern thread_local bool gAppManagerNotificationCallback;
                             mAppManager->completeLifecycleNotificationJob(mBatch);
                             throw;
                         }
-                        gAppManagerNotificationCallback = previousCallbackContext;
                         {
                             std::lock_guard<std::mutex> lock(mRegistration->lock);
                             --mRegistration->inFlight;

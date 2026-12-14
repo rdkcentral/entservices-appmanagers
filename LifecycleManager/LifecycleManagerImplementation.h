@@ -34,7 +34,6 @@
 
 namespace WPEFramework
 {
-    extern thread_local bool gLifecycleManagerNotificationCallback;
     namespace Plugin
     {
         class LifecycleManagerImplementation : public Exchange::ILifecycleManager
@@ -204,15 +203,12 @@ namespace WPEFramework
                             }
                             if (deliver)
                             {
-                                const bool previousCallbackContext = gLifecycleManagerNotificationCallback;
-                                gLifecycleManagerNotificationCallback = true;
                                 try
                                 {
                                     mRegistration->notification->OnAppStateChanged(mAppId, mNewLifecycleState, mErrorReason);
                                 }
                                 catch (...)
                                 {
-                                    gLifecycleManagerNotificationCallback = previousCallbackContext;
                                     {
                                         std::lock_guard<std::mutex> lock(mRegistration->lock);
                                         --mRegistration->inFlight;
@@ -221,7 +217,6 @@ namespace WPEFramework
                                     mLifecycleManagerImplementation->completeNotificationJob(mBatch);
                                     throw;
                                 }
-                                gLifecycleManagerNotificationCallback = previousCallbackContext;
                                 {
                                     std::lock_guard<std::mutex> lock(mRegistration->lock);
                                     --mRegistration->inFlight;
@@ -316,15 +311,12 @@ namespace WPEFramework
                             }
                             if (deliver)
                             {
-                                const bool previousCallbackContext = gLifecycleManagerNotificationCallback;
-                                gLifecycleManagerNotificationCallback = true;
                                 try
                                 {
                                     mRegistration->notification->OnAppLifecycleStateChanged(mAppId, mAppInstanceId, mOldLifecycleState, mNewLifecycleState, mNavigationIntent);
                                 }
                                 catch (...)
                                 {
-                                    gLifecycleManagerNotificationCallback = previousCallbackContext;
                                     {
                                         std::lock_guard<std::mutex> lock(mRegistration->lock);
                                         --mRegistration->inFlight;
@@ -333,7 +325,6 @@ namespace WPEFramework
                                     mLifecycleManagerImplementation->completeNotificationJob(mBatch);
                                     throw;
                                 }
-                                gLifecycleManagerNotificationCallback = previousCallbackContext;
                                 {
                                     std::lock_guard<std::mutex> lock(mRegistration->lock);
                                     --mRegistration->inFlight;
