@@ -143,10 +143,10 @@ namespace WPEFramework
                             const std::shared_ptr<AppStateNotificationRegistration>& registration,
                             const std::shared_ptr<NotificationBatch>& batch)
                             : mLifecycleManagerImplementation(lifecycleManager)
+                            , mRegistration(registration)
                             , mAppId(appId)
                             , mNewLifecycleState(newLifecycleState)
                             , mErrorReason(errorReason)
-                            , mRegistration(registration)
                             , mBatch(batch)
                         {
                             if (nullptr != mLifecycleManagerImplementation)
@@ -247,12 +247,12 @@ namespace WPEFramework
                             const std::shared_ptr<LifecycleStateNotificationRegistration>& registration,
                             const std::shared_ptr<NotificationBatch>& batch)
                             : mLifecycleManagerImplementation(lifecycleManager)
+                            , mRegistration(registration)
                             , mAppId(appId)
                             , mAppInstanceId(appInstanceId)
                             , mOldLifecycleState(oldLifecycleState)
                             , mNewLifecycleState(newLifecycleState)
                             , mNavigationIntent(navigationIntent)
-                            , mRegistration(registration)
                             , mBatch(batch)
                         {
                             if (mLifecycleManagerImplementation != nullptr)
