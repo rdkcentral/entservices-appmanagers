@@ -37,6 +37,9 @@
 #include "UserIdManager.h"
 #include "RuntimeManagerTelemetryReporting.h"
 #include "TelemetryMarkers.h"
+#if defined(DIALCONFIG_XCAST) && defined (RALF_PACKAGE_SUPPORT_ENABLED)
+#include "ServiceUtility.h"
+#endif
 
 #ifdef RDK_APPMANAGERS_DEBUG
 class WebInspector;
@@ -287,6 +290,9 @@ namespace WPEFramework
 
                 friend class WindowManagerConnector;
                 friend class Job;
+#if defined(DIALCONFIG_XCAST) && defined (RALF_PACKAGE_SUPPORT_ENABLED)
+                friend class ServiceUtility;
+#endif
 
             public/*members*/:
                 static RuntimeManagerImplementation* _instance;
