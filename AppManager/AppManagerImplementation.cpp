@@ -74,6 +74,8 @@ RDKAM_DEFINE_TELEMETRY_CLIENT(WPEFramework::Plugin::AppManagerTelemetryReporting
 namespace WPEFramework {
 namespace Plugin {
 
+thread_local bool gAppManagerNotificationCallback = false;
+
 SERVICE_REGISTRATION(AppManagerImplementation, 1, 0);
 AppManagerImplementation* AppManagerImplementation::_instance = nullptr;
 
@@ -495,6 +497,11 @@ Core::hresult AppManagerImplementation::Unregister(Exchange::IAppManager::INotif
         }
         mAppManagerNotification.erase(itr);
         mAdminLock.Unlock();
+        std::unique_lock<std::mutex> lock(registration->lock);
+        if (!gAppManagerNotificationCallback)
+        {
+            registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
+        }
         LOGINFO("Unregister notification");
         status = Core::ERROR_NONE;
         return status;
