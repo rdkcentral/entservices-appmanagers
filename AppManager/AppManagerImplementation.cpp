@@ -496,7 +496,11 @@ Core::hresult AppManagerImplementation::Unregister(Exchange::IAppManager::INotif
         mAppManagerNotification.erase(itr);
         mAdminLock.Unlock();
         std::unique_lock<std::mutex> lock(registration->lock);
-        registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
+        const auto callbackThread = std::this_thread::get_id();
+        if (registration->callbackThreads.find(callbackThread) == registration->callbackThreads.end())
+        {
+            registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
+        }
         LOGINFO("Unregister notification");
         status = Core::ERROR_NONE;
         return status;
@@ -706,7 +710,6 @@ void AppManagerImplementation::Dispatch(EventNames event, const JsonObject param
                     // queue. This also keeps internally generated launch and
                     // preload failures behind earlier LifecycleManager events.
                     // Notifications within one transition remain independent.
-                {
                     const auto batch = std::make_shared<LifecycleNotificationBatch>();
                     batch->appId = appId;
                     mAdminLock.Lock();

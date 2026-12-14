@@ -42,6 +42,7 @@
 #include <deque>
 #include <memory>
 #include <condition_variable>
+#include <set>
 #include "AppManagerTypes.h"
 #include "AppInfoManager.h"
 #include "RuntimeConfigPayload.h"
@@ -149,6 +150,7 @@ namespace Plugin {
             Exchange::IAppManager::INotification* notification;
             std::mutex lock;
             std::condition_variable condition;
+            std::set<std::thread::id> callbackThreads;
             bool cancelled { false };
             uint32_t inFlight { 0 };
         };
@@ -288,6 +290,7 @@ namespace Plugin {
                         std::lock_guard<std::mutex> lock(mRegistration->lock);
                         if (!mRegistration->cancelled) {
                             ++mRegistration->inFlight;
+                            mRegistration->callbackThreads.insert(std::this_thread::get_id());
                             deliver = true;
                         }
                     }
@@ -298,6 +301,7 @@ namespace Plugin {
                             {
                                 std::lock_guard<std::mutex> lock(mRegistration->lock);
                                 --mRegistration->inFlight;
+                                mRegistration->callbackThreads.erase(std::this_thread::get_id());
                             }
                             mRegistration->condition.notify_all();
                             mAppManager->completeLifecycleNotificationJob(mBatch);
@@ -306,6 +310,7 @@ namespace Plugin {
                         {
                             std::lock_guard<std::mutex> lock(mRegistration->lock);
                             --mRegistration->inFlight;
+                            mRegistration->callbackThreads.erase(std::this_thread::get_id());
                         }
                         mRegistration->condition.notify_all();
                     }

@@ -31,6 +31,7 @@
 #include <map>
 #include <mutex>
 #include <condition_variable>
+#include <set>
 
 namespace WPEFramework
 {
@@ -126,6 +127,7 @@ namespace WPEFramework
                     T* notification;
                     std::mutex lock;
                     std::condition_variable condition;
+                    std::set<std::thread::id> callbackThreads;
                     bool cancelled { false };
                     uint32_t inFlight { 0 };
                 };
@@ -198,6 +200,7 @@ namespace WPEFramework
                                 if (!mRegistration->cancelled)
                                 {
                                     ++mRegistration->inFlight;
+                                    mRegistration->callbackThreads.insert(std::this_thread::get_id());
                                     deliver = true;
                                 }
                             }
@@ -212,6 +215,7 @@ namespace WPEFramework
                                     {
                                         std::lock_guard<std::mutex> lock(mRegistration->lock);
                                         --mRegistration->inFlight;
+                                        mRegistration->callbackThreads.erase(std::this_thread::get_id());
                                     }
                                     mRegistration->condition.notify_all();
                                     mLifecycleManagerImplementation->completeNotificationJob(mBatch);
@@ -220,6 +224,7 @@ namespace WPEFramework
                                 {
                                     std::lock_guard<std::mutex> lock(mRegistration->lock);
                                     --mRegistration->inFlight;
+                                    mRegistration->callbackThreads.erase(std::this_thread::get_id());
                                 }
                                 mRegistration->condition.notify_all();
                             }
@@ -306,6 +311,7 @@ namespace WPEFramework
                                 if (!mRegistration->cancelled)
                                 {
                                     ++mRegistration->inFlight;
+                                    mRegistration->callbackThreads.insert(std::this_thread::get_id());
                                     deliver = true;
                                 }
                             }
@@ -320,6 +326,7 @@ namespace WPEFramework
                                     {
                                         std::lock_guard<std::mutex> lock(mRegistration->lock);
                                         --mRegistration->inFlight;
+                                        mRegistration->callbackThreads.erase(std::this_thread::get_id());
                                     }
                                     mRegistration->condition.notify_all();
                                     mLifecycleManagerImplementation->completeNotificationJob(mBatch);
@@ -328,6 +335,7 @@ namespace WPEFramework
                                 {
                                     std::lock_guard<std::mutex> lock(mRegistration->lock);
                                     --mRegistration->inFlight;
+                                    mRegistration->callbackThreads.erase(std::this_thread::get_id());
                                 }
                                 mRegistration->condition.notify_all();
                             }

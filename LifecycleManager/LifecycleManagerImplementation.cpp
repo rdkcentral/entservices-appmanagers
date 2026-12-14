@@ -111,7 +111,11 @@ namespace WPEFramework
                 mLifecycleManagerNotification.erase(itr);
                 mAdminLock.Unlock();
                 std::unique_lock<std::mutex> lock(registration->lock);
-                registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
+                const auto callbackThread = std::this_thread::get_id();
+                if (registration->callbackThreads.find(callbackThread) == registration->callbackThreads.end())
+                {
+                    registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
+                }
                 LOGINFO("Unregister notification");
                 status = Core::ERROR_NONE;
                 return status;
@@ -729,7 +733,11 @@ namespace WPEFramework
                 mLifecycleManagerStateNotification.erase(itr);
                 mAdminLock.Unlock();
                 std::unique_lock<std::mutex> lock(registration->lock);
-                registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
+                const auto callbackThread = std::this_thread::get_id();
+                if (registration->callbackThreads.find(callbackThread) == registration->callbackThreads.end())
+                {
+                    registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
+                }
                 LOGINFO("Unregister notification");
                 status = Core::ERROR_NONE;
                 return status;
