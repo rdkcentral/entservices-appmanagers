@@ -1261,6 +1261,15 @@ End:
 
             if(nullptr != appManagerImplInstance)
             {
+                // Reserve unload cleanup before taking the connector lock.
+                // AppManager package locking takes the inverse dependency
+                // (AppManager lock -> connector lock), so acquiring the
+                // reservation while mAdminLock is held can deadlock.
+                if (Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED == newAppState)
+                {
+                    appManagerImplInstance->reserveUnloadCleanup(appId, appInstanceId);
+                }
+
                 Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
                 bool notifyPauseCV = false;
                 bool reportUnexpectedCrash = false;

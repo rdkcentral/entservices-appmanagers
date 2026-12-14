@@ -610,11 +610,6 @@ void AppManagerImplementation::completeLifecycleNotificationJob(const std::share
 
 void AppManagerImplementation::enqueueAppUnloadedJob(const string& appId, const string& appInstanceId)
 {
-    if (!reserveUnloadCleanup(appId, appInstanceId))
-    {
-        return;
-    }
-
     const auto batch = std::make_shared<LifecycleNotificationBatch>();
     batch->appId = appId;
     batch->pendingJobs = 1;
@@ -904,12 +899,6 @@ void AppManagerImplementation::handleOnAppLifecycleStateChanged(const string& ap
                                                  bool fromLifecycleManager)
 {
     JsonObject eventDetails;
-
-    if ((newState == Exchange::IAppManager::APP_STATE_UNLOADED) &&
-        !reserveUnloadCleanup(appId, appInstanceId))
-    {
-        return;
-    }
 
 #ifdef APP_MANAGER_RESOURCE_MONITOR
     if (mStateTransitionManager)
