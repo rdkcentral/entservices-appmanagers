@@ -202,7 +202,7 @@ namespace RdkWindowManager
         virtual bool getVirtualDisplayEnabled(const std::string& client, bool& enabled) = 0;
         virtual bool getLastKeyPress(uint32_t& keyCode, uint32_t& modifiers, uint64_t& timestampInSeconds) = 0;
         virtual bool ignoreKeyInputs(bool ignore) = 0;
-        virtual bool screenShot(uint8_t*& data, uint32_t& size) = 0;
+        virtual bool screenShot(uint8_t*& data, uint64_t& size) = 0;
         virtual bool enableInputEvents(const std::string& client, bool enable) = 0;
         virtual bool showCursor() = 0;
         virtual bool hideCursor() = 0;
@@ -580,7 +580,7 @@ namespace RdkWindowManager
             return impl() ? impl()->ignoreKeyInputs(ignore) : false;
         }
 
-        static bool screenShot(uint8_t*& data, uint32_t& size)
+        static bool screenShot(uint8_t*& data, uint64_t& size)
         {
             return impl() ? impl()->screenShot(data, size) : false;
         }

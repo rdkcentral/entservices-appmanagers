@@ -120,6 +120,10 @@ endif (RDK_SERVICES_L2_TEST)
 target_link_libraries(${PLUGIN_IMPLEMENTATION} PRIVATE
     CompileSettingsDebug::CompileSettingsDebug ${NAMESPACE}Plugins::${NAMESPACE}Plugins AppManagersHelpers ${PLUGIN_APP_STORAGE_MANAGER_EXTRA_LIBRARIES})
 
+if(RALF_PACKAGE_SUPPORT)
+    target_link_libraries(${PLUGIN_IMPLEMENTATION} PRIVATE jsoncpp)
+endif()
+
 install(TARGETS ${PLUGIN_IMPLEMENTATION}
     DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/${STORAGE_DIRECTORY}/plugins)
 

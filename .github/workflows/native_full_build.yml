@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main, 'sprint/**', 'release/**', topic/RDK*, develop ]
 
+env:
+  INTERFACES_REF: "2d88856b513caf9a1bfdbe222e6f023b8f504d9d"
+
 jobs:
   build-entservices-on-pr:
     name: Build entservices-appmanagers component in github rdkcentral

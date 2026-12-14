@@ -6,6 +6,14 @@
 
 The **entservices-appmanagers** repository provides a comprehensive suite of WPEFramework plugins for managing application lifecycle, package installation, runtime containers, and system resources on RDK-based set-top boxes and streaming devices.
 
+For suspended-app replacement, rollback defers replacement-lock releases until
+the old instance's `UNLOADED` cleanup successfully releases its lock. This avoids
+the versionless `Unlock(packageId)` selecting the still-running instance's lock;
+the replacement package remains locked until that cleanup.
+If cleanup fails, the instance, pending relaunch, and release progress are retained
+for a subsequent unload notification. Retries do not repeat successful releases
+or the unloaded notification, and new package locks are rejected until cleanup succeeds.
+
 ---
 
 ## System Architecture
@@ -72,20 +80,22 @@ flowchart LR
 
 ---
 
-## Module Documentation
+## Generated Subsystem Documentation
+
+The manager-local documentation is organized by selected subsystem. Each file is self-contained and covers architecture, source organization, interfaces, configuration, workflows, diagrams, tests, and a beginner-to-expert learning path.
 
 | Module | Description | Documentation |
 |--------|-------------|---------------|
-| **AppManager** | Primary API for application management. Orchestrates app lifecycle operations. | [View →](./AppManager/AppManager.md) |
-| **LifecycleManager** | State machine for application lifecycle transitions. | [View →](./LifecycleManager/LifecycleManager.md) |
-| **RuntimeManager** | Container runtime using Dobby OCI. Handles execution and hibernation. | [View →](./RuntimeManager/RuntimeManager.md) |
-| **PackageManager** | Package download, installation, locking, and uninstallation. | [View →](./PackageManager/PackageManager.md) |
-| **DownloadManager** | HTTP downloads with priority queuing and rate limiting. | [View →](./DownloadManager/DownloadManager.md) |
-| **AppStorageManager** | Application-specific storage allocation and management. | [View →](./AppStorageManager/AppStorageManager.md) |
-| **PreinstallManager** | Pre-installed application scanning and installation. | [View →](./PreinstallManager/PreinstallManager.md) |
-| **RDKWindowManager** | Display creation, focus control, and key intercepts. | [View →](./RDKWindowManager/RDKWindowManager.md) |
-| **TelemetryMetrics** | Performance metrics and analytics collection. | [View →](./TelemetryMetrics/TelemetryMetrics.md) |
-| **WebBridge** | WebSocket bridge for JSON-RPC communication. | [View →](./WebBridge/WebBridge.md) |
+| **AppManager** | Application orchestration, metadata, lifecycle requests, and notifications. | [View →](AppManager/AppManager.md) |
+| **AppStorageManager** | Per-application persistent storage and quota operations. | [View →](AppStorageManager/AppStorageManager.md) |
+| **LifecycleManager** | Application state transitions and lifecycle notifications. | [View →](LifecycleManager/LifecycleManager.md) |
+| **DownloadManager** | Asynchronous prioritized HTTP downloads and retries. | [View →](DownloadManager/DownloadManager.md) |
+| **PreinstallManager** | Preinstalled package discovery and installation. | [View →](PreinstallManager/PreinstallManager.md) |
+| **PackageManager** | Package download, installation, locking, metadata, and cache state. | [View →](PackageManager/PackageManager.md) |
+| **RDKWindowManager** | Display, compositor, input, focus, and render control. | [View →](RDKWindowManager/RDKWindowManager.md) |
+| **RuntimeManager** | OCI container execution and runtime state management. | [View →](RuntimeManager/RuntimeManager.md) |
+| **TelemetryMetrics** | Thread-safe metric recording, filtering, and publication. | [View →](TelemetryMetrics/TelemetryMetrics.md) |
+| **VictimSelector** | Memory-pressure victim selection and eviction escalation. | [View →](VictimSelector/VictimSelector.md) |
 
 ---
 

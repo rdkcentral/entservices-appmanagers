@@ -252,7 +252,6 @@ public:
     using IPackageIterator  = WPEFramework::Exchange::IPackageInstaller::IPackageIterator;
     using IKeyValueIterator = WPEFramework::Exchange::IPackageInstaller::IKeyValueIterator;
     using INotification     = WPEFramework::Exchange::IPackageInstaller::INotification;
-    using RuntimeConfig     = WPEFramework::Exchange::RuntimeConfig;
     using InstallState      = WPEFramework::Exchange::IPackageInstaller::InstallState;
 
     FakePackageInstaller()
@@ -290,7 +289,7 @@ public:
     WPEFramework::Core::hresult GetConfigForPackage(const string& fileLocator,
                                                      string& id,
                                                      string& version,
-                                                     RuntimeConfig& config) override
+                                                     string& config) override
     {
         getConfigCallCount++;
         if (getConfigHandler) {
@@ -310,14 +309,13 @@ public:
     }
 
     WPEFramework::Core::hresult Install(const string& packageId,
-                                         const string& version,
                                          IKeyValueIterator* const& additionalMetadata,
                                          const string& fileLocator,
                                          FailReason& failReason) override
     {
         installCallCount++;
         if (installHandler) {
-            return installHandler(packageId, version, additionalMetadata, fileLocator, failReason);
+            return installHandler(packageId, additionalMetadata, fileLocator, failReason);
         }
         return WPEFramework::Core::ERROR_NONE;
     }
@@ -329,14 +327,12 @@ public:
     }
 
     WPEFramework::Core::hresult Config(const string& /*packageId*/,
-                                        const string& /*version*/,
-                                        RuntimeConfig& /*configMetadata*/) override
+                                        string&  /*configMetadata*/) override
     {
         return WPEFramework::Core::ERROR_NONE;
     }
 
     WPEFramework::Core::hresult PackageState(const string& /*packageId*/,
-                                              const string& /*version*/,
                                               InstallState& /*state*/) override
     {
         return WPEFramework::Core::ERROR_NONE;
@@ -359,13 +355,13 @@ public:
     std::atomic<uint32_t>         installCallCount    { 0 };
 
     // ── Configurable handlers ─────────────────────────────────────────────────
-    std::function<WPEFramework::Core::hresult(const string&, string&, string&, RuntimeConfig&)>
+    std::function<WPEFramework::Core::hresult(const string&, string&, string&, string&)>
         getConfigHandler;
 
     std::function<WPEFramework::Core::hresult(IPackageIterator*&)>
         listPackagesHandler;
 
-    std::function<WPEFramework::Core::hresult(const string&, const string&,
+    std::function<WPEFramework::Core::hresult(const string&,
                                                IKeyValueIterator* const&,
                                                const string&, FailReason&)>
         installHandler;
