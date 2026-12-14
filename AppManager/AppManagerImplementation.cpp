@@ -610,25 +610,9 @@ void AppManagerImplementation::completeLifecycleNotificationJob(const std::share
 
 void AppManagerImplementation::enqueueAppUnloadedJob(const string& appId, const string& appInstanceId)
 {
-    const string storedAppInstanceId = AppInfoManager::getInstance().getAppInstanceId(appId);
-    if (storedAppInstanceId != appInstanceId)
+    if (!reserveUnloadCleanup(appId, appInstanceId))
     {
-        LOGWARN("Skipping stale unload reservation for appId=%s unloadedInstanceId=%s storedInstanceId=%s",
-            appId.c_str(), appInstanceId.c_str(), storedAppInstanceId.c_str());
         return;
-    }
-
-    // Reserve cleanup before the unload job is published.  Lifecycle
-    // notifications for the unload transition are delivered before this job
-    // runs, and a callback may synchronously request a new launch.  Keeping
-    // the reservation here prevents that launch from reacquiring the package
-    // lock while the old instance is still being torn down.
-    {
-        std::lock_guard<std::mutex> cleanupLock(mUnloadCleanupLock);
-        auto& cleanup = mUnloadCleanupStates[appId];
-        cleanup.appInstanceId = appInstanceId;
-        cleanup.instanceLockReleased = false;
-        cleanup.unloadedNotified = false;
     }
 
     const auto batch = std::make_shared<LifecycleNotificationBatch>();
@@ -638,18 +622,54 @@ void AppManagerImplementation::enqueueAppUnloadedJob(const string& appId, const 
     enqueueLifecycleNotificationBatch(batch);
 }
 
+bool AppManagerImplementation::reserveUnloadCleanup(const string& appId, const string& appInstanceId)
+{
+    // Keep this lock order aligned with processAppUnloaded().  The instance
+    // must be revalidated while both locks are held; otherwise a duplicate
+    // unload can recreate a stale reservation after the original cleanup has
+    // already removed the app entry.
+    mAdminLock.Lock();
+    std::lock_guard<std::mutex> cleanupLock(mUnloadCleanupLock);
+    const string currentAppInstanceId = AppInfoManager::getInstance().getAppInstanceId(appId);
+    if (currentAppInstanceId != appInstanceId)
+    {
+        LOGWARN("Skipping stale unload reservation for appId=%s unloadedInstanceId=%s storedInstanceId=%s",
+            appId.c_str(), appInstanceId.c_str(), currentAppInstanceId.c_str());
+        mAdminLock.Unlock();
+        return false;
+    }
+
+    auto cleanupIt = mUnloadCleanupStates.find(appId);
+    if ((cleanupIt == mUnloadCleanupStates.end()) || (cleanupIt->second.appInstanceId != appInstanceId))
+    {
+        auto& cleanup = mUnloadCleanupStates[appId];
+        cleanup.appInstanceId = appInstanceId;
+        cleanup.instanceLockReleased = false;
+        cleanup.unloadedNotified = false;
+    }
+    mAdminLock.Unlock();
+    return true;
+}
+
 void AppManagerImplementation::processAppUnloaded(const string& appId, const string& appInstanceId)
 {
+    mAdminLock.Lock();
+    std::unique_lock<std::mutex> cleanupLock(mUnloadCleanupLock);
     const string storedAppInstanceId = AppInfoManager::getInstance().getAppInstanceId(appId);
     if (storedAppInstanceId != appInstanceId)
     {
+        auto cleanupIt = mUnloadCleanupStates.find(appId);
+        if ((cleanupIt != mUnloadCleanupStates.end()) && (cleanupIt->second.appInstanceId == appInstanceId))
+        {
+            mUnloadCleanupStates.erase(cleanupIt);
+        }
         LOGWARN("Skipping stale unload cleanup for appId=%s unloadedInstanceId=%s storedInstanceId=%s",
             appId.c_str(), appInstanceId.c_str(), storedAppInstanceId.c_str());
+        cleanupLock.unlock();
+        mAdminLock.Unlock();
         return;
     }
 
-    mAdminLock.Lock();
-    std::unique_lock<std::mutex> cleanupLock(mUnloadCleanupLock);
     auto& cleanup = mUnloadCleanupStates[appId];
     if (!cleanup.appInstanceId.empty() && cleanup.appInstanceId != appInstanceId)
     {
@@ -884,6 +904,12 @@ void AppManagerImplementation::handleOnAppLifecycleStateChanged(const string& ap
                                                  bool fromLifecycleManager)
 {
     JsonObject eventDetails;
+
+    if ((newState == Exchange::IAppManager::APP_STATE_UNLOADED) &&
+        !reserveUnloadCleanup(appId, appInstanceId))
+    {
+        return;
+    }
 
 #ifdef APP_MANAGER_RESOURCE_MONITOR
     if (mStateTransitionManager)

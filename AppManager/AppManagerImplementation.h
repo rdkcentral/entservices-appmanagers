@@ -498,6 +498,7 @@ extern thread_local bool gAppManagerNotificationCallback;
         void  AppManagerWorkerThread(void);
         void dispatchEvent(EventNames, const JsonObject &params);
         void drainEvents();
+        bool reserveUnloadCleanup(const string& appId, const string& appInstanceId);
         void Dispatch(EventNames event, const JsonObject params);
         void enqueueLifecycleNotificationBatch(const std::shared_ptr<LifecycleNotificationBatch>& batch);
         void completeLifecycleNotificationJob(const std::shared_ptr<LifecycleNotificationBatch>& batch);
