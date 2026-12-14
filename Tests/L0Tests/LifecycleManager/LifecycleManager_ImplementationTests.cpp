@@ -1421,7 +1421,8 @@ void AddLoadedAppWithCapabilities(RespawnTrackingLifecycleManagerImpl& impl,
                                   const std::string& capabilities)
 {
     auto ctx = std::make_shared<WPEFramework::Plugin::ApplicationContext>(appId);
-    ctx->setAppInstanceId(appInstanceId);
+    std::string instanceId = appInstanceId; // setAppInstanceId needs a non-const string
+    ctx->setAppInstanceId(instanceId);
     ctx->setMostRecentIntent("intent://" + appId);
     // JSON-encode the capability string so backslashes in escaped-comma cases survive parsing.
     std::string capabilitiesJson = "\"";
