@@ -101,6 +101,13 @@ namespace WPEFramework
                         LifecycleManagerImplementation *mLifecycleManagerImplementation;
                 };
 
+                struct NotificationBatch
+                {
+                    string appId;
+                    std::deque<Core::ProxyType<Core::IDispatch>> jobs;
+                    uint32_t pendingJobs { 0 };
+                };
+
                 class EXTERNAL AppStateListenerJob : public Core::IDispatch
                 {
                     protected:
@@ -108,12 +115,14 @@ namespace WPEFramework
                             Exchange::ILifecycleManager::INotification* notification,
                             const string& appId,
                             const Exchange::ILifecycleManager::LifecycleState newLifecycleState,
-                            const string& errorReason)
+                            const string& errorReason,
+                            const std::shared_ptr<NotificationBatch>& batch)
                             : mLifecycleManagerImplementation(lifecycleManager)
                             , mNotification(notification)
                             , mAppId(appId)
                             , mNewLifecycleState(newLifecycleState)
                             , mErrorReason(errorReason)
+                            , mBatch(batch)
                         {
                             if (nullptr != mLifecycleManagerImplementation)
                             {
@@ -145,12 +154,13 @@ namespace WPEFramework
                             Exchange::ILifecycleManager::INotification* notification,
                             const string& appId,
                             const Exchange::ILifecycleManager::LifecycleState newLifecycleState,
-                            const string& errorReason)
+                            const string& errorReason,
+                            const std::shared_ptr<NotificationBatch>& batch)
                         {
 #ifndef USE_THUNDER_R4
-                            return (Core::proxy_cast<Core::IDispatch>(Core::ProxyType<AppStateListenerJob>::Create(lifecycleManager, notification, appId, newLifecycleState, errorReason)));
+                            return (Core::proxy_cast<Core::IDispatch>(Core::ProxyType<AppStateListenerJob>::Create(lifecycleManager, notification, appId, newLifecycleState, errorReason, batch)));
 #else
-                            return (Core::ProxyType<Core::IDispatch>(Core::ProxyType<AppStateListenerJob>::Create(lifecycleManager, notification, appId, newLifecycleState, errorReason)));
+                            return (Core::ProxyType<Core::IDispatch>(Core::ProxyType<AppStateListenerJob>::Create(lifecycleManager, notification, appId, newLifecycleState, errorReason, batch)));
 #endif
                         }
 
@@ -158,6 +168,10 @@ namespace WPEFramework
                         {
                             if ((mNotification == nullptr) || (mLifecycleManagerImplementation == nullptr))
                             {
+                                if (mLifecycleManagerImplementation != nullptr)
+                                {
+                                    mLifecycleManagerImplementation->completeNotificationJob(mBatch);
+                                }
                                 return;
                             }
 
@@ -168,11 +182,13 @@ namespace WPEFramework
                                     mNotification);
                                 if (it == mLifecycleManagerImplementation->mLifecycleManagerNotification.end())
                                 {
+                                    mLifecycleManagerImplementation->completeNotificationJob(mBatch);
                                     return;
                                 }
                             }
 
                             mNotification->OnAppStateChanged(mAppId, mNewLifecycleState, mErrorReason);
+                            mLifecycleManagerImplementation->completeNotificationJob(mBatch);
                         }
 
                     private:
@@ -181,6 +197,7 @@ namespace WPEFramework
                         const string mAppId;
                         const Exchange::ILifecycleManager::LifecycleState mNewLifecycleState;
                         const string mErrorReason;
+                        std::shared_ptr<NotificationBatch> mBatch;
                 };
 
                 class EXTERNAL LifecycleStateListenerJob : public Core::IDispatch
@@ -192,7 +209,8 @@ namespace WPEFramework
                             const string& appInstanceId,
                             const Exchange::ILifecycleManager::LifecycleState oldLifecycleState,
                             const Exchange::ILifecycleManager::LifecycleState newLifecycleState,
-                            const string& navigationIntent)
+                            const string& navigationIntent,
+                            const std::shared_ptr<NotificationBatch>& batch)
                             : mLifecycleManagerImplementation(lifecycleManager)
                             , mNotification(notification)
                             , mAppId(appId)
@@ -200,6 +218,7 @@ namespace WPEFramework
                             , mOldLifecycleState(oldLifecycleState)
                             , mNewLifecycleState(newLifecycleState)
                             , mNavigationIntent(navigationIntent)
+                            , mBatch(batch)
                         {
                             if (mLifecycleManagerImplementation != nullptr)
                             {
@@ -233,12 +252,13 @@ namespace WPEFramework
                             const string& appInstanceId,
                             const Exchange::ILifecycleManager::LifecycleState oldLifecycleState,
                             const Exchange::ILifecycleManager::LifecycleState newLifecycleState,
-                            const string& navigationIntent)
+                            const string& navigationIntent,
+                            const std::shared_ptr<NotificationBatch>& batch)
                         {
 #ifndef USE_THUNDER_R4
-                            return (Core::proxy_cast<Core::IDispatch>(Core::ProxyType<LifecycleStateListenerJob>::Create(lifecycleManager, notification, appId, appInstanceId, oldLifecycleState, newLifecycleState, navigationIntent)));
+                            return (Core::proxy_cast<Core::IDispatch>(Core::ProxyType<LifecycleStateListenerJob>::Create(lifecycleManager, notification, appId, appInstanceId, oldLifecycleState, newLifecycleState, navigationIntent, batch)));
 #else
-                            return (Core::ProxyType<Core::IDispatch>(Core::ProxyType<LifecycleStateListenerJob>::Create(lifecycleManager, notification, appId, appInstanceId, oldLifecycleState, newLifecycleState, navigationIntent)));
+                            return (Core::ProxyType<Core::IDispatch>(Core::ProxyType<LifecycleStateListenerJob>::Create(lifecycleManager, notification, appId, appInstanceId, oldLifecycleState, newLifecycleState, navigationIntent, batch)));
 #endif
                         }
 
@@ -246,6 +266,10 @@ namespace WPEFramework
                         {
                             if ((mNotification == nullptr) || (mLifecycleManagerImplementation == nullptr))
                             {
+                                if (mLifecycleManagerImplementation != nullptr)
+                                {
+                                    mLifecycleManagerImplementation->completeNotificationJob(mBatch);
+                                }
                                 return;
                             }
 
@@ -256,11 +280,13 @@ namespace WPEFramework
                                     mNotification);
                                 if (it == mLifecycleManagerImplementation->mLifecycleManagerStateNotification.end())
                                 {
+                                    mLifecycleManagerImplementation->completeNotificationJob(mBatch);
                                     return;
                                 }
                             }
 
                             mNotification->OnAppLifecycleStateChanged(mAppId, mAppInstanceId, mOldLifecycleState, mNewLifecycleState, mNavigationIntent);
+                            mLifecycleManagerImplementation->completeNotificationJob(mBatch);
                         }
 
                     private:
@@ -271,6 +297,7 @@ namespace WPEFramework
                         const Exchange::ILifecycleManager::LifecycleState mOldLifecycleState;
                         const Exchange::ILifecycleManager::LifecycleState mNewLifecycleState;
                         const string mNavigationIntent;
+                        std::shared_ptr<NotificationBatch> mBatch;
                 };
 
                 LifecycleManagerImplementation ();
@@ -318,6 +345,8 @@ namespace WPEFramework
 	        std::mutex mEventQueueLock;
                 std::deque<std::pair<EventNames, JsonValue>> mEventQueue;
                 bool mEventDispatchScheduled { false };
+	        std::mutex mNotificationQueueLock;
+	        std::map<string, std::deque<std::shared_ptr<NotificationBatch>>> mNotificationBatches;
 	        std::list<Exchange::ILifecycleManager::INotification*> mLifecycleManagerNotification;
 	        std::list<Exchange::ILifecycleManagerState::INotification*> mLifecycleManagerStateNotification;
                 std::list<std::shared_ptr<ApplicationContext>> mLoadedApplications;
@@ -328,6 +357,8 @@ namespace WPEFramework
                 void terminate();
                 void dispatchEvent(EventNames, const JsonValue &params);
                 void drainEvents();
+                void enqueueNotificationBatch(const std::shared_ptr<NotificationBatch>& batch);
+                void completeNotificationJob(const std::shared_ptr<NotificationBatch>& batch);
                 void Dispatch(EventNames event, const JsonValue params);
                 void submitStateChangeNotifications(const JsonObject& data, bool includeAppStateNotifications = true, bool includeLifecycleStateNotifications = true);
                 void handleRuntimeManagerEvent(const JsonObject &data);

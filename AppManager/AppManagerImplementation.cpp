@@ -538,6 +538,61 @@ void AppManagerImplementation::drainEvents()
     }
 }
 
+void AppManagerImplementation::enqueueLifecycleNotificationBatch(const std::shared_ptr<LifecycleNotificationBatch>& batch)
+{
+    std::deque<Core::ProxyType<Core::IDispatch>> jobs;
+    {
+        std::lock_guard<std::mutex> lock(mLifecycleNotificationQueueLock);
+        auto& batches = mLifecycleNotificationBatches[batch->appId];
+        const bool wasEmpty = batches.empty();
+        batches.push_back(batch);
+        if (wasEmpty)
+        {
+            jobs = batches.front()->jobs;
+        }
+    }
+
+    for (const auto& job : jobs)
+    {
+        Core::IWorkerPool::Instance().Submit(job);
+    }
+}
+
+void AppManagerImplementation::completeLifecycleNotificationJob(const std::shared_ptr<LifecycleNotificationBatch>& batch)
+{
+    std::deque<Core::ProxyType<Core::IDispatch>> nextJobs;
+    {
+        std::lock_guard<std::mutex> lock(mLifecycleNotificationQueueLock);
+        auto batchesIt = mLifecycleNotificationBatches.find(batch->appId);
+        if ((batchesIt == mLifecycleNotificationBatches.end()) || batchesIt->second.empty() || (batchesIt->second.front() != batch))
+        {
+            return;
+        }
+
+        auto& batches = batchesIt->second;
+        if (0 < --batch->pendingJobs)
+        {
+            return;
+        }
+
+        batches.pop_front();
+        batch->jobs.clear();
+        if (batches.empty())
+        {
+            mLifecycleNotificationBatches.erase(batchesIt);
+        }
+        else
+        {
+            nextJobs = batches.front()->jobs;
+        }
+    }
+
+    for (const auto& job : nextJobs)
+    {
+        Core::IWorkerPool::Instance().Submit(job);
+    }
+}
+
 void AppManagerImplementation::Dispatch(EventNames event, const JsonObject params)
 {
     string appId = "";
@@ -573,10 +628,35 @@ void AppManagerImplementation::Dispatch(EventNames event, const JsonObject param
                 newState = static_cast<AppLifecycleState>(params["newState"].Number());
                 oldState = static_cast<AppLifecycleState>(params["oldState"].Number());
                 errorReason = static_cast<AppErrorReason>(params["errorReason"].Number());
-                mAdminLock.Lock();
-                for (auto& notification : mAppManagerNotification)
+                if (params.HasLabel("fromLifecycleManager") && params["fromLifecycleManager"].Boolean())
                 {
-                    notification->OnAppLifecycleStateChanged(appId, appInstanceId, newState, oldState, errorReason);
+                    const auto batch = std::make_shared<LifecycleNotificationBatch>();
+                    batch->appId = appId;
+                    mAdminLock.Lock();
+                    for (auto* notification : mAppManagerNotification)
+                    {
+                        if (notification != nullptr)
+                        {
+                            batch->jobs.push_back(LifecycleNotificationJob::Create(this, notification,
+                                appId, appInstanceId, newState, oldState, errorReason, batch));
+                        }
+                    }
+                    mAdminLock.Unlock();
+
+                    batch->pendingJobs = batch->jobs.size();
+                    if (batch->pendingJobs > 0)
+                    {
+                        enqueueLifecycleNotificationBatch(batch);
+                    }
+                }
+                else
+                {
+                    mAdminLock.Lock();
+                    for (auto& notification : mAppManagerNotification)
+                    {
+                        notification->OnAppLifecycleStateChanged(appId, appInstanceId, newState, oldState, errorReason);
+                    }
+                    mAdminLock.Unlock();
                 }
                 if ((Exchange::IAppManager::AppLifecycleState::APP_STATE_LOADING == oldState) && (Exchange::IAppManager::AppLifecycleState::APP_STATE_LOADING == newState))
                 {
@@ -592,7 +672,6 @@ void AppManagerImplementation::Dispatch(EventNames event, const JsonObject param
                     }
                     LOGERR("Kill app status in loading state [%d]....", static_cast<int>(status));
                 }
-                mAdminLock.Unlock();
             }
             break;
         }
@@ -750,7 +829,8 @@ void AppManagerImplementation::Dispatch(EventNames event, const JsonObject param
  * @return      : void
  */
 void AppManagerImplementation::handleOnAppLifecycleStateChanged(const string& appId, const string& appInstanceId, const Exchange::IAppManager::AppLifecycleState newState,
-                                                 const Exchange::IAppManager::AppLifecycleState oldState, const Exchange::IAppManager::AppErrorReason errorReason)
+                                                 const Exchange::IAppManager::AppLifecycleState oldState, const Exchange::IAppManager::AppErrorReason errorReason,
+                                                 bool fromLifecycleManager)
 {
     JsonObject eventDetails;
 
@@ -766,6 +846,7 @@ void AppManagerImplementation::handleOnAppLifecycleStateChanged(const string& ap
     eventDetails["newState"] = static_cast<int>(newState);
     eventDetails["oldState"] = static_cast<int>(oldState);
     eventDetails["errorReason"] = static_cast<int>(errorReason);
+    eventDetails["fromLifecycleManager"] = fromLifecycleManager;
 
     LOGINFO("Notify App Lifecycle state change for appId %s: appInstanceId %s oldState=%d, newState=%d",
         appId.c_str(), (appInstanceId.empty()?" ":appInstanceId.c_str()), static_cast<int>(oldState), static_cast<int>(newState));

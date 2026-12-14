@@ -152,6 +152,61 @@ namespace WPEFramework
                 Dispatch(next.first, next.second);
             }
         }
+
+        void LifecycleManagerImplementation::enqueueNotificationBatch(const std::shared_ptr<NotificationBatch>& batch)
+        {
+            std::deque<Core::ProxyType<Core::IDispatch>> jobs;
+            {
+                std::lock_guard<std::mutex> lock(mNotificationQueueLock);
+                auto& batches = mNotificationBatches[batch->appId];
+                const bool wasEmpty = batches.empty();
+                batches.push_back(batch);
+                if (wasEmpty)
+                {
+                    jobs = batches.front()->jobs;
+                }
+            }
+
+            for (const auto& job : jobs)
+            {
+                Core::IWorkerPool::Instance().Submit(job);
+            }
+        }
+
+        void LifecycleManagerImplementation::completeNotificationJob(const std::shared_ptr<NotificationBatch>& batch)
+        {
+            std::deque<Core::ProxyType<Core::IDispatch>> nextJobs;
+            {
+                std::lock_guard<std::mutex> lock(mNotificationQueueLock);
+                auto batchesIt = mNotificationBatches.find(batch->appId);
+                if ((batchesIt == mNotificationBatches.end()) || batchesIt->second.empty() || (batchesIt->second.front() != batch))
+                {
+                    return;
+                }
+
+                if (0 < --batch->pendingJobs)
+                {
+                    return;
+                }
+
+                auto& batches = batchesIt->second;
+                batches.pop_front();
+                batch->jobs.clear();
+                if (batches.empty())
+                {
+                    mNotificationBatches.erase(batchesIt);
+                }
+                else
+                {
+                    nextJobs = batches.front()->jobs;
+                }
+            }
+
+            for (const auto& job : nextJobs)
+            {
+                Core::IWorkerPool::Instance().Submit(job);
+            }
+        }
         
         void LifecycleManagerImplementation::submitStateChangeNotifications(const JsonObject& data,
             bool includeAppStateNotifications,
@@ -163,9 +218,8 @@ namespace WPEFramework
             const uint32_t oldLifecycleState = data["oldLifecycleState"].Number();
             const uint32_t newLifecycleState = data["newLifecycleState"].Number();
             const string navigationIntent = data["navigationIntent"].String();
-
-            std::list<Core::ProxyType<Core::IDispatch>> appStateJobs;
-            std::list<Core::ProxyType<Core::IDispatch>> lifecycleStateJobs;
+            const auto notificationBatch = std::make_shared<NotificationBatch>();
+            notificationBatch->appId = appId;
 
             {
                 Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
@@ -176,11 +230,12 @@ namespace WPEFramework
                     {
                         if (nullptr != listener)
                         {
-                            appStateJobs.push_back(AppStateListenerJob::Create(this,
+                            notificationBatch->jobs.push_back(AppStateListenerJob::Create(this,
                                 listener,
                                 appId,
                                 static_cast<Exchange::ILifecycleManager::LifecycleState>(newLifecycleState),
-                                errorReason));
+                                errorReason,
+                                notificationBatch));
                         }
                     }
                 }
@@ -191,32 +246,23 @@ namespace WPEFramework
                     {
                         if (nullptr != listener)
                         {
-                            lifecycleStateJobs.push_back(LifecycleStateListenerJob::Create(this,
+                            notificationBatch->jobs.push_back(LifecycleStateListenerJob::Create(this,
                                 listener,
                                 appId,
                                 appInstanceId,
                                 static_cast<Exchange::ILifecycleManager::LifecycleState>(oldLifecycleState),
                                 static_cast<Exchange::ILifecycleManager::LifecycleState>(newLifecycleState),
-                                navigationIntent));
+                                navigationIntent,
+                                notificationBatch));
                         }
                     }
                 }
             }
 
-            for (auto& job : appStateJobs)
+            notificationBatch->pendingJobs = notificationBatch->jobs.size();
+            if (0 < notificationBatch->pendingJobs)
             {
-                if (job.IsValid())
-                {
-                    Core::IWorkerPool::Instance().Submit(job);
-                }
-            }
-
-            for (auto& job : lifecycleStateJobs)
-            {
-                if (job.IsValid())
-                {
-                    Core::IWorkerPool::Instance().Submit(job);
-                }
+                enqueueNotificationBatch(notificationBatch);
             }
         }
 
