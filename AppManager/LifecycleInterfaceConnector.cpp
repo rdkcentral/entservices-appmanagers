@@ -1270,13 +1270,14 @@ End:
                     appManagerImplInstance->reserveUnloadCleanup(appId, appInstanceId);
                 }
 
-                Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
                 bool notifyPauseCV = false;
                 bool reportUnexpectedCrash = false;
                 bool reportLaunchFailure = false;
                 std::string crashedAppVersion;
                 auto crashedAppState = oldState;
-                AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
+                {
+                    Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
+                    AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
                     if (a.getAppInstanceId() == appInstanceId)
                     {
                         if (("unexpectedTermination" == navigationIntent) &&
@@ -1325,18 +1326,19 @@ End:
                                 notifyPauseCV = true;
                         }
                     }
-                });
-                if (notifyPauseCV)
-                {
-                    std::lock_guard<std::mutex> lk(mStateMutex);
-                    mStateChangedCV.notify_all();
-                }
-                shouldNotify = ((Exchange::IAppManager::AppLifecycleState::APP_STATE_LOADING == newAppState) ||
+                    });
+                    if (notifyPauseCV)
+                    {
+                        std::lock_guard<std::mutex> lk(mStateMutex);
+                        mStateChangedCV.notify_all();
+                    }
+                    shouldNotify = ((Exchange::IAppManager::AppLifecycleState::APP_STATE_LOADING == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_ACTIVE == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_PAUSED == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_SUSPENDED == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_HIBERNATED == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED == newAppState));
+                }
 
                 LOGINFO("shouldNotify %d for Appstate %u", shouldNotify, newAppState);
 
@@ -1362,7 +1364,10 @@ End:
                                 AppManagerTelemetryReporting::getInstance().reportAppCrashedTelemetry(appId, crashedAppVersion, crashedAppState);
                             }
                         }
-                        mAppCurrentActionList.erase(appId);
+                        {
+                            Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
+                            mAppCurrentActionList.erase(appId);
+                        }
                     }
                     else
                     {
