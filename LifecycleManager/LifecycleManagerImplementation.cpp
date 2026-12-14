@@ -77,11 +77,12 @@ namespace WPEFramework
             mAdminLock.Lock();
         
             /* Make sure we can't register the same notification callback multiple times */
-            if (std::find(mLifecycleManagerNotification.begin(), mLifecycleManagerNotification.end(), notification) == mLifecycleManagerNotification.end())
+            const auto registered = std::find_if(mLifecycleManagerNotification.begin(), mLifecycleManagerNotification.end(),
+                [notification](const auto& registration) { return registration->notification == notification; });
+            if (registered == mLifecycleManagerNotification.end())
             {
                 LOGINFO("Register notification");
-                mLifecycleManagerNotification.push_back(notification);
-                notification->AddRef();
+                mLifecycleManagerNotification.push_back(std::make_shared<AppStateNotificationRegistration>(notification));
             }
         
             mAdminLock.Unlock();
@@ -98,13 +99,22 @@ namespace WPEFramework
             mAdminLock.Lock();
         
             /* Make sure we can't unregister the same notification callback multiple times */
-            auto itr = std::find(mLifecycleManagerNotification.begin(), mLifecycleManagerNotification.end(), notification);
+            auto itr = std::find_if(mLifecycleManagerNotification.begin(), mLifecycleManagerNotification.end(),
+                [notification](const auto& registration) { return registration->notification == notification; });
             if (itr != mLifecycleManagerNotification.end())
             {
-                (*itr)->Release();
-                LOGINFO("Unregister notification");
+                const auto registration = *itr;
+                {
+                    std::lock_guard<std::mutex> lock(registration->lock);
+                    registration->cancelled = true;
+                }
                 mLifecycleManagerNotification.erase(itr);
+                mAdminLock.Unlock();
+                std::unique_lock<std::mutex> lock(registration->lock);
+                registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
+                LOGINFO("Unregister notification");
                 status = Core::ERROR_NONE;
+                return status;
             }
             else
             {
@@ -226,15 +236,15 @@ namespace WPEFramework
 
                 if (includeAppStateNotifications)
                 {
-                    for (auto* listener : mLifecycleManagerNotification)
+                    for (const auto& registration : mLifecycleManagerNotification)
                     {
-                        if (nullptr != listener)
+                        if (registration != nullptr)
                         {
                             notificationBatch->jobs.push_back(AppStateListenerJob::Create(this,
-                                listener,
                                 appId,
                                 static_cast<Exchange::ILifecycleManager::LifecycleState>(newLifecycleState),
                                 errorReason,
+                                registration,
                                 notificationBatch));
                         }
                     }
@@ -242,17 +252,17 @@ namespace WPEFramework
 
                 if (includeLifecycleStateNotifications)
                 {
-                    for (auto* listener : mLifecycleManagerStateNotification)
+                    for (const auto& registration : mLifecycleManagerStateNotification)
                     {
-                        if (nullptr != listener)
+                        if (registration != nullptr)
                         {
                             notificationBatch->jobs.push_back(LifecycleStateListenerJob::Create(this,
-                                listener,
                                 appId,
                                 appInstanceId,
                                 static_cast<Exchange::ILifecycleManager::LifecycleState>(oldLifecycleState),
                                 static_cast<Exchange::ILifecycleManager::LifecycleState>(newLifecycleState),
                                 navigationIntent,
+                                registration,
                                 notificationBatch));
                         }
                     }
@@ -685,11 +695,12 @@ namespace WPEFramework
             mAdminLock.Lock();
         
             /* Make sure we can't register the same notification callback multiple times */
-            if (std::find(mLifecycleManagerStateNotification.begin(), mLifecycleManagerStateNotification.end(), notification) == mLifecycleManagerStateNotification.end())
+            const auto registered = std::find_if(mLifecycleManagerStateNotification.begin(), mLifecycleManagerStateNotification.end(),
+                [notification](const auto& registration) { return registration->notification == notification; });
+            if (registered == mLifecycleManagerStateNotification.end())
             {
                 LOGINFO("Register notification");
-                mLifecycleManagerStateNotification.push_back(notification);
-                notification->AddRef();
+                mLifecycleManagerStateNotification.push_back(std::make_shared<LifecycleStateNotificationRegistration>(notification));
             }
         
             mAdminLock.Unlock();
@@ -706,13 +717,22 @@ namespace WPEFramework
             mAdminLock.Lock();
         
             /* Make sure we can't unregister the same notification callback multiple times */
-            auto itr = std::find(mLifecycleManagerStateNotification.begin(), mLifecycleManagerStateNotification.end(), notification);
+            auto itr = std::find_if(mLifecycleManagerStateNotification.begin(), mLifecycleManagerStateNotification.end(),
+                [notification](const auto& registration) { return registration->notification == notification; });
             if (itr != mLifecycleManagerStateNotification.end())
             {
-                (*itr)->Release();
-                LOGINFO("Unregister notification");
+                const auto registration = *itr;
+                {
+                    std::lock_guard<std::mutex> lock(registration->lock);
+                    registration->cancelled = true;
+                }
                 mLifecycleManagerStateNotification.erase(itr);
+                mAdminLock.Unlock();
+                std::unique_lock<std::mutex> lock(registration->lock);
+                registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
+                LOGINFO("Unregister notification");
                 status = Core::ERROR_NONE;
+                return status;
             }
             else
             {

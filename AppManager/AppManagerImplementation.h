@@ -41,6 +41,7 @@
 #include <map>
 #include <deque>
 #include <memory>
+#include <condition_variable>
 #include "AppManagerTypes.h"
 #include "AppInfoManager.h"
 #include "RuntimeConfigPayload.h"
@@ -132,6 +133,26 @@ namespace Plugin {
             uint32_t pendingJobs { 0 };
         };
 
+        struct LifecycleNotificationRegistration
+        {
+            explicit LifecycleNotificationRegistration(Exchange::IAppManager::INotification* value)
+                : notification(value)
+            {
+                notification->AddRef();
+            }
+
+            ~LifecycleNotificationRegistration()
+            {
+                notification->Release();
+            }
+
+            Exchange::IAppManager::INotification* notification;
+            std::mutex lock;
+            std::condition_variable condition;
+            bool cancelled { false };
+            uint32_t inFlight { 0 };
+        };
+
         private:
         class PackageManagerNotification : public Exchange::IPackageInstaller::INotification {
 
@@ -209,27 +230,24 @@ namespace Plugin {
         class EXTERNAL LifecycleNotificationJob : public Core::IDispatch {
         public:
             LifecycleNotificationJob(AppManagerImplementation* appManager,
-                Exchange::IAppManager::INotification* notification,
                 const string& appId,
                 const string& appInstanceId,
                 const Exchange::IAppManager::AppLifecycleState newState,
                 const Exchange::IAppManager::AppLifecycleState oldState,
                 const Exchange::IAppManager::AppErrorReason errorReason,
+                const std::shared_ptr<LifecycleNotificationRegistration>& registration,
                 const std::shared_ptr<LifecycleNotificationBatch>& batch)
                 : mAppManager(appManager)
-                , mNotification(notification)
                 , mAppId(appId)
                 , mAppInstanceId(appInstanceId)
                 , mNewState(newState)
                 , mOldState(oldState)
                 , mErrorReason(errorReason)
+                , mRegistration(registration)
                 , mBatch(batch)
             {
                 if (mAppManager != nullptr) {
                     mAppManager->AddRef();
-                }
-                if (mNotification != nullptr) {
-                    mNotification->AddRef();
                 }
             }
 
@@ -239,48 +257,129 @@ namespace Plugin {
 
             ~LifecycleNotificationJob() override
             {
-                if (mNotification != nullptr) {
-                    mNotification->Release();
-                }
                 if (mAppManager != nullptr) {
                     mAppManager->Release();
                 }
             }
 
             static Core::ProxyType<Core::IDispatch> Create(AppManagerImplementation* appManager,
-                Exchange::IAppManager::INotification* notification,
                 const string& appId,
                 const string& appInstanceId,
                 const Exchange::IAppManager::AppLifecycleState newState,
                 const Exchange::IAppManager::AppLifecycleState oldState,
                 const Exchange::IAppManager::AppErrorReason errorReason,
+                const std::shared_ptr<LifecycleNotificationRegistration>& registration,
                 const std::shared_ptr<LifecycleNotificationBatch>& batch)
             {
 #ifndef USE_THUNDER_R4
                 return Core::proxy_cast<Core::IDispatch>(Core::ProxyType<LifecycleNotificationJob>::Create(
-                    appManager, notification, appId, appInstanceId, newState, oldState, errorReason, batch));
+                    appManager, appId, appInstanceId, newState, oldState, errorReason, registration, batch));
 #else
                 return Core::ProxyType<Core::IDispatch>(Core::ProxyType<LifecycleNotificationJob>::Create(
-                    appManager, notification, appId, appInstanceId, newState, oldState, errorReason, batch));
+                    appManager, appId, appInstanceId, newState, oldState, errorReason, registration, batch));
 #endif
             }
 
             void Dispatch() override
             {
-                if ((mAppManager != nullptr) && (mNotification != nullptr)) {
-                    mNotification->OnAppLifecycleStateChanged(mAppId, mAppInstanceId, mNewState, mOldState, mErrorReason);
+                if ((mAppManager != nullptr) && (mRegistration != nullptr)) {
+                    bool deliver = false;
+                    {
+                        std::lock_guard<std::mutex> lock(mRegistration->lock);
+                        if (!mRegistration->cancelled) {
+                            ++mRegistration->inFlight;
+                            deliver = true;
+                        }
+                    }
+                    if (deliver) {
+                        try {
+                            mRegistration->notification->OnAppLifecycleStateChanged(mAppId, mAppInstanceId, mNewState, mOldState, mErrorReason);
+                        } catch (...) {
+                            {
+                                std::lock_guard<std::mutex> lock(mRegistration->lock);
+                                --mRegistration->inFlight;
+                            }
+                            mRegistration->condition.notify_all();
+                            mAppManager->completeLifecycleNotificationJob(mBatch);
+                            throw;
+                        }
+                        {
+                            std::lock_guard<std::mutex> lock(mRegistration->lock);
+                            --mRegistration->inFlight;
+                        }
+                        mRegistration->condition.notify_all();
+                    }
                     mAppManager->completeLifecycleNotificationJob(mBatch);
                 }
             }
 
         private:
             AppManagerImplementation* mAppManager;
-            Exchange::IAppManager::INotification* mNotification;
             const string mAppId;
             const string mAppInstanceId;
             const Exchange::IAppManager::AppLifecycleState mNewState;
             const Exchange::IAppManager::AppLifecycleState mOldState;
             const Exchange::IAppManager::AppErrorReason mErrorReason;
+            std::shared_ptr<LifecycleNotificationRegistration> mRegistration;
+            std::shared_ptr<LifecycleNotificationBatch> mBatch;
+        };
+
+        class EXTERNAL UnloadNotificationJob : public Core::IDispatch {
+        public:
+            UnloadNotificationJob(AppManagerImplementation* appManager,
+                const string& appId,
+                const string& appInstanceId,
+                const std::shared_ptr<LifecycleNotificationBatch>& batch)
+                : mAppManager(appManager)
+                , mAppId(appId)
+                , mAppInstanceId(appInstanceId)
+                , mBatch(batch)
+            {
+                if (mAppManager != nullptr) {
+                    mAppManager->AddRef();
+                }
+            }
+
+            UnloadNotificationJob() = delete;
+            UnloadNotificationJob(const UnloadNotificationJob&) = delete;
+            UnloadNotificationJob& operator=(const UnloadNotificationJob&) = delete;
+
+            ~UnloadNotificationJob() override
+            {
+                if (mAppManager != nullptr) {
+                    mAppManager->Release();
+                }
+            }
+
+            static Core::ProxyType<Core::IDispatch> Create(AppManagerImplementation* appManager,
+                const string& appId,
+                const string& appInstanceId,
+                const std::shared_ptr<LifecycleNotificationBatch>& batch)
+            {
+#ifndef USE_THUNDER_R4
+                return Core::proxy_cast<Core::IDispatch>(Core::ProxyType<UnloadNotificationJob>::Create(
+                    appManager, appId, appInstanceId, batch));
+#else
+                return Core::ProxyType<Core::IDispatch>(Core::ProxyType<UnloadNotificationJob>::Create(
+                    appManager, appId, appInstanceId, batch));
+#endif
+            }
+
+            void Dispatch() override
+            {
+                try {
+                    mAppManager->processAppUnloaded(mAppId, mAppInstanceId);
+                } catch (...) {
+                    mAppManager->completeLifecycleNotificationJob(mBatch);
+                    throw;
+                }
+                mAppManager->completeLifecycleNotificationJob(mBatch);
+            }
+
+        private:
+            AppManagerImplementation* mAppManager;
+            const string mAppId;
+            const string mAppInstanceId;
             std::shared_ptr<LifecycleNotificationBatch> mBatch;
         };
 
@@ -347,7 +446,7 @@ namespace Plugin {
         bool mEventDispatchScheduled { false };
         std::mutex mLifecycleNotificationQueueLock;
         std::map<string, std::deque<std::shared_ptr<LifecycleNotificationBatch>>> mLifecycleNotificationBatches;
-        std::list<Exchange::IAppManager::INotification*> mAppManagerNotification;
+        std::list<std::shared_ptr<LifecycleNotificationRegistration>> mAppManagerNotification;
         LifecycleInterfaceConnector* mLifecycleInterfaceConnector;
         Exchange::IStore2* mPersistentStoreRemoteStoreObject;
         Exchange::IPackageHandler* mPackageManagerHandlerObject;
@@ -395,6 +494,9 @@ namespace Plugin {
         void Dispatch(EventNames event, const JsonObject params);
         void enqueueLifecycleNotificationBatch(const std::shared_ptr<LifecycleNotificationBatch>& batch);
         void completeLifecycleNotificationJob(const std::shared_ptr<LifecycleNotificationBatch>& batch);
+        void enqueueAppUnloadedJob(const string& appId, const string& appInstanceId);
+        void processAppUnloaded(const string& appId, const string& appInstanceId);
+        void cancelLifecycleNotification(const std::shared_ptr<LifecycleNotificationRegistration>& registration);
         friend class Job;
 
     public/*members*/:

@@ -178,11 +178,12 @@ Core::hresult AppManagerImplementation::Register(Exchange::IAppManager::INotific
 
     mAdminLock.Lock();
 
-    if (std::find(mAppManagerNotification.begin(), mAppManagerNotification.end(), notification) == mAppManagerNotification.end())
+    const auto registered = std::find_if(mAppManagerNotification.begin(), mAppManagerNotification.end(),
+        [notification](const auto& registration) { return registration->notification == notification; });
+    if (registered == mAppManagerNotification.end())
     {
         LOGINFO("Register notification");
-        mAppManagerNotification.push_back(notification);
-        notification->AddRef();
+        mAppManagerNotification.push_back(std::make_shared<LifecycleNotificationRegistration>(notification));
     }
 
     mAdminLock.Unlock();
@@ -483,13 +484,22 @@ Core::hresult AppManagerImplementation::Unregister(Exchange::IAppManager::INotif
 
     mAdminLock.Lock();
 
-    auto itr = std::find(mAppManagerNotification.begin(), mAppManagerNotification.end(), notification);
+    auto itr = std::find_if(mAppManagerNotification.begin(), mAppManagerNotification.end(),
+        [notification](const auto& registration) { return registration->notification == notification; });
     if (itr != mAppManagerNotification.end())
     {
-        (*itr)->Release();
-        LOGINFO("Unregister notification");
+        const auto registration = *itr;
+        {
+            std::lock_guard<std::mutex> lock(registration->lock);
+            registration->cancelled = true;
+        }
         mAppManagerNotification.erase(itr);
+        mAdminLock.Unlock();
+        std::unique_lock<std::mutex> lock(registration->lock);
+        registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
+        LOGINFO("Unregister notification");
         status = Core::ERROR_NONE;
+        return status;
     }
     else
     {
@@ -593,6 +603,69 @@ void AppManagerImplementation::completeLifecycleNotificationJob(const std::share
     }
 }
 
+void AppManagerImplementation::enqueueAppUnloadedJob(const string& appId, const string& appInstanceId)
+{
+    const auto batch = std::make_shared<LifecycleNotificationBatch>();
+    batch->appId = appId;
+    batch->pendingJobs = 1;
+    batch->jobs.push_back(UnloadNotificationJob::Create(this, appId, appInstanceId, batch));
+    enqueueLifecycleNotificationBatch(batch);
+}
+
+void AppManagerImplementation::processAppUnloaded(const string& appId, const string& appInstanceId)
+{
+    const string storedAppInstanceId = AppInfoManager::getInstance().getAppInstanceId(appId);
+    if (storedAppInstanceId != appInstanceId)
+    {
+        LOGWARN("Skipping stale unload cleanup for appId=%s unloadedInstanceId=%s storedInstanceId=%s",
+            appId.c_str(), appInstanceId.c_str(), storedAppInstanceId.c_str());
+        return;
+    }
+
+    mAdminLock.Lock();
+    std::unique_lock<std::mutex> cleanupLock(mUnloadCleanupLock);
+    auto& cleanup = mUnloadCleanupStates[appId];
+    Core::hresult unlockStatus = Core::ERROR_NONE;
+    if (!cleanup.instanceLockReleased)
+    {
+        unlockStatus = packageUnLock(appId);
+        cleanup.instanceLockReleased = (Core::ERROR_NONE == unlockStatus);
+
+        LOGINFO("Package unlock triggered for old instance appId=%s appInstanceId=%s status=%d",
+            appId.c_str(), appInstanceId.c_str(), unlockStatus);
+    }
+
+    if (!cleanup.unloadedNotified)
+    {
+        cleanup.unloadedNotified = true;
+        for (const auto& registration : mAppManagerNotification)
+        {
+            registration->notification->OnAppUnloaded(appId, appInstanceId);
+        }
+    }
+    if (Core::ERROR_NONE == unlockStatus)
+    {
+        removeAppInfoByAppId(appId);
+        mUnloadCleanupStates.erase(appId);
+    }
+    cleanupLock.unlock();
+    mAdminLock.Unlock();
+
+    if (Core::ERROR_NONE != unlockStatus)
+    {
+        LOGERR("Package lock cleanup failed for appId=%s; retaining instance and pending relaunch for the next unload notification",
+            appId.c_str());
+    }
+    else if (nullptr != mLifecycleInterfaceConnector)
+    {
+        mLifecycleInterfaceConnector->handlePendingRelaunch(appInstanceId);
+    }
+    else
+    {
+        LOGERR("Cannot process pending relaunch because mLifecycleInterfaceConnector is null for appId=%s", appId.c_str());
+    }
+}
+
 void AppManagerImplementation::Dispatch(EventNames event, const JsonObject params)
 {
     string appId = "";
@@ -628,17 +701,21 @@ void AppManagerImplementation::Dispatch(EventNames event, const JsonObject param
                 newState = static_cast<AppLifecycleState>(params["newState"].Number());
                 oldState = static_cast<AppLifecycleState>(params["oldState"].Number());
                 errorReason = static_cast<AppErrorReason>(params["errorReason"].Number());
-                if (params.HasLabel("fromLifecycleManager") && params["fromLifecycleManager"].Boolean())
+                {
+                    // All lifecycle-state notifications use the per-app batch
+                    // queue. This also keeps internally generated launch and
+                    // preload failures behind earlier LifecycleManager events.
+                    // Notifications within one transition remain independent.
                 {
                     const auto batch = std::make_shared<LifecycleNotificationBatch>();
                     batch->appId = appId;
                     mAdminLock.Lock();
-                    for (auto* notification : mAppManagerNotification)
+                    for (const auto& registration : mAppManagerNotification)
                     {
-                        if (notification != nullptr)
+                        if (registration != nullptr)
                         {
-                            batch->jobs.push_back(LifecycleNotificationJob::Create(this, notification,
-                                appId, appInstanceId, newState, oldState, errorReason, batch));
+                            batch->jobs.push_back(LifecycleNotificationJob::Create(this,
+                                appId, appInstanceId, newState, oldState, errorReason, registration, batch));
                         }
                     }
                     mAdminLock.Unlock();
@@ -648,15 +725,6 @@ void AppManagerImplementation::Dispatch(EventNames event, const JsonObject param
                     {
                         enqueueLifecycleNotificationBatch(batch);
                     }
-                }
-                else
-                {
-                    mAdminLock.Lock();
-                    for (auto& notification : mAppManagerNotification)
-                    {
-                        notification->OnAppLifecycleStateChanged(appId, appInstanceId, newState, oldState, errorReason);
-                    }
-                    mAdminLock.Unlock();
                 }
                 if ((Exchange::IAppManager::AppLifecycleState::APP_STATE_LOADING == oldState) && (Exchange::IAppManager::AppLifecycleState::APP_STATE_LOADING == newState))
                 {
@@ -699,12 +767,12 @@ void AppManagerImplementation::Dispatch(EventNames event, const JsonObject param
                             LOGERR("version is empty for installed app");
                         }
                         LOGINFO("OnAppInstalled appId %s version %s", appId.c_str(), version.c_str());
-                        notification->OnAppInstalled(appId, version);
+                        notification->notification->OnAppInstalled(appId, version);
                     }
                     else if (installStatus == "UNINSTALLED")
                     {
                         LOGINFO("OnAppUninstalled appId %s", appId.c_str());
-                        notification->OnAppUninstalled(appId);
+                        notification->notification->OnAppUninstalled(appId);
                     }
                     else
                     {
@@ -740,7 +808,7 @@ void AppManagerImplementation::Dispatch(EventNames event, const JsonObject param
                 mAdminLock.Lock();
                 for (auto& notification : mAppManagerNotification)
                 {
-                    notification->OnAppLaunchRequest(appId, intent, source);
+                    notification->notification->OnAppLaunchRequest(appId, intent, source);
                 }
                 mAdminLock.Unlock();
             }
@@ -761,57 +829,7 @@ void AppManagerImplementation::Dispatch(EventNames event, const JsonObject param
             }
             else
             {
-                const string storedAppInstanceId = AppInfoManager::getInstance().getAppInstanceId(appId);
-                if (storedAppInstanceId == appInstanceId)
-                {
-                    mAdminLock.Lock();
-                    std::unique_lock<std::mutex> cleanupLock(mUnloadCleanupLock);
-                    auto& cleanup = mUnloadCleanupStates[appId];
-                    Core::hresult unlockStatus = Core::ERROR_NONE;
-                    if (!cleanup.instanceLockReleased)
-                    {
-                        unlockStatus = packageUnLock(appId);
-                        cleanup.instanceLockReleased = (Core::ERROR_NONE == unlockStatus);
-
-                        LOGINFO("Package unlock triggered for old instance appId=%s appInstanceId=%s status=%d",
-                            appId.c_str(), appInstanceId.c_str(), unlockStatus);
-                    }
-
-                   if (!cleanup.unloadedNotified)
-                   {
-                       cleanup.unloadedNotified = true;
-                       for (auto& notification : mAppManagerNotification)
-                       {
-                           notification->OnAppUnloaded(appId, appInstanceId);
-                       }
-                   }
-                   if (Core::ERROR_NONE == unlockStatus)
-                   {
-                       removeAppInfoByAppId(appId);
-                       mUnloadCleanupStates.erase(appId);
-                   }
-                   cleanupLock.unlock();
-                   mAdminLock.Unlock();
-
-                   if (Core::ERROR_NONE != unlockStatus)
-                   {
-                      LOGERR("Package lock cleanup failed for appId=%s; retaining instance and pending relaunch for the next unload notification",
-                          appId.c_str());
-                   }
-                   else if (nullptr != mLifecycleInterfaceConnector)
-                   {
-                      mLifecycleInterfaceConnector->handlePendingRelaunch(appInstanceId);
-                   }
-                   else
-                   {
-                      LOGERR("Cannot process pending relaunch because mLifecycleInterfaceConnector is null for appId=%s", appId.c_str());
-                   }
-                }
-                else
-                {
-                     LOGWARN("Skipping stale unload cleanup for appId=%s unloadedInstanceId=%s storedInstanceId=%s",
-                     appId.c_str(), appInstanceId.c_str(), storedAppInstanceId.c_str());
-                }
+                enqueueAppUnloadedJob(appId, appInstanceId);
             }
             break;
         }
