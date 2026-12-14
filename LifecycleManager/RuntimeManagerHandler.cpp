@@ -113,7 +113,19 @@ bool RuntimeManagerHandler::run(const string& appId, const string& appInstanceId
     LOGDBG("[ralf-debug] RuntimeManagerHandler::run appId='%s' instance='%s' ralfPkgPath='%s'",
            appId.c_str(), appInstanceId.c_str(),
            ralfPkgPathPresent ? ralfPkgPath.c_str() : "(not set)");
-    payload.SetString("dialId", appId);
+
+    std::string dialId;
+    bool dialIdPresent = false;
+    if (!payload.GetString("dialId", dialId, dialIdPresent, errorReason))
+    {
+        LOGERR("Invalid dialId in runtime configuration: %s", errorReason.c_str());
+        return false;
+    }
+
+    if (!dialIdPresent || dialId.empty())
+    {
+        payload.SetString("dialId", appId);
+    }
 
     uint32_t userId = 0, groupId = 0;
     std::list<string> debugSettingsList, pathsList;
