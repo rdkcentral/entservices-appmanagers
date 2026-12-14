@@ -567,7 +567,17 @@ namespace WPEFramework
                 }
                 return ralfBuilder.generateRalfDobbySpec(config, runtimeConfigObject, dobbySpec, gpuConfig);
 #else
-                return ralfBuilder.generateRalfDobbySpec(config, runtimeConfigObject, dobbySpec);
+                {
+                    std::string additinalUrl = "";
+#ifdef DIALCONFIG_XCAST
+                    if(runtimeConfigObject.dial)
+                    {
+                         LOGINFO("Fetching additional URL for dialId=%s", runtimeConfigObject.dialId.c_str());
+                         additinalUrl = ServiceUtility::getAdditionalURL(this, runtimeConfigObject.dialId);
+                    }
+#endif
+                    return ralfBuilder.generateRalfDobbySpec(config, runtimeConfigObject, dobbySpec,additinalUrl);
+                }
 #endif
             }
             LOGINFO("ralfPkgPath is empty, using legacy Dobby spec generation");

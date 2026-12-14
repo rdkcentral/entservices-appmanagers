@@ -37,6 +37,7 @@
 #include "UserIdManager.h"
 #include "RuntimeManagerTelemetryReporting.h"
 #include "TelemetryMarkers.h"
+#include "ServiceUtility.h"
 
 #ifdef RDK_APPMANAGERS_DEBUG
 class WebInspector;
@@ -287,6 +288,7 @@ namespace WPEFramework
 
                 friend class WindowManagerConnector;
                 friend class Job;
+                friend class ServiceUtility;
 
             public/*members*/:
                 static RuntimeManagerImplementation* _instance;

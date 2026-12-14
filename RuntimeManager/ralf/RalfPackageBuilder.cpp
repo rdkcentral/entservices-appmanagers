@@ -116,6 +116,7 @@ namespace ralf
     bool RalfPackageBuilder::generateRalfDobbySpec(const WPEFramework::Plugin::ApplicationConfiguration &config,
                                                    const WPEFramework::Plugin::RuntimeConfiguration &runtimeConfigObject,
                                                    std::string &dobbySpec,
+                                                   const std::string &additionalUrl,
                                                    const Json::Value &runtimeConfigNode)
     {
         std::string ralfPkgPath = runtimeConfigObject.ralfPkgPath;
@@ -159,7 +160,7 @@ namespace ralf
         std::string configFilePath = RALF_APP_ROOTFS_DIR + config.mAppInstanceId + "/config.json";
 
         RalfOCIConfigGenerator ralfOciGen(configFilePath, mRalfPackages);
-        status = ralfOciGen.generateRalfOCIConfig(config, runtimeConfigObject, graphicsConfigNode);
+        status = ralfOciGen.generateRalfOCIConfig(config, runtimeConfigObject, additionalUrl, graphicsConfigNode);
         if (!status)
         {
             unmountOverlayfsIfExists(config.mAppInstanceId);
