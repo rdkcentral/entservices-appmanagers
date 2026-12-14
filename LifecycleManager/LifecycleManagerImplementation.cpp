@@ -29,6 +29,7 @@
 
 namespace WPEFramework
 {
+    thread_local bool gLifecycleManagerNotificationCallback = false;
     namespace Plugin
     {
         RDKAM_DEFINE_TELEMETRY_CLIENT(WPEFramework::Plugin::LifecycleManagerTelemetryReporting, "lifecycleManagerBootstrapTime")
@@ -111,8 +112,7 @@ namespace WPEFramework
                 mLifecycleManagerNotification.erase(itr);
                 mAdminLock.Unlock();
                 std::unique_lock<std::mutex> lock(registration->lock);
-                const auto callbackThread = std::this_thread::get_id();
-                if (registration->callbackThreads.find(callbackThread) == registration->callbackThreads.end())
+                if (!gLifecycleManagerNotificationCallback)
                 {
                     registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
                 }
@@ -733,8 +733,7 @@ namespace WPEFramework
                 mLifecycleManagerStateNotification.erase(itr);
                 mAdminLock.Unlock();
                 std::unique_lock<std::mutex> lock(registration->lock);
-                const auto callbackThread = std::this_thread::get_id();
-                if (registration->callbackThreads.find(callbackThread) == registration->callbackThreads.end())
+                if (!gLifecycleManagerNotificationCallback)
                 {
                     registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
                 }

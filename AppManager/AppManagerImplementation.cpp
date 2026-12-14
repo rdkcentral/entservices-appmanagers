@@ -72,6 +72,7 @@ void loadHibernationSettings(std::string& storagePath, bool& hibernationEnabled)
 RDKAM_DEFINE_TELEMETRY_CLIENT(WPEFramework::Plugin::AppManagerTelemetryReporting, "appManagerBootstrapTime")
 
 namespace WPEFramework {
+thread_local bool gAppManagerNotificationCallback = false;
 namespace Plugin {
 
 SERVICE_REGISTRATION(AppManagerImplementation, 1, 0);
@@ -496,8 +497,7 @@ Core::hresult AppManagerImplementation::Unregister(Exchange::IAppManager::INotif
         mAppManagerNotification.erase(itr);
         mAdminLock.Unlock();
         std::unique_lock<std::mutex> lock(registration->lock);
-        const auto callbackThread = std::this_thread::get_id();
-        if (registration->callbackThreads.find(callbackThread) == registration->callbackThreads.end())
+        if (!gAppManagerNotificationCallback)
         {
             registration->condition.wait(lock, [&registration]() { return registration->inFlight == 0; });
         }
