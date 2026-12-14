@@ -458,6 +458,7 @@ extern thread_local bool gAppManagerNotificationCallback;
         Exchange::IPackageHandler* mPackageManagerHandlerObject;
         struct UnloadCleanupState
         {
+            std::string appInstanceId;
             bool instanceLockReleased = false;
             bool unloadedNotified = false;
         };

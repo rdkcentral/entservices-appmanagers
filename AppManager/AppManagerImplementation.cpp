@@ -610,6 +610,27 @@ void AppManagerImplementation::completeLifecycleNotificationJob(const std::share
 
 void AppManagerImplementation::enqueueAppUnloadedJob(const string& appId, const string& appInstanceId)
 {
+    const string storedAppInstanceId = AppInfoManager::getInstance().getAppInstanceId(appId);
+    if (storedAppInstanceId != appInstanceId)
+    {
+        LOGWARN("Skipping stale unload reservation for appId=%s unloadedInstanceId=%s storedInstanceId=%s",
+            appId.c_str(), appInstanceId.c_str(), storedAppInstanceId.c_str());
+        return;
+    }
+
+    // Reserve cleanup before the unload job is published.  Lifecycle
+    // notifications for the unload transition are delivered before this job
+    // runs, and a callback may synchronously request a new launch.  Keeping
+    // the reservation here prevents that launch from reacquiring the package
+    // lock while the old instance is still being torn down.
+    {
+        std::lock_guard<std::mutex> cleanupLock(mUnloadCleanupLock);
+        auto& cleanup = mUnloadCleanupStates[appId];
+        cleanup.appInstanceId = appInstanceId;
+        cleanup.instanceLockReleased = false;
+        cleanup.unloadedNotified = false;
+    }
+
     const auto batch = std::make_shared<LifecycleNotificationBatch>();
     batch->appId = appId;
     batch->pendingJobs = 1;
@@ -630,6 +651,14 @@ void AppManagerImplementation::processAppUnloaded(const string& appId, const str
     mAdminLock.Lock();
     std::unique_lock<std::mutex> cleanupLock(mUnloadCleanupLock);
     auto& cleanup = mUnloadCleanupStates[appId];
+    if (!cleanup.appInstanceId.empty() && cleanup.appInstanceId != appInstanceId)
+    {
+        LOGWARN("Skipping unload cleanup for appId=%s unloadedInstanceId=%s reservedInstanceId=%s",
+            appId.c_str(), appInstanceId.c_str(), cleanup.appInstanceId.c_str());
+        cleanupLock.unlock();
+        mAdminLock.Unlock();
+        return;
+    }
     Core::hresult unlockStatus = Core::ERROR_NONE;
     if (!cleanup.instanceLockReleased)
     {
