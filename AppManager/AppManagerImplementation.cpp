@@ -72,8 +72,9 @@ void loadHibernationSettings(std::string& storagePath, bool& hibernationEnabled)
 RDKAM_DEFINE_TELEMETRY_CLIENT(WPEFramework::Plugin::AppManagerTelemetryReporting, "appManagerBootstrapTime")
 
 namespace WPEFramework {
-thread_local bool gAppManagerNotificationCallback = false;
 namespace Plugin {
+
+thread_local bool gAppManagerNotificationCallback = false;
 
 SERVICE_REGISTRATION(AppManagerImplementation, 1, 0);
 AppManagerImplementation* AppManagerImplementation::_instance = nullptr;
@@ -180,7 +181,7 @@ Core::hresult AppManagerImplementation::Register(Exchange::IAppManager::INotific
     mAdminLock.Lock();
 
     const auto registered = std::find_if(mAppManagerNotification.begin(), mAppManagerNotification.end(),
-        [notification](const auto& registration) { return registration->notification == notification; });
+        [notification](const std::shared_ptr<LifecycleNotificationRegistration>& registration) { return registration->notification == notification; });
     if (registered == mAppManagerNotification.end())
     {
         LOGINFO("Register notification");
@@ -486,7 +487,7 @@ Core::hresult AppManagerImplementation::Unregister(Exchange::IAppManager::INotif
     mAdminLock.Lock();
 
     auto itr = std::find_if(mAppManagerNotification.begin(), mAppManagerNotification.end(),
-        [notification](const auto& registration) { return registration->notification == notification; });
+        [notification](const std::shared_ptr<LifecycleNotificationRegistration>& registration) { return registration->notification == notification; });
     if (itr != mAppManagerNotification.end())
     {
         const auto registration = *itr;

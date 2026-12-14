@@ -79,7 +79,7 @@ namespace WPEFramework
         
             /* Make sure we can't register the same notification callback multiple times */
             const auto registered = std::find_if(mLifecycleManagerNotification.begin(), mLifecycleManagerNotification.end(),
-                [notification](const auto& registration) { return registration->notification == notification; });
+                [notification](const std::shared_ptr<AppStateNotificationRegistration>& registration) { return registration->notification == notification; });
             if (registered == mLifecycleManagerNotification.end())
             {
                 LOGINFO("Register notification");
@@ -101,7 +101,7 @@ namespace WPEFramework
         
             /* Make sure we can't unregister the same notification callback multiple times */
             auto itr = std::find_if(mLifecycleManagerNotification.begin(), mLifecycleManagerNotification.end(),
-                [notification](const auto& registration) { return registration->notification == notification; });
+                [notification](const std::shared_ptr<AppStateNotificationRegistration>& registration) { return registration->notification == notification; });
             if (itr != mLifecycleManagerNotification.end())
             {
                 const auto registration = *itr;
@@ -700,7 +700,7 @@ namespace WPEFramework
         
             /* Make sure we can't register the same notification callback multiple times */
             const auto registered = std::find_if(mLifecycleManagerStateNotification.begin(), mLifecycleManagerStateNotification.end(),
-                [notification](const auto& registration) { return registration->notification == notification; });
+                [notification](const std::shared_ptr<LifecycleStateNotificationRegistration>& registration) { return registration->notification == notification; });
             if (registered == mLifecycleManagerStateNotification.end())
             {
                 LOGINFO("Register notification");
@@ -722,7 +722,7 @@ namespace WPEFramework
         
             /* Make sure we can't unregister the same notification callback multiple times */
             auto itr = std::find_if(mLifecycleManagerStateNotification.begin(), mLifecycleManagerStateNotification.end(),
-                [notification](const auto& registration) { return registration->notification == notification; });
+                [notification](const std::shared_ptr<LifecycleStateNotificationRegistration>& registration) { return registration->notification == notification; });
             if (itr != mLifecycleManagerStateNotification.end())
             {
                 const auto registration = *itr;
