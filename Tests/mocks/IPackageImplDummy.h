@@ -180,7 +180,6 @@ namespace packagemanager
             configMetadata.capabilities = "dial-app,wan-lan,thunder,fkps";
             configMetadata.runtimeType = "";
             configMetadata.mimeType = "application/vnd.rdk-app.dac.native";
-                configMetadata.md5Hash = "dummy-md5-" + packageId + "-" + version;
             if ("DependencyRuntime" == packageId) {
                 configMetadata.mimeType = "runtime/cobalt";
             }
