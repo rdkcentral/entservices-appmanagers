@@ -243,6 +243,10 @@ namespace packagemanager
                 }
             } else if (packageId == "UpgradeRejectApp") {
                 version = (fileLocator.find("reject_2") != std::string::npos) ? "2.0.0" : "1.0.0";
+            } else if (packageId == "DependencyRuntime") {
+                // Install() no longer takes a version, so the locator selects it: "runtime_2" is the
+                // exact version DependencyApp requires (see GetPackagesRequired above); anything else is a wrong version.
+                version = (fileLocator.find("runtime_2") != std::string::npos) ? "2.0" : "1.0";
             } else {
                 version = "1.0.0";
             }

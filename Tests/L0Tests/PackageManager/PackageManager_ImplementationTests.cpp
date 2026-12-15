@@ -628,13 +628,13 @@ uint32_t Test_PM_Impl_GetPackagesRequired()
         ERROR_GENERAL, "A missing dependency fails the query");
     L0Test::ExpectTrue(tr, nullptr == packages, "Missing dependencies return no iterator");
 
-    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyRuntime", nullptr, "/tmp/dependency-runtime.pkg", failReason),
+    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyRuntime", nullptr, "/tmp/dependency-runtime_1.pkg", failReason),
         ERROR_NONE, "A different runtime version installs");
     L0Test::ExpectEqU32(tr, fx.impl->GetPackagesRequired("DependencyApp", packages),
         ERROR_GENERAL, "An installed dependency with the wrong version does not satisfy the query");
     L0Test::ExpectTrue(tr, nullptr == packages, "Wrong-version dependencies return no iterator");
 
-    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyRuntime", nullptr, "/tmp/dependency-runtime.pkg", failReason),
+    L0Test::ExpectEqU32(tr, fx.impl->Install("DependencyRuntime", nullptr, "/tmp/dependency-runtime_2.pkg", failReason),
         ERROR_NONE, "The required runtime version installs");
     L0Test::ExpectEqU32(tr, fx.impl->GetPackagesRequired("DependencyApp", packages),
         ERROR_NONE, "An exact installed dependency satisfies the query");
