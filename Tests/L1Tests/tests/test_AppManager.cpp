@@ -150,6 +150,7 @@ protected:
         AppInfoManager::getInstance().clear();
         drainWorkerPool();
         plugin->Deinitialize(mServiceMock);
+        drainWorkerPool();
         delete mServiceMock;
         mAppManagerImpl = nullptr;
     }
