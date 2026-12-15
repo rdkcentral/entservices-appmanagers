@@ -747,10 +747,6 @@ namespace WPEFramework
             }
 #endif // RALF_PACKAGE_SUPPORT_ENABLED
 
-            // SECURITY: Remove /tmp/specchange backdoor (RDKEMW-24510)
-            // This world-writable file was being used to override user/group IDs
-            // for local privilege escalation. The code has been removed.
-
             config.mUserId = uid;
             config.mGroupId = gid;
 

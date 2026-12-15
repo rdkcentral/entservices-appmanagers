@@ -242,10 +242,6 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
     std::vector<std::pair<std::string, std::string>> parsedCapabilities;
     parseCapabilities(runtimeConfig.capabilities, parsedCapabilities);
 
-    // SECURITY: Removed /tmp/specchange backdoor (RDKEMW-24510)
-    // This world-writable file was being used to override the entire Dobby spec
-    // for local privilege escalation. The code has been removed.
-   
     ssize_t memLimit = getSysMemoryLimit(config, runtimeConfig);
     /*mandatory parameter check*/
     if((memLimit <= 0) || runtimeConfig.command.empty() || (config.mUserId ==0))
