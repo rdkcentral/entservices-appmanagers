@@ -624,6 +624,9 @@ TEST_F(DownloadManagerImplementationTest, DeleteExistingFile) {
     Core::hresult result = impl->Delete(tempFilePath);
     TEST_LOG("Delete (existing file) returned: %u", result);
     EXPECT_EQ(Core::ERROR_NONE, result) << "Delete should return ERROR_NONE when file exists and is not actively downloading";
+    
+    // Clean up the test file
+    remove(tempFilePath.c_str());
 }
 
 /* Test Case: RateLimit when no download is active
