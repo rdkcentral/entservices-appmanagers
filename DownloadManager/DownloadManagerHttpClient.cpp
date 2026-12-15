@@ -28,6 +28,8 @@
 #include <math.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "Module.h"
 #include "DownloadManagerHttpClient.h"
@@ -122,8 +124,19 @@ DownloadManagerHttpClient::Status DownloadManagerHttpClient::downloadFile(const 
                 }
             }
         } else {
-            fp = fopen(fileName.c_str(), "wb");
+        struct stat existingTarget;
+        if (lstat(fileName.c_str(), &existingTarget) == 0) {
+            LOGERR("DM: Refusing existing download target: %s", fileName.c_str());
+            return Status::DiskError;
         }
+
+        int fd = open(fileName.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
+        fp = (fd >= 0) ? fdopen(fd, "wb") : nullptr;
+        if (fp == nullptr && fd >= 0) {
+            close(fd);
+            unlink(fileName.c_str());
+        }
+	}
         if (fp != NULL)
         {
             (void) curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_data);

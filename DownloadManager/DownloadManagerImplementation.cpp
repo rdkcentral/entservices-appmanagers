@@ -243,6 +243,7 @@ namespace Plugin {
                 std::lock_guard<std::mutex> lock(mQueueMutex);
                 mDownloadId = static_cast<uint32_t>(config.downloadId.Value());
             }
+
             if (!prepareManagedDownloadDirectory(mDownloadPath, mDownloadDirectoryFd))
             {
                 LOGERR("DM: Download path is invalid or insecure");
