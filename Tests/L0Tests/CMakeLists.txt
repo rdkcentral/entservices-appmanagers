@@ -392,7 +392,7 @@ if(PLUGIN_RUNTIME_MANAGER)
     target_compile_definitions(runtimemanager_l0test PRIVATE
         MODULE_NAME=RuntimeManager_L0Test
         PLUGIN_RUNTIME_MANAGER_IMPLEMENTATION_NAME="RuntimeManagerImplementation"
-        RALF_PACKAGE_SUPPORT_ENABLED=1
+        RALF_PACKAGE_SUPPORT_ENABLED=1 ENABLE_DIALCONFIG_XCAST=1
     )
     if(ENABLE_DIALCONFIG)
         target_compile_definitions(runtimemanager_l0test PRIVATE

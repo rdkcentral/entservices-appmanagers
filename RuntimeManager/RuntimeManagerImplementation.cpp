@@ -890,18 +890,28 @@ namespace WPEFramework
 	    }
 #endif // ENABLE_RIALTO
 
-            LOGINFO("legacyContainer: %s", legacyContainer ? "true" : "false");
-            // Daemon apps don't require a display, but if they do have one, it must be valid. Non-daemon apps must have a valid display.
-            if (false == isDaemonApp && (xdgRuntimeDir.empty() || waylandDisplay.empty() || !displayResult))
+#if defined(DIALCONFIG_XCAST) && defined(RALF_PACKAGE_SUPPORT_ENABLED)
+        {
+            if (launchConfig.dial)
             {
-                LOGERR("Missing required environment variables: XDG_RUNTIME_DIR=%s, WAYLAND_DISPLAY=%s createDisplay %s",
-                       xdgRuntimeDir.empty() ? "NOT FOUND" : xdgRuntimeDir.c_str(),
-                       waylandDisplay.empty() ? "NOT FOUND" : waylandDisplay.c_str(),
-                       displayResult ? "Success" : "Failed");
-                status = Core::ERROR_GENERAL;
-                errorCode = "ERROR_CREATE_DISPLAY";
-                notifyParamCheckFailure = true;
+                launchConfig.additionalDataUrl = ServiceUtility::getAdditionalURL(this, launchConfig.dialId);
+                LOGINFO("Fetched additional URL for dialId=%s , additionalDataUrl=%s",
+                        launchConfig.dialId.c_str(), launchConfig.additionalDataUrl.c_str());
             }
+        }
+#endif
+        LOGINFO("legacyContainer: %s", legacyContainer ? "true" : "false");
+        // Daemon apps don't require a display, but if they do have one, it must be valid. Non-daemon apps must have a valid display.
+        if (false == isDaemonApp && (xdgRuntimeDir.empty() || waylandDisplay.empty() || !displayResult))
+        {
+            LOGERR("Missing required environment variables: XDG_RUNTIME_DIR=%s, WAYLAND_DISPLAY=%s createDisplay %s",
+                   xdgRuntimeDir.empty() ? "NOT FOUND" : xdgRuntimeDir.c_str(),
+                   waylandDisplay.empty() ? "NOT FOUND" : waylandDisplay.c_str(),
+                   displayResult ? "Success" : "Failed");
+            status = Core::ERROR_GENERAL;
+            errorCode = "ERROR_CREATE_DISPLAY";
+            notifyParamCheckFailure = true;
+        }
 #ifdef ENABLE_RIALTO
             else if (rialtoSetupFailed)
             {
