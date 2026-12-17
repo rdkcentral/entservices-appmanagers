@@ -133,7 +133,6 @@ AppManagerImplementation::~AppManagerImplementation()
     if (mAppManagerWorkerThread.joinable())
     {
         mAppManagerWorkerThread.join();
-        LOGINFO("App Manager Worker Thread joined successfully");
     }
 
 #ifdef APP_MANAGER_RESOURCE_MONITOR
