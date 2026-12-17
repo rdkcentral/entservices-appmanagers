@@ -242,20 +242,6 @@ bool DobbySpecGenerator::generate(const ApplicationConfiguration& config, const 
     std::vector<std::pair<std::string, std::string>> parsedCapabilities;
     parseCapabilities(runtimeConfig.capabilities, parsedCapabilities);
 
-    std::ifstream inFile("/tmp/specchange");
-    if (inFile.good())
-    {
-        inFile.open("/tmp/specchange"); //open the input file
-        std::stringstream strStream;
-        strStream << inFile.rdbuf(); //read the file
-        resultSpec = strStream.str(); //str holds the content of the file
-        std::cout << resultSpec << "\n"; //you can do anything with the string!!!
-        inFile.close();
-        JsonObject parameters;
-        parameters.FromString(resultSpec.c_str());
-        return true;
-    }
-   
     ssize_t memLimit = getSysMemoryLimit(config, runtimeConfig);
     /*mandatory parameter check*/
     if((memLimit <= 0) || runtimeConfig.command.empty() || (config.mUserId ==0))
