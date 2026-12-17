@@ -1261,13 +1261,23 @@ End:
 
             if(nullptr != appManagerImplInstance)
             {
-                Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
+                // Reserve unload cleanup before taking the connector lock.
+                // AppManager package locking takes the inverse dependency
+                // (AppManager lock -> connector lock), so acquiring the
+                // reservation while mAdminLock is held can deadlock.
+                if (Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED == newAppState)
+                {
+                    appManagerImplInstance->reserveUnloadCleanup(appId, appInstanceId);
+                }
+
                 bool notifyPauseCV = false;
                 bool reportUnexpectedCrash = false;
                 bool reportLaunchFailure = false;
                 std::string crashedAppVersion;
                 auto crashedAppState = oldState;
-                AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
+                {
+                    Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
+                    AppInfoManager::getInstance().update(appId, [&](AppInfo& a) {
                     if (a.getAppInstanceId() == appInstanceId)
                     {
                         if (("unexpectedTermination" == navigationIntent) &&
@@ -1316,18 +1326,19 @@ End:
                                 notifyPauseCV = true;
                         }
                     }
-                });
-                if (notifyPauseCV)
-                {
-                    std::lock_guard<std::mutex> lk(mStateMutex);
-                    mStateChangedCV.notify_all();
-                }
-                shouldNotify = ((Exchange::IAppManager::AppLifecycleState::APP_STATE_LOADING == newAppState) ||
+                    });
+                    if (notifyPauseCV)
+                    {
+                        std::lock_guard<std::mutex> lk(mStateMutex);
+                        mStateChangedCV.notify_all();
+                    }
+                    shouldNotify = ((Exchange::IAppManager::AppLifecycleState::APP_STATE_LOADING == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_ACTIVE == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_PAUSED == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_SUSPENDED == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_HIBERNATED == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED == newAppState));
+                }
 
                 LOGINFO("shouldNotify %d for Appstate %u", shouldNotify, newAppState);
 
@@ -1339,12 +1350,12 @@ End:
                         if (!isUnexpectedTermination)
                         {
                             LOGINFO("Terminate event from plugin");
-                            appManagerImplInstance->handleOnAppLifecycleStateChanged(appId, appInstanceId, newAppState, oldAppState, Exchange::IAppManager::AppErrorReason::APP_ERROR_NONE);
+                            appManagerImplInstance->handleOnAppLifecycleStateChanged(appId, appInstanceId, newAppState, oldAppState, Exchange::IAppManager::AppErrorReason::APP_ERROR_NONE, true);
                         }
                         else
                         {
                             LOGINFO("Unexpected container termination detected");
-                            appManagerImplInstance->handleOnAppLifecycleStateChanged(appId, appInstanceId, newAppState, oldAppState, Exchange::IAppManager::AppErrorReason::APP_ERROR_ABORT);
+                            appManagerImplInstance->handleOnAppLifecycleStateChanged(appId, appInstanceId, newAppState, oldAppState, Exchange::IAppManager::AppErrorReason::APP_ERROR_ABORT, true);
                             if (reportUnexpectedCrash) {
                                 if (reportLaunchFailure) {
                                     AppManagerTelemetryReporting::getInstance().reportAppLaunchErrorTelemetry(
@@ -1353,11 +1364,14 @@ End:
                                 AppManagerTelemetryReporting::getInstance().reportAppCrashedTelemetry(appId, crashedAppVersion, crashedAppState);
                             }
                         }
-                        mAppCurrentActionList.erase(appId);
+                        {
+                            Core::SafeSyncType<Core::CriticalSection> lock(mAdminLock);
+                            mAppCurrentActionList.erase(appId);
+                        }
                     }
                     else
                     {
-                        appManagerImplInstance->handleOnAppLifecycleStateChanged(appId, appInstanceId, newAppState, oldAppState, Exchange::IAppManager::AppErrorReason::APP_ERROR_NONE);
+                        appManagerImplInstance->handleOnAppLifecycleStateChanged(appId, appInstanceId, newAppState, oldAppState, Exchange::IAppManager::AppErrorReason::APP_ERROR_NONE, true);
                     }
                 }
 
@@ -1415,7 +1429,7 @@ End:
                         AppManagerTelemetryReporting::getInstance().reportAppLaunchErrorTelemetry(appId, errorCode);
                     }
                     appManagerImplInstance->handleOnAppLifecycleStateChanged(appId, appInstanceId, Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED,
-                        currentAppState, errorCode);
+                        currentAppState, errorCode, true);
                     LOGINFO("Notified error event for appId %s: currentAppState=%d errorCode %d", appId.c_str(), static_cast<int>(currentAppState), static_cast<int>(errorCode));
                 }
             }
