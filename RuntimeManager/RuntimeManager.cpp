@@ -66,12 +66,21 @@ namespace WPEFramework
         const string RuntimeManager::Initialize(PluginHost::IShell* service )
         {
             string retMessage = "";
+
+            if (nullptr == service)
+            {
+                SYSLOG(Logging::Startup, (_T("RuntimeManager::Initialize: service is not valid")));
+                return _T("RuntimeManager plugin could not be initialised");
+            }
+
             RDKAM_RECORD_BOOTSTRAP_TIME(service);
 
-            ASSERT(nullptr != service);
-            ASSERT(0 == mConnectionId);
-            ASSERT(nullptr == mCurrentService);
-            ASSERT(nullptr == mRuntimeManagerImpl);
+            // Bail out without touching the existing state, a Deinitialize here would tear it down
+            if ((0 != mConnectionId) || (nullptr != mCurrentService) || (nullptr != mRuntimeManagerImpl))
+            {
+                SYSLOG(Logging::Startup, (_T("RuntimeManager::Initialize: already initialised")));
+                return _T("RuntimeManager plugin is already initialised");
+            }
 
             SYSLOG(Logging::Startup, (_T("RuntimeManager::Initialize: PID=%u"), getpid()));
             mCurrentService = service;
@@ -115,7 +124,11 @@ namespace WPEFramework
 
         void RuntimeManager::Deinitialize(PluginHost::IShell* service)
         {
-            ASSERT(mCurrentService == service);
+            if ((nullptr == service) || (nullptr == mCurrentService) || (mCurrentService != service))
+            {
+                SYSLOG(Logging::Shutdown, (_T("RuntimeManager::Deinitialize: invalid or mismatched service")));
+                return;
+            }
 
             SYSLOG(Logging::Shutdown, (string(_T("RuntimeManager::Deinitialize"))));
 
@@ -129,14 +142,17 @@ namespace WPEFramework
 
                 // Stop processing:
                 RPC::IRemoteConnection* connection = service->RemoteConnection(mConnectionId);
-                VARIABLE_IS_NOT_USED uint32_t result = mRuntimeManagerImpl->Release();
+                uint32_t result = mRuntimeManagerImpl->Release();
 
                 mRuntimeManagerImpl = nullptr;
 
                 // It should have been the last reference we are releasing,
                 // so it should endup in a DESTRUCTION_SUCCEEDED, if not we
                 // are leaking...
-                ASSERT(result == Core::ERROR_DESTRUCTION_SUCCEEDED);
+                if (Core::ERROR_DESTRUCTION_SUCCEEDED != result)
+                {
+                    SYSLOG(Logging::Shutdown, (_T("RuntimeManager::Deinitialize: implementation not destroyed on release, result=%u"), result));
+                }
 
                 // If this was running in a (container) process...
                 if (nullptr != connection)

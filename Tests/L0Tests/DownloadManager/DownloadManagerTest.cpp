@@ -47,6 +47,8 @@ extern uint32_t Test_Shell_DeinitializeUninitialized_NoCrash();
 extern uint32_t Test_Shell_NotificationHandlerOnAppDownloadStatus();
 extern uint32_t Test_Shell_QueryInterfaceVariations();
 extern uint32_t Test_Shell_DeinitializeWithExtraImplReference();
+extern uint32_t Test_Shell_InitializeNullServiceReturnsError();
+extern uint32_t Test_Shell_InitializeTwiceReturnsAlreadyInitialized();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DownloadManager_ImplementationTests.cpp  (Implementation tests)
@@ -59,6 +61,11 @@ extern uint32_t Test_Impl_UnregisterUnknownReturnsError();
 extern uint32_t Test_Impl_MultipleNotificationsRegisterUnregister();
 extern uint32_t Test_Impl_InitializeWithNullService();
 extern uint32_t Test_Impl_InitializeValidServiceAndDeinitialize();
+extern uint32_t Test_Impl_InitializeTwiceReturnsError();
+extern uint32_t Test_Impl_DeinitializeTwiceIsSafe();
+extern uint32_t Test_Impl_DownloadBeforeInitializeReturnsUnavailable();
+extern uint32_t Test_Impl_RegisterUnregisterNullReturnsBadRequest();
+extern uint32_t Test_Impl_RegisterSameNotificationTwiceReturnsError();
 extern uint32_t Test_Impl_InitializeReadsDownloadDir();
 extern uint32_t Test_Impl_InitializeReadsDownloadId();
 extern uint32_t Test_Impl_InitializeExistingDirReturnsNone();
@@ -167,6 +174,8 @@ int main()
     RUN_TEST(Test_Shell_NotificationHandlerOnAppDownloadStatus);
     RUN_TEST(Test_Shell_QueryInterfaceVariations);
     RUN_TEST(Test_Shell_DeinitializeWithExtraImplReference);
+    RUN_TEST(Test_Shell_InitializeNullServiceReturnsError);
+    RUN_TEST(Test_Shell_InitializeTwiceReturnsAlreadyInitialized);
 
     // ── Implementation tests (DownloadManagerImplementation.cpp / .h) ───────
     std::cout << "\n-- Implementation Register/Unregister --" << std::endl;
@@ -176,10 +185,15 @@ int main()
     RUN_TEST(Test_Impl_UnregisterRegisteredNotification);
     RUN_TEST(Test_Impl_UnregisterUnknownReturnsError);
     RUN_TEST(Test_Impl_MultipleNotificationsRegisterUnregister);
+    RUN_TEST(Test_Impl_RegisterUnregisterNullReturnsBadRequest);
+    RUN_TEST(Test_Impl_RegisterSameNotificationTwiceReturnsError);
 
     std::cout << "\n-- Implementation Initialize/Deinitialize --" << std::endl;
     RUN_TEST(Test_Impl_InitializeWithNullService);
     RUN_TEST(Test_Impl_InitializeValidServiceAndDeinitialize);
+    RUN_TEST(Test_Impl_InitializeTwiceReturnsError);
+    RUN_TEST(Test_Impl_DeinitializeTwiceIsSafe);
+    RUN_TEST(Test_Impl_DownloadBeforeInitializeReturnsUnavailable);
     RUN_TEST(Test_Impl_InitializeReadsDownloadDir);
     RUN_TEST(Test_Impl_InitializeReadsDownloadId);
     RUN_TEST(Test_Impl_InitializeExistingDirReturnsNone);

@@ -16,6 +16,15 @@ The **DownloadManager** plugin provides a dedicated HTTP download service with p
 - **Retry Logic**: Automatic retries using the implementation's retry policy
 - **Progress Reporting**: Report download progress to subscribers
 
+### Initialization and Error Handling
+
+Activation fails with a non-empty error message if the implementation cannot
+initialize, including when download thread creation throws `std::system_error`.
+Failed initialization releases acquired service and implementation references;
+downloads are rejected with `Core::ERROR_UNAVAILABLE` until initialization succeeds.
+Null notification pointers and duplicate registrations are rejected with runtime
+checks in both debug and release builds.
+
 ### Interacting Subsystems
 
 | Subsystem | Interaction Type | Purpose |

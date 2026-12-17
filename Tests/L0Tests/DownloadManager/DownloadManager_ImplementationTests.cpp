@@ -260,6 +260,136 @@ uint32_t Test_Impl_InitializeValidServiceAndDeinitialize()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Second Initialize() is rejected (no second downloader thread),
+// and the original instance still deinitializes cleanly
+// ─────────────────────────────────────────────────────────────────────────────
+
+uint32_t Test_Impl_InitializeTwiceReturnsError()
+{
+    L0Test::TestResult tr;
+
+    L0Test::ServiceMock::Config cfg;
+    cfg.internetActive = true;
+    cfg.configLine     = "{\"downloadDir\":\"/tmp/dm_l0_impl_twice\"}";
+    L0Test::ServiceMock svc(cfg);
+
+    auto* impl = CreateImpl();
+
+    const auto first = impl->Initialize(&svc);
+    L0Test::ExpectEqU32(tr, first, WPEFramework::Core::ERROR_NONE,
+        "First Initialize() returns ERROR_NONE");
+
+    if (WPEFramework::Core::ERROR_NONE == first) {
+        L0Test::ExpectEqU32(tr, impl->Initialize(&svc), WPEFramework::Core::ERROR_GENERAL,
+            "Second Initialize() returns ERROR_GENERAL");
+        L0Test::ExpectEqU32(tr, impl->Deinitialize(&svc), WPEFramework::Core::ERROR_NONE,
+            "Deinitialize() succeeds after rejected re-init");
+    }
+
+    impl->Release();
+    return tr.failures;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Repeated Deinitialize() is safe (service release is null-guarded)
+// ─────────────────────────────────────────────────────────────────────────────
+
+uint32_t Test_Impl_DeinitializeTwiceIsSafe()
+{
+    L0Test::TestResult tr;
+
+    L0Test::ServiceMock::Config cfg;
+    cfg.internetActive = true;
+    cfg.configLine     = "{\"downloadDir\":\"/tmp/dm_l0_impl_deinit_twice\"}";
+    L0Test::ServiceMock svc(cfg);
+
+    auto* impl = CreateImpl();
+
+    if (WPEFramework::Core::ERROR_NONE == impl->Initialize(&svc)) {
+        impl->Deinitialize(&svc);
+        const uint32_t releasesAfterFirst = svc.releaseCalls.load();
+
+        impl->Deinitialize(&svc);
+        L0Test::ExpectEqU32(tr, svc.releaseCalls.load(), releasesAfterFirst,
+            "Second Deinitialize() does not release the service again");
+    } else {
+        L0Test::ExpectTrue(tr, true, "Initialize failed (acceptable in isolated env)");
+    }
+
+    impl->Release();
+    return tr.failures;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Download() before Initialize() is rejected (no worker thread running)
+// ─────────────────────────────────────────────────────────────────────────────
+
+uint32_t Test_Impl_DownloadBeforeInitializeReturnsUnavailable()
+{
+    L0Test::TestResult tr;
+
+    auto* impl = CreateImpl();
+
+    WPEFramework::Exchange::IDownloadManager::Options opts{};
+    opts.priority = false; opts.retries = 1; opts.rateLimit = 0;
+    std::string downloadId;
+
+    L0Test::ExpectEqU32(tr, impl->Download("http://example.com/pkg.zip", opts, downloadId),
+        WPEFramework::Core::ERROR_UNAVAILABLE,
+        "Download() before Initialize() returns ERROR_UNAVAILABLE");
+    L0Test::ExpectTrue(tr, downloadId.empty(),
+        "downloadId stays empty when Download() is rejected");
+
+    impl->Release();
+    return tr.failures;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Register/Unregister with nullptr return ERROR_BAD_REQUEST
+// ─────────────────────────────────────────────────────────────────────────────
+
+uint32_t Test_Impl_RegisterUnregisterNullReturnsBadRequest()
+{
+    L0Test::TestResult tr;
+
+    auto* impl = CreateImpl();
+
+    L0Test::ExpectEqU32(tr, impl->Register(nullptr), WPEFramework::Core::ERROR_BAD_REQUEST,
+        "Register(nullptr) returns ERROR_BAD_REQUEST");
+    L0Test::ExpectEqU32(tr, impl->Unregister(nullptr), WPEFramework::Core::ERROR_BAD_REQUEST,
+        "Unregister(nullptr) returns ERROR_BAD_REQUEST");
+
+    impl->Release();
+    return tr.failures;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Registering the same notification twice is rejected
+// ─────────────────────────────────────────────────────────────────────────────
+
+uint32_t Test_Impl_RegisterSameNotificationTwiceReturnsError()
+{
+    L0Test::TestResult tr;
+
+    auto* impl = CreateImpl();
+    L0Test::FakeDownloadNotification notif;
+
+    L0Test::ExpectEqU32(tr, impl->Register(&notif), WPEFramework::Core::ERROR_NONE,
+        "First Register() returns ERROR_NONE");
+    L0Test::ExpectEqU32(tr, impl->Register(&notif), WPEFramework::Core::ERROR_GENERAL,
+        "Second Register() of same notification returns ERROR_GENERAL");
+
+    // Only one registration exists, so one Unregister succeeds and the next fails
+    L0Test::ExpectEqU32(tr, impl->Unregister(&notif), WPEFramework::Core::ERROR_NONE,
+        "Unregister() removes the single registration");
+    L0Test::ExpectEqU32(tr, impl->Unregister(&notif), WPEFramework::Core::ERROR_GENERAL,
+        "Second Unregister() fails (no duplicate was added)");
+
+    impl->Release();
+    return tr.failures;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Initialize reads downloadDir from config line
 // ─────────────────────────────────────────────────────────────────────────────
 uint32_t Test_Impl_InitializeReadsDownloadDir()
