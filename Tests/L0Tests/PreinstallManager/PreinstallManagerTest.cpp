@@ -69,6 +69,7 @@ extern uint32_t Test_Impl_PIM_IsNewerVersion_PrereleaseSuffixStripped();
 extern uint32_t Test_Impl_PIM_IsNewerVersion_BuildMetadataSuffixStripped();
 extern uint32_t Test_Impl_PIM_IsNewerVersion_TwoComponentsInvalid();
 extern uint32_t Test_Impl_PIM_IsNewerVersion_TrailingDotInvalid();
+extern uint32_t Test_Impl_PIM_IsNewerVersion_LeadingDotInvalid();
 extern uint32_t Test_Impl_PIM_IsNewerVersion_DoubleDotInvalid();
 extern uint32_t Test_Impl_PIM_IsNewerVersion_AlphaComponentInvalid();
 extern uint32_t Test_Impl_PIM_IsNewerVersion_FiveComponentsInvalid();
@@ -139,6 +140,7 @@ int main()
         { "Impl_PIM_IsNewerVersion_BuildMetadataSuffixStripped", Test_Impl_PIM_IsNewerVersion_BuildMetadataSuffixStripped },
         { "Impl_PIM_IsNewerVersion_TwoComponentsInvalid",        Test_Impl_PIM_IsNewerVersion_TwoComponentsInvalid        },
         { "Impl_PIM_IsNewerVersion_TrailingDotInvalid",          Test_Impl_PIM_IsNewerVersion_TrailingDotInvalid          },
+        { "Impl_PIM_IsNewerVersion_LeadingDotInvalid",           Test_Impl_PIM_IsNewerVersion_LeadingDotInvalid           },
         { "Impl_PIM_IsNewerVersion_DoubleDotInvalid",            Test_Impl_PIM_IsNewerVersion_DoubleDotInvalid            },
         { "Impl_PIM_IsNewerVersion_AlphaComponentInvalid",       Test_Impl_PIM_IsNewerVersion_AlphaComponentInvalid       },
         { "Impl_PIM_IsNewerVersion_FiveComponentsInvalid",       Test_Impl_PIM_IsNewerVersion_FiveComponentsInvalid       },
