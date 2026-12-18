@@ -784,9 +784,12 @@ namespace Plugin {
     }
 
     Core::hresult PackageManagerImplementation::GetPackagesRequired(
-        const string& packageId, Exchange::IPackageInstaller::IPackageIterator*& packages)
+        const string& packageId, std::vector<Exchange::IPackageInstaller::Package>& packages)
     {
-        packages = nullptr;
+        // Must match "@restrict:32" on GetPackagesRequired in IAppPackageManager.h.
+        static constexpr size_t kMaxRequiredPackages = 32;
+
+        packages.clear();
         if (packageId.empty()) {
             LOGERR("GetPackagesRequired called with an empty package ID");
             return Core::ERROR_INVALID_PARAMETER;
@@ -820,7 +823,14 @@ namespace Plugin {
             return Core::ERROR_GENERAL;
         }
 
-        std::list<Exchange::IPackageInstaller::Package> packageList;
+        if (requiredPackages.size() > kMaxRequiredPackages) {
+            LOGERR("Dependency discovery for %s:%s returned %zu packages; at most %zu are supported",
+                packageId.c_str(), version.c_str(), requiredPackages.size(), kMaxRequiredPackages);
+            return Core::ERROR_GENERAL;
+        }
+
+        std::vector<Exchange::IPackageInstaller::Package> packageList;
+        packageList.reserve(requiredPackages.size());
         for (const auto& dependency : requiredPackages) {
             if (dependency.first.empty() || dependency.second.empty()) {
                 LOGERR("Dependency discovery returned an empty ID or version for %s:%s", packageId.c_str(), version.c_str());
@@ -844,12 +854,8 @@ namespace Plugin {
             packageList.emplace_back(std::move(package));
         }
 
-        packages = Core::Service<RPC::IteratorType<Exchange::IPackageInstaller::IPackageIterator>>::Create<
-            Exchange::IPackageInstaller::IPackageIterator>(packageList);
-        if (nullptr == packages) {
-            LOGERR("Failed to create dependency iterator for %s:%s", packageId.c_str(), version.c_str());
-            return Core::ERROR_GENERAL;
-        }
+        // Only hand the list back on success, so a failed query always leaves it empty.
+        packages = std::move(packageList);
         return Core::ERROR_NONE;
     }
 

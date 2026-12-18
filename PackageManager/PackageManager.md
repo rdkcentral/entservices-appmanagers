@@ -41,10 +41,11 @@ libpackage-sky's existing database runtime selection. The query does not mount,
 extract, or lock packages. Its results exclude the requested application.
 
 AppPackageManager checks the root and each exact dependency ID/version against
-its cache and requires `INSTALLED`. Success returns a valid iterator, including
-an empty iterator when no package dependencies are needed. Missing requirements,
+its cache and requires `INSTALLED`. Success returns a list (`std::vector<Package>`),
+which is empty when no package dependencies are needed. Missing requirements,
 backend failures, invalid dependency metadata, or non-installed dependencies
-fail without returning a partial iterator. HTML can use the device's built-in
+fail and leave the list empty (never a partial list). At most 32 entries are
+returned (`@restrict:32`). HTML can use the device's built-in
 runtime when no package runtime is selected; system applications and runtime
 packages require no runtime companion.
 

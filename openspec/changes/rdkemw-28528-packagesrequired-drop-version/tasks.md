@@ -2,6 +2,7 @@
 
 - [x] 1.1 `apis/AppPackageManager/IAppPackageManager.h`: remove `version` from `PackagesRequired`, update doc comments and `@retval` text.
 - [x] 1.1a Rename to `GetPackagesRequired` (`@text getPackagesRequired`) and move it after `GetConfigForPackage`. Acceptance: signature is `GetPackagesRequired(const string& packageId, IPackageIterator*& requiredPackages)` and is the last method of `IPackageInstaller`. Patch prepared locally, not pushed.
+- [x] 1.1b Return the dependencies as `std::vector<Package>& requiredPackages /* @out @restrict:32 @text packages */` instead of `IPackageIterator*&` (supported by Thunder R4.4 COM-RPC and JSON-RPC generators). Patch prepared locally, not pushed.
 - [ ] 1.2 Merge the apis change, regenerate API docs, then update `INTERFACES_REF` in `.github/workflows/L0-tests.yml`, `L1-tests.yml`, `L2-tests.yml` and `native_full_build.yml` of this repo. Depends on 1.1. (Owner: developer; needs the merged apis commit hash.)
 
 ## 1b. Backend interface (eshelpers)

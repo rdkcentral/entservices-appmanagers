@@ -1,6 +1,6 @@
 ## Context
 
-The widget change added `GetPackagesRequired(packageId, version, IPackageIterator*&)` to check a package's required runtime before `PackageLock`. RALF metadata is registered in `PackageDatabase` with its MIME type in `PackageMetadata.runtime`; the existing `findRuntime` mapping can therefore resolve a RALF app's `application/<type>` runtime to an installed `runtime/<type>` package.
+The widget change added `PackagesRequired(packageId, version, IPackageIterator*&)` (now `GetPackagesRequired(packageId, std::vector<Package>&)`) to check a package's required runtime before `PackageLock`. RALF metadata is registered in `PackageDatabase` with its MIME type in `PackageMetadata.runtime`; the existing `findRuntime` mapping can therefore resolve a RALF app's `application/<type>` runtime to an installed `runtime/<type>` package.
 
 ## Goals / Non-Goals
 
