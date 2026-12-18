@@ -114,6 +114,11 @@ namespace ralf
         addLogNameToOCIConfig(ociConfigRootNode, config.mAppStorageInfo.path, config.mAppId);
         // Add Timezone info
         addTimezoneInfo(ociConfigRootNode);
+        //Finally add the additional URL to the OCI config environment
+        if (!runtimeConfigObject.additionalDataUrl.empty())
+        {
+            addToEnvironment(ociConfigRootNode, "ADDITIONAL_DATA_URL", runtimeConfigObject.additionalDataUrl);
+        }
         // Finally save the modified OCI config to file
         return saveOCIConfigToFile(ociConfigRootNode, config.mUserId, config.mGroupId);
     }
