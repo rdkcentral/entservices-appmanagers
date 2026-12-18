@@ -23,6 +23,9 @@
 #include <interfaces/json/JsonData_LifecycleManagerState.h>
 #include <interfaces/json/JLifecycleManagerState.h>
 #include <semaphore.h>
+#include <algorithm>
+#include <cctype>
+#include <sstream>
 #include "LifecycleManagerTelemetryReporting.h"
 #include "UtilsAppManagerTelemetry.h"
 #include "RuntimeConfigPayload.h"
@@ -31,6 +34,82 @@ namespace WPEFramework
 {
     namespace Plugin
     {
+        namespace
+        {
+            bool hasRuntimeCapability(const std::string& capabilities, const std::string& expectedCapability)
+            {
+                std::istringstream stream(capabilities);
+                std::string token;
+                while (stream.good())
+                {
+                    token.clear();
+                    bool escaped = false;
+                    char ch;
+                    while (stream.get(ch))
+                    {
+                        if (escaped)
+                        {
+                            token.push_back(ch);
+                            escaped = false;
+                        }
+                        else if ('\\' == ch)
+                        {
+                            escaped = true;
+                        }
+                        else if (',' == ch)
+                        {
+                            break;
+                        }
+                        else
+                        {
+                            token.push_back(ch);
+                        }
+                    }
+                    if (escaped)
+                    {
+                        token.push_back('\\');
+                    }
+                    const size_t parameterStart = token.find('=');
+                    if (parameterStart != std::string::npos)
+                    {
+                        token.erase(parameterStart);
+                    }
+
+                    const auto notSpace = [](unsigned char ch) { return !std::isspace(ch); };
+                    token.erase(token.begin(), std::find_if(token.begin(), token.end(), notSpace));
+                    token.erase(std::find_if(token.rbegin(), token.rend(), notSpace).base(), token.end());
+                    std::transform(token.begin(), token.end(), token.begin(),
+                        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                    if (expectedCapability == token)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            bool hasSuspendModeCapability(const std::string& runtimeConfigPayload)
+            {
+                Utils::RuntimeConfigPayload payload;
+                std::string error;
+                if (!payload.Parse(runtimeConfigPayload, error))
+                {
+                    LOGWARN("Unable to parse runtime configuration while checking suspend-mode: %s", error.c_str());
+                    return false;
+                }
+
+                std::string capabilities;
+                bool present = false;
+                if (!payload.GetString("capabilities", capabilities, present, error))
+                {
+                    LOGWARN("Unable to read runtime capabilities while checking suspend-mode: %s", error.c_str());
+                    return false;
+                }
+
+                return present && hasRuntimeCapability(capabilities, "suspend-mode");
+            }
+        }
+
         RDKAM_DEFINE_TELEMETRY_CLIENT(WPEFramework::Plugin::LifecycleManagerTelemetryReporting, "lifecycleManagerBootstrapTime")
 
         SERVICE_REGISTRATION(LifecycleManagerImplementation, 1, 0);
@@ -726,6 +805,28 @@ namespace WPEFramework
 	    bool success = false;
             bool activate = false;
             string errorReason("");
+        // Restart requests (KILL_AND_RUN / KILL_AND_ACTIVATE) keep the existing kill-then-respawn behaviour.
+        // Only plain closes of suspend-mode apps are turned into a PAUSED transition.
+        if ((false == shouldRespawn) &&
+            (true == hasSuspendModeCapability(context->getApplicationLaunchParams().mRuntimeConfigPayload)))
+        {
+                LOGINFO("App %s has suspend-mode capability; requesting PAUSED state", appId.c_str());
+                status = SetTargetAppState(
+                    appInstanceId,
+                    Exchange::ILifecycleManager::LifecycleState::PAUSED,
+                    context->getMostRecentIntent());
+                if (Core::ERROR_NONE == status)
+                {
+                    mAdminLock.Lock();
+                    mPendingRespawns.erase(appInstanceId);
+                    mAdminLock.Unlock();
+                    return status;
+                }
+                // Pausing failed (for example, another state change is pending). Do not leave the
+                // app running after it asked to close: fall back to the normal kill path below.
+                LOGWARN("Failed to pause suspendable app appId=%s status=%d; closing it instead", appId.c_str(), status);
+                status = Core::ERROR_NONE;
+        }
 	    status = KillApp(appInstanceId, errorReason, success); 
 	    if ((Core::ERROR_NONE != status) || (false == success))
 	    {
