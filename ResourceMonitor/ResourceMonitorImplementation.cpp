@@ -379,7 +379,6 @@ namespace WPEFramework {
             uint64_t value = 0;
             std::string unit = "";
 
-            LOGINFO("Entering GetMemInfo()");
             std::ifstream file("/proc/meminfo");
 
             if (!file.is_open()) {
@@ -399,9 +398,6 @@ namespace WPEFramework {
                 }
             }
 
-            LOGINFO("MemAvailable = %llu KiB",static_cast<unsigned long long>(memAvailable));
-            LOGINFO("SwapFree = %llu KiB",static_cast<unsigned long long>(swapFree));
-            LOGINFO("SwapTotal=%llu KiB",static_cast<unsigned long long>(swapTotal));
             return Core::ERROR_NONE;
         }
 
@@ -430,7 +426,6 @@ namespace WPEFramework {
                     return Core::ERROR_BAD_REQUEST;
             }
 
-            LOGINFO("Entering GetPsiMetrics()");
             value = 0.0;
             total = 0;
             if (!_config.PsiCheckingEnabled())
@@ -551,8 +546,6 @@ namespace WPEFramework {
         uint64_t directoryUsedBytes = 0;
         uint64_t quotaRemaining = 0;
         uint64_t filesystemAvailable = 0;
-
-        LOGINFO("Entering GetFlashSpace()");
     
         // Ensure directory exists
         if (0 != mkdir(mountPoint.c_str(), 0744)) {
@@ -588,13 +581,6 @@ namespace WPEFramework {
         quotaRemaining = (used >= total) ? 0 : (total - used);
         filesystemAvailable = static_cast<uint64_t>(vfs.f_bavail) * static_cast<uint64_t>(vfs.f_frsize);
         available = std::min(quotaRemaining, filesystemAvailable);
-    
-        LOGINFO("Flash mount point=%s Total=%llu Used=%llu Available=%llu",
-            mountPoint.c_str(),
-            static_cast<unsigned long long>(total),
-            static_cast<unsigned long long>(used),
-            static_cast<unsigned long long>(available));
-
         return Core::ERROR_NONE;
         }
 
@@ -605,8 +591,6 @@ namespace WPEFramework {
             uint64_t comprDataSize = 0;
             swapUsed = 0;
             memUsedTotal = 0;
-            LOGINFO("Entering GetSwapUsed()");
-
             // Read orig_data_size from mm_stat
             std::ifstream mmStat("/sys/block/zram0/mm_stat");
 
@@ -621,9 +605,6 @@ namespace WPEFramework {
             }
 
             swapUsed = origDataSize;
-            LOGINFO("SwapUsed = %llu bytes, MemUsedTotal = %llu bytes",
-                static_cast<unsigned long long>(swapUsed),
-                static_cast<unsigned long long>(memUsedTotal));
             return Core::ERROR_NONE;
         }
 
@@ -644,7 +625,6 @@ namespace WPEFramework {
             uint64_t flashAvailable = 0;
             Core::hresult result;
 
-            LOGINFO("Entering GetStats");
             memset(&stats, 0, sizeof(stats));
             result = GetMemInfo(memAvailable, swapFree, swapTotal);
             if (result != Core::ERROR_NONE) {
@@ -714,7 +694,6 @@ namespace WPEFramework {
                 _peakFlashSpaceUsed = flashUsed;
             }
             stats.peakFlashSpaceUsed = _peakFlashSpaceUsed;
-            LOGINFO("Leaving GetStats");
             return Core::ERROR_NONE;
         }
 
@@ -739,7 +718,6 @@ namespace WPEFramework {
 
                 if (_config.PsiCheckingEnabled()) {
                     const uint32_t psiResult = GetPsiMetrics("", psiFullAvg60, total);
-                    LOGINFO("GOT PSI metrics!");
                     if (psiResult != Core::ERROR_NONE) {
                         LOGERR("Reactive monitor: GetPsiMetrics failed");
                     }
@@ -769,7 +747,6 @@ namespace WPEFramework {
             std::string evictionAction;
             bool psiEvictionCandidate = false;
 
-            LOGINFO("Low_memory_warning_enabled=%u", _config.LowMemoryWarningsEnabled());
             if (_config.LowMemoryWarningsEnabled()) {
                 LOGINFO("INFO memAvailable=%llu", static_cast<unsigned long long>(memAvailable));
                 if (memInfoValid) {
