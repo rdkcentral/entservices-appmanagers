@@ -282,7 +282,7 @@ class MockPackageInstaller final : public WPEFramework::Exchange::IPackageInstal
 public:
     using Package = WPEFramework::Exchange::IPackageInstaller::Package;
     using ListHandler = std::function<WPEFramework::Core::hresult(IPackageIterator*&)>;
-    using DependenciesHandler = std::function<WPEFramework::Core::hresult(const string&, IPackageIterator*&)>;
+    using DependenciesHandler = std::function<WPEFramework::Core::hresult(const string&, std::vector<Package>&)>;
     using ConfigHandler = std::function<WPEFramework::Core::hresult(const string&, string&, string&, std::string&)>;
 
     MockPackageInstaller()
@@ -351,14 +351,14 @@ public:
         return WPEFramework::Core::ERROR_NONE;
     }
 
-    WPEFramework::Core::hresult GetPackagesRequired(const string& packageId, IPackageIterator*& packages) override
+    WPEFramework::Core::hresult GetPackagesRequired(const string& packageId, std::vector<Package>& packages) override
     {
         getPackagesRequiredCount++;
         if (dependenciesHandler) {
             return dependenciesHandler(packageId, packages);
         }
-        packages = CreatePackageIterator(requiredPackages);
-        return (nullptr != packages) ? WPEFramework::Core::ERROR_NONE : WPEFramework::Core::ERROR_GENERAL;
+        packages = requiredPackages;
+        return WPEFramework::Core::ERROR_NONE;
     }
 
     WPEFramework::Core::hresult PackageState(const string&, InstallState&) override

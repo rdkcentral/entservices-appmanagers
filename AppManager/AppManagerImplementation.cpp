@@ -1739,17 +1739,13 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
         {
             checkInstallDetails(appId, installed, packageData.version, packageList);
             if (installed && !packageData.version.empty()) {
-                Exchange::IPackageInstaller::IPackageIterator* dependencies = nullptr;
+                std::vector<Exchange::IPackageInstaller::Package> dependencies;
                 dependencyStatus = mPackageManagerInstallerObject->GetPackagesRequired(appId, dependencies);
                 if (Core::ERROR_NONE != dependencyStatus) {
                     LOGERR("Failed to query dependencies for app %s:%s: status=%d",
                         appId.c_str(), packageData.version.c_str(), dependencyStatus);
-                } else if (nullptr == dependencies) {
-                    LOGERR("Dependency query returned a null iterator for app %s:%s", appId.c_str(), packageData.version.c_str());
-                    dependencyStatus = Core::ERROR_GENERAL;
                 } else {
-                    Exchange::IPackageInstaller::Package dependency;
-                    while (dependencies->Next(dependency)) {
+                    for (const auto& dependency : dependencies) {
                         if (dependency.packageId.empty() || dependency.version.empty() ||
                             (Exchange::IPackageInstaller::InstallState::INSTALLED != dependency.state)) {
                             LOGERR("Required package %s:%s for app %s is invalid or not installed",
@@ -1758,9 +1754,6 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
                             break;
                         }
                     }
-                }
-                if (nullptr != dependencies) {
-                    dependencies->Release();
                 }
             }
         }

@@ -163,11 +163,9 @@ protected:
         mPackageManagerMock = new NiceMock<PackageManagerMock>;
         mPackageInstallerMock = new NiceMock<PackageInstallerMock>;
         ON_CALL(*mPackageInstallerMock, GetPackagesRequired(::testing::_, ::testing::_))
-            .WillByDefault([](const string&, Exchange::IPackageInstaller::IPackageIterator*& packages) {
-                const std::list<Exchange::IPackageInstaller::Package> dependencies;
-                packages = Core::Service<RPC::IteratorType<Exchange::IPackageInstaller::IPackageIterator>>::Create<
-                    Exchange::IPackageInstaller::IPackageIterator>(dependencies);
-                return (nullptr != packages) ? Core::ERROR_NONE : Core::ERROR_GENERAL;
+            .WillByDefault([](const string&, std::vector<Exchange::IPackageInstaller::Package>& packages) {
+                packages.clear();   // no dependencies by default
+                return Core::ERROR_NONE;
             });
         mStorageManagerMock = new NiceMock<StorageManagerMock>;
         mStore2Mock = new NiceMock<Store2Mock>;

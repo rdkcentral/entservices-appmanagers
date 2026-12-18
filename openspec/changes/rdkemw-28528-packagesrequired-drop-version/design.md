@@ -15,7 +15,7 @@ LaunchApp(appId)
             root must be INSTALLED
             -> IPackageImpl::GetPackagesRequired(appId, version, NameValues)   (backend renamed, keeps version)
             <- exact dependency ID/version pairs, each checked INSTALLED
-  <- IPackageIterator (may be empty)
+  <- std::vector<Package> (may be empty)
   -> validate entries -> enqueue launch
 ```
 
@@ -33,25 +33,26 @@ After:
 {"jsonrpc":"2.0","id":1,"method":"org.rdk.AppPackageManager.getPackagesRequired","params":{"packageId":"CobaltApp"}}
 ```
 
-Response is unchanged (existing `Package` iterator schema):
+Response is unchanged: a JSON array of `Package` objects (now produced from a `std::vector<Package>` instead of an iterator):
 
 ```json
 {"jsonrpc":"2.0","id":1,"result":[{"packageId":"CobaltRuntime","version":"2.0","state":"INSTALLED","digest":"","sizeKb":0,"packageType":"runtime"}]}
 ```
 
-COM-RPC: `Core::hresult GetPackagesRequired(const string& packageId, IPackageIterator*& requiredPackages /* @out @text packages */)`, declared after `GetConfigForPackage` so the existing `IPackageInstaller` method order (and COM-RPC method indices) is unchanged.
+COM-RPC: `Core::hresult GetPackagesRequired(const string& packageId, std::vector<Package>& requiredPackages /* @out @restrict:32 @text packages */)`, declared after `GetConfigForPackage` so the existing `IPackageInstaller` method order (and COM-RPC method indices) is unchanged.
 
 ## Error contract
 
 | Condition | Result | `packages` |
 |---|---|---|
-| Empty `packageId` | `ERROR_INVALID_PARAMETER` | null |
-| Cache not initialised | `ERROR_UNAVAILABLE` | null |
-| Package ID never seen by PackageManager | `ERROR_INVALID_PARAMETER` | null |
-| Package known but no installed version (e.g. uninstalled, install failed) | `ERROR_GENERAL` | null |
-| Installed version is `UNINSTALL_BLOCKED`, not `INSTALLED` | `ERROR_GENERAL` | null |
-| Backend failure / bad or not-installed dependency | `ERROR_GENERAL` | null |
-| Success | `ERROR_NONE` | valid, possibly empty |
+| Empty `packageId` | `ERROR_INVALID_PARAMETER` | empty |
+| Cache not initialised | `ERROR_UNAVAILABLE` | empty |
+| Package ID never seen by PackageManager | `ERROR_INVALID_PARAMETER` | empty |
+| Package known but no installed version (e.g. uninstalled, install failed) | `ERROR_GENERAL` | empty |
+| Installed version is `UNINSTALL_BLOCKED`, not `INSTALLED` | `ERROR_GENERAL` | empty |
+| Backend failure / bad or not-installed dependency | `ERROR_GENERAL` | empty |
+| Backend returns more than 32 dependencies | `ERROR_GENERAL` | empty |
+| Success | `ERROR_NONE` | list, possibly empty |
 
 "Known but not installed" mirrors `Config`: an ID that appears in `mState` or `mLastInstallState` is not an invalid parameter.
 

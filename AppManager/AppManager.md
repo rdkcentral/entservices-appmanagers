@@ -40,9 +40,9 @@ The **AppManager** plugin serves as the primary entry point for application mana
 
 `LaunchApp` first selects an `INSTALLED` application version from `ListPackages`,
 then calls `IPackageInstaller::GetPackagesRequired(appId, packages)` before
-queuing launch work (no version is passed; AppPackageManager uses the installed version). A failed query, null iterator, invalid dependency identity,
+queuing launch work (no version is passed; AppPackageManager uses the installed version). A failed query, invalid dependency identity,
 or dependency state other than `INSTALLED` causes a synchronous failure.
-A valid empty iterator permits applications without package dependencies.
+An empty list on success permits applications without package dependencies.
 
 The widget backend resolves its runtime package using the same database lookup
 as package locking; built-in runtimes retain their existing exceptions. General

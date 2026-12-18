@@ -2847,7 +2847,7 @@ uint32_t Test_AM_LaunchAppDependencyFailures()
     using Installer = WPEFramework::Exchange::IPackageInstaller;
     struct Case {
         WPEFramework::Core::hresult status;
-        bool returnIterator;
+        bool returnDependency;
         const char* dependencyId;
         const char* dependencyVersion;
         Installer::InstallState state;
@@ -2855,7 +2855,7 @@ uint32_t Test_AM_LaunchAppDependencyFailures()
     const Case cases[] = {
         { WPEFramework::Core::ERROR_GENERAL, false, "runtime", "2.0", Installer::InstallState::INSTALLED },
         { WPEFramework::Core::ERROR_GENERAL, true, "runtime", "2.0", Installer::InstallState::INSTALLED },
-        { WPEFramework::Core::ERROR_NONE, false, "runtime", "2.0", Installer::InstallState::INSTALLED },
+        // (ERROR_NONE with an empty list now means "no dependencies" and is a valid launch, so it is not a failure case.)
         { WPEFramework::Core::ERROR_NONE, true, "runtime", "2.0", Installer::InstallState::UNINSTALLED },
         { WPEFramework::Core::ERROR_NONE, true, "runtime", "2.0", Installer::InstallState::INSTALLING },
         { WPEFramework::Core::ERROR_NONE, true, "runtime", "2.0", Installer::InstallState::UNINSTALL_BLOCKED },
@@ -2870,15 +2870,15 @@ uint32_t Test_AM_LaunchAppDependencyFailures()
         app.version = "1.0";
         app.state = Installer::InstallState::INSTALLED;
         installer.installedPackages.push_back(app);
-        installer.dependenciesHandler = [&tr, &testCase](const string& appId, Installer::IPackageIterator*& packages) {
+        installer.dependenciesHandler = [&tr, &testCase](const string& appId, std::vector<Installer::Package>& packages) {
             L0Test::ExpectEqStr(tr, appId, "app.dependency.failure", "Dependencies are queried for the selected app");
-            packages = nullptr;
-            if (testCase.returnIterator) {
+            packages.clear();
+            if (testCase.returnDependency) {
                 Installer::Package dependency {};
                 dependency.packageId = testCase.dependencyId;
                 dependency.version = testCase.dependencyVersion;
                 dependency.state = testCase.state;
-                packages = L0Test::CreatePackageIterator({ dependency });
+                packages.push_back(dependency);
             }
             return testCase.status;
         };

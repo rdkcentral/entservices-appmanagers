@@ -308,9 +308,9 @@ public:
         return WPEFramework::Core::ERROR_GENERAL;
     }
 
-    WPEFramework::Core::hresult GetPackagesRequired(const string&, IPackageIterator*& packages) override
+    WPEFramework::Core::hresult GetPackagesRequired(const string&, std::vector<Package>& packages) override
     {
-        packages = nullptr;
+        packages.clear();
         return WPEFramework::Core::ERROR_NOT_SUPPORTED;
     }
 
