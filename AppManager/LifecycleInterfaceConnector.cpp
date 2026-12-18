@@ -1327,6 +1327,7 @@ End:
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_PAUSED == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_SUSPENDED == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_HIBERNATED == newAppState) ||
+                                       (Exchange::IAppManager::AppLifecycleState::APP_STATE_TERMINATING == newAppState) ||
                                        (Exchange::IAppManager::AppLifecycleState::APP_STATE_UNLOADED == newAppState));
 
                 LOGINFO("shouldNotify %d for Appstate %u", shouldNotify, newAppState);
