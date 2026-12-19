@@ -180,10 +180,26 @@ namespace packagemanager
             configMetadata.capabilities = "dial-app,wan-lan,thunder,fkps";
             configMetadata.runtimeType = "";
             configMetadata.mimeType = "application/vnd.rdk-app.dac.native";
+            if ("DependencyRuntime" == packageId) {
+                configMetadata.mimeType = "runtime/cobalt";
+            }
             configMetadata.md5Hash = "dummy-md5-" + packageId + "-" + version;
             return SUCCESS;
         }
         virtual Result Uninstall(const std::string &packageId) { return SUCCESS; }
+
+        virtual Result GetPackagesRequired(const std::string &packageId, const std::string &version, NameValues &packages) {
+            packages.clear();
+            if (packageId.empty() || version.empty() || ("DependencyFailApp" == packageId)) {
+                return FAILED;
+            }
+            if ("DependencyApp" == packageId) {
+                packages.emplace_back("DependencyRuntime", "2.0");
+            } else if ("InvalidDependencyApp" == packageId) {
+                packages.emplace_back("DependencyRuntime", "");
+            }
+            return SUCCESS;
+        }
 
         // Test hook: when PACKAGEMANAGER_TEST_RALF_PKG_PATH is set, Lock() reports it as ralfPkgPath,
         // as RALF libpackage does. An environment variable works across the test and plugin libraries.
@@ -227,6 +243,10 @@ namespace packagemanager
                 }
             } else if (packageId == "UpgradeRejectApp") {
                 version = (fileLocator.find("reject_2") != std::string::npos) ? "2.0.0" : "1.0.0";
+            } else if (packageId == "DependencyRuntime") {
+                // Install() no longer takes a version, so the locator selects it: "runtime_2" is the
+                // exact version DependencyApp requires (see GetPackagesRequired above); anything else is a wrong version.
+                version = (fileLocator.find("runtime_2") != std::string::npos) ? "2.0" : "1.0";
             } else {
                 version = "1.0.0";
             }
