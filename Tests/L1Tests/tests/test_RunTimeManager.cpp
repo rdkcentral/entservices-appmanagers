@@ -1123,6 +1123,66 @@ TEST_F(RuntimeManagerTest, RunCreateExtraMountsFromCapabilities)
     EXPECT_EQ(0, remove(extraMountSource.c_str()));
 }
 
+/* Test Case for RunTelemetry2CapabilityMountsRtrouted
+ *
+ * Launches a SYSTEM app (VPU disabled) declaring the telemetry2.0 capability
+ * Verifies the generated Dobby spec bind-mounts /tmp/rtrouted into the container
+ */
+TEST_F(RuntimeManagerTest, RunTelemetry2CapabilityMountsRtrouted)
+{
+    string appInstanceId("youTube");
+    std::vector<uint32_t> portList = {10, 20};
+    std::vector<std::string> pathsList = {"/tmp", "/opt"};
+    std::vector<std::string> debugSettingsList = {"MIL", "INFO"};
+
+    auto portsIterator = Core::Service<RPC::IteratorType<WPEFramework::Exchange::IRuntimeManager::IValueIterator>>::Create<WPEFramework::Exchange::IRuntimeManager::IValueIterator>(portList);
+    auto pathsListIterator = Core::Service<RPC::IteratorType<WPEFramework::Exchange::IRuntimeManager::IStringIterator>>::Create<WPEFramework::Exchange::IRuntimeManager::IStringIterator>(pathsList);
+    auto debugSettingsIterator = Core::Service<RPC::IteratorType<WPEFramework::Exchange::IRuntimeManager::IStringIterator>>::Create<WPEFramework::Exchange::IRuntimeManager::IStringIterator>(debugSettingsList);
+
+    const std::string rtroutedPath = "/tmp/rtrouted";
+    const bool rtroutedPreExisting = (0 == access(rtroutedPath.c_str(), F_OK));
+    if (!rtroutedPreExisting)
+    {
+        std::ofstream placeholder(rtroutedPath);
+        ASSERT_TRUE(placeholder.is_open()) << "Failed to create /tmp/rtrouted placeholder";
+    }
+
+    WPEFramework::Plugin::RuntimeConfiguration runtimeConfig;
+    runtimeConfig.envVariables = { "XDG_RUNTIME_DIR=/tmp", "WAYLAND_DISPLAY=main" };
+    runtimeConfig.appPath = "/var/runTimeManager";
+    runtimeConfig.runtimePath = "/tmp/runTimeManager";
+    runtimeConfig.systemMemoryLimit = 512;
+    runtimeConfig.command ="SkyBrowserLauncher";
+    runtimeConfig.appType = "SYSTEM";
+    runtimeConfig.capabilities = "dial-app,telemetry2.0";
+
+    EXPECT_EQ(true, createResources());
+
+    EXPECT_CALL(*mociContainerMock, StartContainerFromDobbySpec(TEST_APP_CONTAINER_ID, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .Times(1)
+        .WillOnce(::testing::Invoke(
+            [&](const string&, const string& spec, const string&, const string&, int32_t& descriptor, bool& success, string& errorReason) {
+                EXPECT_NE(std::string::npos, spec.find("\"destination\":\"/tmp/rtrouted\""));
+                EXPECT_NE(std::string::npos, spec.find("\"vpu\":{\"enable\":false}"));
+                descriptor = 100;
+                success = true;
+                errorReason = "No Error";
+                return WPEFramework::Core::ERROR_NONE;
+          }));
+
+    ON_CALL(*mWindowManagerMock, CreateDisplay(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+            .WillByDefault(::testing::Return(Core::ERROR_NONE));
+
+    const auto runStatus = interface->Run(appInstanceId, appInstanceId, 10, 10, portsIterator, pathsListIterator, debugSettingsIterator, RuntimeConfigurationPayload(runtimeConfig));
+    EXPECT_TRUE((runStatus == Core::ERROR_NONE) || (runStatus == Core::ERROR_GENERAL));
+
+    releaseResources();
+    if (!rtroutedPreExisting)
+    {
+        EXPECT_EQ(0, remove(rtroutedPath.c_str()));
+    }
+}
+
 /* Test Case for RunReadfromAIConfigFile
  *
  * Creates a mock config.ini with various runtime parameters in /opt/demo
