@@ -3239,8 +3239,15 @@ TEST_F(AppManagerTest, OnApplicationStateChangedSuccess)
     status = createResources();
     EXPECT_EQ(Core::ERROR_NONE, status);
     uint32_t signalled = AppManager_StateInvalid;
+    ExpectedAppLifecycleEvent expectedEvent;
+    expectedEvent.appId = "YouTube";
+    expectedEvent.appInstanceId = "12345678-1234-1234-1234-123456789012";
+    expectedEvent.newState = Exchange::IAppManager::AppLifecycleState::APP_STATE_TERMINATING;
+    expectedEvent.oldState = Exchange::IAppManager::AppLifecycleState::APP_STATE_ACTIVE;
+    expectedEvent.errorReason = Exchange::IAppManager::AppErrorReason::APP_ERROR_NONE;
     Core::Sink<NotificationHandler> notification;
     mAppManagerImpl->Register(&notification);
+    notification.SetExpectedEvent(expectedEvent);
 
     ASSERT_NE(mLifecycleManagerStateNotification_cb, nullptr)
         << "LifecycleManagerState notification callback is not registered";
@@ -3254,7 +3261,7 @@ TEST_F(AppManagerTest, OnApplicationStateChangedSuccess)
     );
     /* Ensure that the OnAppLifecycleStateChanged callback is not called/invoked */
     signalled = notification.WaitForRequestStatus(JOB_DRAIN_TIMEOUT, AppManager_onAppLifecycleStateChanged);
-    EXPECT_FALSE(signalled & AppManager_onAppLifecycleStateChanged);
+    EXPECT_TRUE(signalled & AppManager_onAppLifecycleStateChanged);
 
     mAppManagerImpl->Unregister(&notification);
     if(status == Core::ERROR_NONE) {
