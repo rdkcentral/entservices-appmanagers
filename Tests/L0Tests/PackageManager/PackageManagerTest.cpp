@@ -13,6 +13,9 @@ extern uint32_t Test_PM_Impl_DownloaderRegisterUnregister();
 extern uint32_t Test_PM_Impl_InstallerRegisterUnregister();
 extern uint32_t Test_PM_Impl_UnregisterUnknownNotification();
 extern uint32_t Test_PM_Impl_ListPackagesAndPackageStateForDummyData();
+extern uint32_t Test_PM_Impl_GetPackagesRequired();
+extern uint32_t Test_PM_Impl_GetPackagesRequiredErrors();
+extern uint32_t Test_PM_Impl_GetPackagesRequiredCacheUnavailable();
 extern uint32_t Test_PM_Impl_SystemApplicationClassification();
 extern uint32_t Test_PM_Impl_ConfigAndGetConfigForPackageEmptyLocator();
 extern uint32_t Test_PM_Impl_RuntimeConfigPayloadSerialization();
@@ -93,6 +96,9 @@ int main()
         { "PM_Impl_InstallerRegisterUnregister", Test_PM_Impl_InstallerRegisterUnregister },
         { "PM_Impl_UnregisterUnknownNotification", Test_PM_Impl_UnregisterUnknownNotification },
         { "PM_Impl_ListPackagesAndPackageStateForDummyData", Test_PM_Impl_ListPackagesAndPackageStateForDummyData },
+        { "PM_Impl_GetPackagesRequired", Test_PM_Impl_GetPackagesRequired },
+        { "PM_Impl_GetPackagesRequiredErrors", Test_PM_Impl_GetPackagesRequiredErrors },
+        { "PM_Impl_GetPackagesRequiredCacheUnavailable", Test_PM_Impl_GetPackagesRequiredCacheUnavailable },
         { "PM_Impl_SystemApplicationClassification", Test_PM_Impl_SystemApplicationClassification },
         { "PM_Impl_ConfigAndGetConfigForPackageEmptyLocator", Test_PM_Impl_ConfigAndGetConfigForPackageEmptyLocator },
         { "PM_Impl_RuntimeConfigPayloadSerialization", Test_PM_Impl_RuntimeConfigPayloadSerialization },
