@@ -3239,8 +3239,15 @@ TEST_F(AppManagerTest, OnApplicationStateChangedSuccess)
     status = createResources();
     EXPECT_EQ(Core::ERROR_NONE, status);
     uint32_t signalled = AppManager_StateInvalid;
+    ExpectedAppLifecycleEvent expectedEvent;
+    expectedEvent.appId = "YouTube";
+    expectedEvent.appInstanceId = "12345678-1234-1234-1234-123456789012";
+    expectedEvent.newState = Exchange::IAppManager::AppLifecycleState::APP_STATE_TERMINATING;
+    expectedEvent.oldState = Exchange::IAppManager::AppLifecycleState::APP_STATE_ACTIVE;
+    expectedEvent.errorReason = Exchange::IAppManager::AppErrorReason::APP_ERROR_NONE;
     Core::Sink<NotificationHandler> notification;
     mAppManagerImpl->Register(&notification);
+    notification.SetExpectedEvent(expectedEvent);
 
     ASSERT_NE(mLifecycleManagerStateNotification_cb, nullptr)
         << "LifecycleManagerState notification callback is not registered";
@@ -3254,7 +3261,7 @@ TEST_F(AppManagerTest, OnApplicationStateChangedSuccess)
     );
     /* Ensure that the OnAppLifecycleStateChanged callback is not called/invoked */
     signalled = notification.WaitForRequestStatus(JOB_DRAIN_TIMEOUT, AppManager_onAppLifecycleStateChanged);
-    EXPECT_FALSE(signalled & AppManager_onAppLifecycleStateChanged);
+    EXPECT_TRUE(signalled & AppManager_onAppLifecycleStateChanged);
 
     mAppManagerImpl->Unregister(&notification);
     if(status == Core::ERROR_NONE) {
@@ -5459,15 +5466,23 @@ TEST_P(AppCrashCleanupTest, CleanupRetainsCrashStateWithoutReportingCompletedLau
             AppManager_onAppLifecycleStateChanged);
         mAppManagerImpl->Unregister(&notification);
     }
-    expected.oldState = Exchange::IAppManager::APP_STATE_TERMINATING;
-    expected.newState = Exchange::IAppManager::APP_STATE_UNLOADED;
-    expected.errorReason = Exchange::IAppManager::APP_ERROR_ABORT;
+    expected.oldState = crashState == Exchange::ILifecycleManager::ACTIVE ? Exchange::IAppManager::APP_STATE_PAUSED :
+        static_cast<Exchange::IAppManager::AppLifecycleState>(crashState);
+    expected.newState = Exchange::IAppManager::APP_STATE_TERMINATING;
+    expected.errorReason = Exchange::IAppManager::APP_ERROR_NONE;
     notification.SetExpectedEvent(expected);
     mAppManagerImpl->Register(&notification);
     mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
         APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE,
         crashState == Exchange::ILifecycleManager::ACTIVE ? Exchange::ILifecycleManager::PAUSED : crashState,
         Exchange::ILifecycleManager::TERMINATING, "unexpectedTermination");
+        ASSERT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged) &
+        AppManager_onAppLifecycleStateChanged);
+
+    expected.oldState = Exchange::IAppManager::APP_STATE_TERMINATING;
+    expected.newState = Exchange::IAppManager::APP_STATE_UNLOADED;
+    expected.errorReason = Exchange::IAppManager::APP_ERROR_ABORT;
+    notification.SetExpectedEvent(expected);
     mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
         APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::TERMINATING,
         Exchange::ILifecycleManager::UNLOADED, "unexpectedTermination");
@@ -5501,14 +5516,21 @@ TEST_F(AppCrashedTelemetryTest, StartupCleanupReportsLaunchAbortButNotAppCrash)
     ExpectedAppLifecycleEvent expected;
     expected.appId = APPMANAGER_APP_ID;
     expected.appInstanceId = APPMANAGER_APP_INSTANCE;
-    expected.oldState = Exchange::IAppManager::APP_STATE_TERMINATING;
-    expected.newState = Exchange::IAppManager::APP_STATE_UNLOADED;
-    expected.errorReason = Exchange::IAppManager::APP_ERROR_ABORT;
+    expected.oldState = Exchange::IAppManager::APP_STATE_INITIALIZING;
+    expected.newState = Exchange::IAppManager::APP_STATE_TERMINATING;
+    expected.errorReason = Exchange::IAppManager::APP_ERROR_NONE;
     notification.SetExpectedEvent(expected);
     mAppManagerImpl->Register(&notification);
     mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
         APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::INITIALIZING,
         Exchange::ILifecycleManager::TERMINATING, "unexpectedTermination");
+    ASSERT_TRUE(notification.WaitForRequestStatus(TIMEOUT, AppManager_onAppLifecycleStateChanged) &
+        AppManager_onAppLifecycleStateChanged);
+
+    expected.oldState = Exchange::IAppManager::APP_STATE_TERMINATING;
+    expected.newState = Exchange::IAppManager::APP_STATE_UNLOADED;
+    expected.errorReason = Exchange::IAppManager::APP_ERROR_ABORT;
+    notification.SetExpectedEvent(expected);
     mLifecycleManagerStateNotification_cb->OnAppLifecycleStateChanged(
         APPMANAGER_APP_ID, APPMANAGER_APP_INSTANCE, Exchange::ILifecycleManager::TERMINATING,
         Exchange::ILifecycleManager::UNLOADED, "unexpectedTermination");
