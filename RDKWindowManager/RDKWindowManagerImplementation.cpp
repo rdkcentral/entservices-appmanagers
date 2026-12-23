@@ -761,6 +761,36 @@ Core::hresult RDKWindowManagerImplementation::CreateDisplay(const string &client
     return status;
 }
 
+Core::hresult RDKWindowManagerImplementation::CloseDisplay(const string& clientId)
+{
+    if (clientId.empty())
+    {
+        LOGERR("CloseDisplay: clientId is empty");
+        return Core::ERROR_GENERAL;
+    }
+
+    Core::hresult status = Core::ERROR_GENERAL;
+    const bool lockAcquired = lockRdkWindowManagerMutex();
+    if (lockAcquired)
+    {
+        if (CompositorController::kill(clientId))
+        {
+            status = Core::ERROR_NONE;
+        }
+        else
+        {
+            LOGERR("CloseDisplay failed for clientId=%s", clientId.c_str());
+        }
+        gRdkWindowManagerMutex.unlock();
+    }
+    else
+    {
+        LOGERR("Failed to acquire RDKWindowManager mutex in CloseDisplay");
+    }
+
+    return status;
+}
+
 /***
  * @brief Get the list of connected application clients.
  * Returns a list of application IDs currently connected to the window manager.
