@@ -40,6 +40,7 @@ public:
          const uint32_t ownerId, const uint32_t groupId,
          const bool topmost, const bool focus, const string& capabilities),
         (override));
+    MOCK_METHOD(WPEFramework::Core::hresult, CloseDisplay, (const string& clientId), (override));
     MOCK_METHOD(WPEFramework::Core::hresult, GetApps, (WPEFramework::Exchange::IRDKWindowManager::IStringIterator*& appsIds), (const, override));
     MOCK_METHOD(WPEFramework::Core::hresult, AddKeyIntercept, (const string &intercept), (override));
     MOCK_METHOD(WPEFramework::Core::hresult, AddKeyIntercepts, (const string &clientId, const string &intercepts), (override));
