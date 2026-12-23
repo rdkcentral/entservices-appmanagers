@@ -420,6 +420,11 @@ bool CompositorController::createDisplay(const std::string&, const std::string&,
     return S().createDisplayResult;
 }
 
+bool CompositorController::kill(const std::string&)
+{
+    return true;
+}
+
 bool CompositorController::addListener(const std::string&, std::shared_ptr<RdkWindowManagerEventListener>)
 {
     return true;
