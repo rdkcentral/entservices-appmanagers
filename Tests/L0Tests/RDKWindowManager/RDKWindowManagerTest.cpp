@@ -25,6 +25,7 @@ extern uint32_t Test_RDKWM_Impl_KeyListenerAndInjectionPaths();
 extern uint32_t Test_RDKWM_Impl_KeyRepeatAndInputEvents();
 extern uint32_t Test_RDKWM_Impl_LastKeyInfoAndScreenshotEvent();
 extern uint32_t Test_RDKWM_Impl_CreateDisplayAndEventVariants();
+extern uint32_t Test_RDKWM_Impl_CloseDisplayValidationAndSuccess();
 extern uint32_t Test_RDKWM_Impl_InterceptsAndInactivityBranches();
 extern uint32_t Test_RDKWM_Impl_ErrorPathMatrix();
 
@@ -52,6 +53,7 @@ int main()
         { "RDKWM_Impl_KeyRepeatAndInputEvents", Test_RDKWM_Impl_KeyRepeatAndInputEvents },
         { "RDKWM_Impl_LastKeyInfoAndScreenshotEvent", Test_RDKWM_Impl_LastKeyInfoAndScreenshotEvent },
         { "RDKWM_Impl_CreateDisplayAndEventVariants", Test_RDKWM_Impl_CreateDisplayAndEventVariants },
+        { "RDKWM_Impl_CloseDisplayValidationAndSuccess", Test_RDKWM_Impl_CloseDisplayValidationAndSuccess },
         { "RDKWM_Impl_InterceptsAndInactivityBranches", Test_RDKWM_Impl_InterceptsAndInactivityBranches },
         { "RDKWM_Impl_ErrorPathMatrix", Test_RDKWM_Impl_ErrorPathMatrix },
     };
