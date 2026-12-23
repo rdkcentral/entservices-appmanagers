@@ -585,6 +585,25 @@ uint32_t Test_RDKWM_Impl_CreateDisplayAndEventVariants()
     return tr.failures;
 }
 
+uint32_t Test_RDKWM_Impl_CloseDisplayValidationAndSuccess()
+{
+    L0Test::TestResult tr;
+
+    auto* impl = CreateImpl();
+    L0Test::RDKWMShim::Reset();
+
+    const auto emptyClientRc = impl->CloseDisplay("");
+    L0Test::ExpectEqU32(tr, emptyClientRc, WPEFramework::Core::ERROR_GENERAL,
+        "CloseDisplay returns ERROR_GENERAL when client is empty");
+
+    const auto successRc = impl->CloseDisplay("org.rdk.test");
+    L0Test::ExpectEqU32(tr, successRc, WPEFramework::Core::ERROR_NONE,
+        "CloseDisplay returns ERROR_NONE for valid client");
+
+    impl->Release();
+    return tr.failures;
+}
+
 uint32_t Test_RDKWM_Impl_InterceptsAndInactivityBranches()
 {
     L0Test::TestResult tr;
