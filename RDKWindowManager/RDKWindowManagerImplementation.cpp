@@ -91,6 +91,7 @@ static std::condition_variable gRequestCV;
 static std::mutex gRequestMutex;
 static std::thread shellThread;
 static std::deque<std::shared_ptr<CreateDisplayRequest>> gCreateDisplayRequests;
+static std::deque<std::shared_ptr<CloseDisplayRequest>> gCloseDisplayRequests;
 static bool gNeedsScreenshot = false;
 static uint8_t* gScreenshotData = nullptr;
 static uint64_t gScreenshotSize = 0;
@@ -119,6 +120,24 @@ CreateDisplayRequest::CreateDisplayRequest(std::string client, std::string displ
 }
 
 CreateDisplayRequest::~CreateDisplayRequest()
+{
+    if (0 != sem_destroy(&mSemaphore))
+    {
+        LOGERR("Failed to destroy semaphore: %s", strerror(errno));
+    }
+}
+
+CloseDisplayRequest::CloseDisplayRequest(std::string client)
+: mClient(std::move(client))
+, mResult(false)
+{
+    if (0 != sem_init(&mSemaphore, 0, 0))
+    {
+        LOGERR("Failed to initialize semaphore: %s", strerror(errno));
+    }
+}
+
+CloseDisplayRequest::~CloseDisplayRequest()
 {
     if (0 != sem_destroy(&mSemaphore))
     {
@@ -256,6 +275,7 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
             gRdkWindowManagerMutex.unlock();
             while (isRunning) {
                 std::vector<std::shared_ptr<CreateDisplayRequest>> pendingRequests;
+                std::vector<std::shared_ptr<CloseDisplayRequest>> pendingCloseRequests;
                 bool needsScreenshot = false;
 
                 // Wait up to one frame interval so idle rendering stays aligned with the configured framerate.
@@ -271,7 +291,7 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
                 {
                     std::unique_lock<std::mutex> lock(gRequestMutex);
                     gRequestCV.wait_for(lock, std::chrono::milliseconds(frameTimeoutMs), [] {
-                        return ((false == gCreateDisplayRequests.empty()) || gNeedsScreenshot || (false == sRunning));
+                        return ((false == gCreateDisplayRequests.empty()) || (false == gCloseDisplayRequests.empty()) || gNeedsScreenshot || (false == sRunning));
                     });
 
                     isRunning = sRunning;
@@ -282,6 +302,15 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
                         if (nullptr != request)
                         {
                             pendingRequests.push_back(request);
+                        }
+                    }
+                    while (false == gCloseDisplayRequests.empty())
+                    {
+                        std::shared_ptr<CloseDisplayRequest> request = gCloseDisplayRequests.front();
+                        gCloseDisplayRequests.pop_front();
+                        if (nullptr != request)
+                        {
+                            pendingCloseRequests.push_back(request);
                         }
                     }
 
@@ -298,6 +327,14 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
                         if (0 != sem_post(&request->mSemaphore))
                         {
                             LOGERR("Failed to release CreateDisplayRequest semaphore during shutdown: %s", strerror(errno));
+                        }
+                    }
+                    for (const auto& request : pendingCloseRequests)
+                    {
+                        request->mResult = false;
+                        if (0 != sem_post(&request->mSemaphore))
+                        {
+                            LOGERR("Failed to release CloseDisplayRequest semaphore during shutdown: %s", strerror(errno));
                         }
                     }
                     break;
@@ -320,7 +357,24 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
                     }
                 }
 
-                // Priority 2: Screenshot
+                // Priority 2: Process closeDisplay requests under gRdkWindowManagerMutex
+                if (!pendingCloseRequests.empty())
+                {
+                    for (const auto& request : pendingCloseRequests)
+                    {
+                        LOGINFO("Shell thread: Processing closeDisplay request for client:%s", request->mClient.c_str());
+                        {
+                            std::lock_guard<std::mutex> lock(gRdkWindowManagerMutex);
+                            request->mResult = CompositorController::kill(request->mClient);
+                        }
+                        if (0 != sem_post(&request->mSemaphore))
+                        {
+                            LOGERR("Failed to release CloseDisplayRequest semaphore: %s", strerror(errno));
+                        }
+                    }
+                }
+
+                // Priority 3: Screenshot
                 if (needsScreenshot)
                 {
                     bool success = false;
@@ -346,7 +400,7 @@ Core::hresult RDKWindowManagerImplementation::Initialize(PluginHost::IShell* ser
                     }
                 }
 
-                // Priority 3: Render - ensures continuous visual updates
+                // Priority 4: Render - ensures continuous visual updates
                 {
                     std::lock_guard<std::mutex> lock(gRenderMutex);
                     RdkWindowManager::draw();
@@ -417,6 +471,7 @@ Core::hresult RDKWindowManagerImplementation::Deinitialize(PluginHost::IShell* s
     {
         std::lock_guard<std::mutex> lock(gRequestMutex);
         gCreateDisplayRequests.clear();
+        gCloseDisplayRequests.clear();
     }
 
     // Clean up any remaining screenshot buffer
@@ -769,26 +824,12 @@ Core::hresult RDKWindowManagerImplementation::CloseDisplay(const string& clientI
         return Core::ERROR_GENERAL;
     }
 
-    Core::hresult status = Core::ERROR_GENERAL;
-    const bool lockAcquired = lockRdkWindowManagerMutex();
-    if (lockAcquired)
+    const bool result = closeDisplay(clientId);
+    if (!result)
     {
-        if (CompositorController::kill(clientId))
-        {
-            status = Core::ERROR_NONE;
-        }
-        else
-        {
-            LOGERR("CloseDisplay failed for clientId=%s", clientId.c_str());
-        }
-        gRdkWindowManagerMutex.unlock();
+        LOGERR("CloseDisplay failed for clientId=%s", clientId.c_str());
     }
-    else
-    {
-        LOGERR("Failed to acquire RDKWindowManager mutex in CloseDisplay");
-    }
-
-    return status;
+    return result ? Core::ERROR_NONE : Core::ERROR_GENERAL;
 }
 
 /***
@@ -1643,6 +1684,30 @@ bool RDKWindowManagerImplementation::createDisplay(const string& client, const s
     }
 
     return ret;
+}
+
+bool RDKWindowManagerImplementation::closeDisplay(const string& client)
+{
+    std::shared_ptr<CloseDisplayRequest> request;
+
+    {
+        std::lock_guard<std::mutex> lock(gRequestMutex);
+        if (!sRunning)
+        {
+            LOGERR("closeDisplay: system is shutting down, request rejected for client: %s", client.c_str());
+            return false;
+        }
+        request = std::make_shared<CloseDisplayRequest>(client);
+        gCloseDisplayRequests.push_back(request);
+    }
+    gRequestCV.notify_one();
+
+    if (-1 == sem_wait(&request->mSemaphore))
+    {
+        LOGERR("CloseDisplayRequest: sem_wait failed: %s", strerror(errno));
+    }
+    LOGINFO("closeDisplay: request processed for client: %s, result: %d", client.c_str(), request->mResult);
+    return request->mResult;
 }
 
 bool RDKWindowManagerImplementation::enableInactivityReporting(const bool enable)
