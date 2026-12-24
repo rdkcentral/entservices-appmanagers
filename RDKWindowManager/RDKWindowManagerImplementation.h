@@ -58,6 +58,16 @@ namespace Plugin {
         std::string mCapabilities;
     };
 
+    struct CloseDisplayRequest
+    {
+        explicit CloseDisplayRequest(std::string client);
+        ~CloseDisplayRequest();
+
+        std::string mClient;
+        sem_t mSemaphore;
+        bool mResult;
+    };
+
     class RDKWindowManagerImplementation : public Exchange::IRDKWindowManager{
     public:
         RDKWindowManagerImplementation();
@@ -170,6 +180,7 @@ namespace Plugin {
                            const bool virtualDisplay = false, const uint32_t virtualWidth = 0, const uint32_t virtualHeight = 0,
                            const uint32_t ownerId = 0, const uint32_t groupId = 0, const bool topmost = false, const bool focus = false,
                            const string& capabilities = string());
+        bool closeDisplay(const string& client);
         bool getClients(JsonArray& clients);
         bool addKeyIntercept(const uint32_t& keyCode, const JsonArray& modifiers, const string& client, const bool& focusOnly , const bool& propagate);
         bool addKeyIntercepts(const string& clientId, const JsonArray& intercepts);
