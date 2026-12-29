@@ -26,6 +26,7 @@ public:
                               bool virtualDisplayEnabled = false, uint32_t virtualWidth = 0, uint32_t virtualHeight = 0,
                               bool topmost = false, bool focus = false, int32_t ownerId = 0, int32_t groupId = 0,
                               const std::string& capabilities = {});
+    static bool kill(const std::string& client);
     static bool addListener(const std::string& client, std::shared_ptr<RdkWindowManagerEventListener> listener);
     static bool removeListener(const std::string& client, std::shared_ptr<RdkWindowManagerEventListener> listener);
     static void setEventListener(std::shared_ptr<RdkWindowManagerEventListener> listener);

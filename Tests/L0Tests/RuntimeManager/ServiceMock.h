@@ -378,6 +378,7 @@ public:
         createDisplayCalls++;
         return _createDisplayReturnCode;
     }
+    WPEFramework::Core::hresult CloseDisplay(const string& /*clientId*/) override { return WPEFramework::Core::ERROR_NONE; }
 
     WPEFramework::Core::hresult GetApps(WPEFramework::Exchange::IRDKWindowManager::IStringIterator*& appsIds) const override { appsIds = nullptr; return WPEFramework::Core::ERROR_NONE; }
     WPEFramework::Core::hresult AddKeyIntercept(const string& /*intercept*/) override { return WPEFramework::Core::ERROR_NONE; }
