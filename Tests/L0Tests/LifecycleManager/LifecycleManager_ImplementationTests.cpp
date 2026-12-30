@@ -71,13 +71,13 @@ public:
     static constexpr EventNames LIFECYCLE_MANAGER_EVENT_APPSTATECHANGED =
         LifecycleManagerImplementation::LIFECYCLE_MANAGER_EVENT_APPSTATECHANGED;
 
-    static std::list<Exchange::ILifecycleManager::INotification*>&
+    static std::list<std::shared_ptr<LifecycleManagerImplementation::AppStateNotificationRegistration>>&
     getNotifications(LifecycleManagerImplementation& impl)
     {
         return impl.mLifecycleManagerNotification;
     }
 
-    static std::list<Exchange::ILifecycleManagerState::INotification*>&
+    static std::list<std::shared_ptr<LifecycleManagerImplementation::LifecycleStateNotificationRegistration>>&
     getStateNotifications(LifecycleManagerImplementation& impl)
     {
         return impl.mLifecycleManagerStateNotification;
