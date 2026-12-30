@@ -33,6 +33,7 @@ find_package(${NAMESPACE}Definitions REQUIRED)
 find_package(${NAMESPACE}Messaging REQUIRED)
 find_package(${NAMESPACE}Core REQUIRED)
 find_package(CompileSettingsDebug CONFIG REQUIRED)
+find_package(${NAMESPACE}Helpers CONFIG REQUIRED)
 
 add_library(${PLUGIN_IMPLEMENTATION} SHARED
     ResourceMonitorImplementation.cpp
@@ -54,7 +55,8 @@ target_link_libraries(${PLUGIN_IMPLEMENTATION}
         ${NAMESPACE}Plugins::${NAMESPACE}Plugins
         ${NAMESPACE}Definitions::${NAMESPACE}Definitions
         ${NAMESPACE}Messaging::${NAMESPACE}Messaging
-        ${NAMESPACE}Core::${NAMESPACE}Core)
+        ${NAMESPACE}Core::${NAMESPACE}Core
+        ${NAMESPACE}::${NAMESPACE}Helpers)
 
 add_library(${MODULE_NAME} SHARED
     ResourceMonitor.cpp
@@ -76,7 +78,8 @@ target_link_libraries(${MODULE_NAME}
         ${NAMESPACE}Plugins::${NAMESPACE}Plugins
         ${NAMESPACE}Definitions::${NAMESPACE}Definitions
         ${NAMESPACE}Messaging::${NAMESPACE}Messaging
-        ${NAMESPACE}Core::${NAMESPACE}Core)
+        ${NAMESPACE}Core::${NAMESPACE}Core
+        ${NAMESPACE}::${NAMESPACE}Helpers)
 
 install(TARGETS ${MODULE_NAME} ${PLUGIN_IMPLEMENTATION}
     DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/${STORAGE_DIRECTORY}/plugins)

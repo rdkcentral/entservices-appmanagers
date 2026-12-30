@@ -19,6 +19,7 @@ set(HELPERS_LIBRARY_NAME AppManagersHelpers)
 
 find_package(${NAMESPACE}Plugins REQUIRED)
 find_package(${NAMESPACE}Definitions REQUIRED)
+find_package(${NAMESPACE}Helpers CONFIG REQUIRED)
 
 add_library(${HELPERS_LIBRARY_NAME} SHARED
     RuntimeConfigPayload.cpp
@@ -34,7 +35,8 @@ target_include_directories(${HELPERS_LIBRARY_NAME}
 target_link_libraries(${HELPERS_LIBRARY_NAME}
     PUBLIC
         ${NAMESPACE}Plugins::${NAMESPACE}Plugins
-        ${NAMESPACE}Definitions::${NAMESPACE}Definitions)
+        ${NAMESPACE}Definitions::${NAMESPACE}Definitions
+        ${NAMESPACE}::${NAMESPACE}Helpers)
 
 target_compile_definitions(${HELPERS_LIBRARY_NAME}
     PRIVATE MODULE_NAME=AppManagersHelpers)

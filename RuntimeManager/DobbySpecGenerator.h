@@ -19,6 +19,8 @@
 
 #pragma once
 
+#include "Module.h"
+
 // using jsoncpp instead of Thunders code::json, because of slash escaping.
 // In core::json "/path" will be serialized to either "\/path" (normal case) 
 // or just path (without quotation, if quotation disabled using path.SetQuoted(false))

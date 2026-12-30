@@ -8,6 +8,7 @@
 #ifndef CONTAINERUTILS_H
 #define CONTAINERUTILS_H
 
+#include "../Module.h"
 #include <functional>
 #include "tracing/Logging.h"
 #include "UtilsLogging.h"

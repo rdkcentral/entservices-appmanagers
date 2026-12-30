@@ -18,6 +18,8 @@
 */
 
 #pragma once
+
+#include "Module.h"
 #include <interfaces/IRDKWindowManager.h>
 #include <map>
 #include <plugins/plugins.h>
