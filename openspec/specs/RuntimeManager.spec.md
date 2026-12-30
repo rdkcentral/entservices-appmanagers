@@ -137,6 +137,7 @@ Wake:
 - Each container runs with a resolved user/group ID via UserIdManager
 - Network isolation enforced via Gateway/NetFilter and NetFilterLock
 - Container capabilities and mounts are defined in the OCI spec and cannot be changed at runtime
+- Dobby-spec generation adds a `/tmp/rtrouted` (Telemetry 2.0 broker) bind mount for apps declaring `telemetry2.0`, independent of VPU state, and skips this additional mount with a warning if its host source is absent. Existing platform-config, vendor and explicitly requested mounts remain unchanged.
 
 ## Versioning & Compatibility
 - **API Version**: 1.0.0

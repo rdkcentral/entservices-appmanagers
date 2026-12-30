@@ -73,7 +73,9 @@ namespace Plugin
                                       const RuntimeConfiguration& runtimeConfig,
                                       const std::vector<std::pair<std::string, std::string>>& capabilities,
                                       PluginHost::IShell* service) const;
-            Json::Value createMounts(const ApplicationConfiguration& config, const RuntimeConfiguration& runtimeConfig) const;
+            Json::Value createMounts(const ApplicationConfiguration& config,
+                                     const RuntimeConfiguration& runtimeConfig,
+                                     const std::vector<std::pair<std::string, std::string>>& capabilities) const;
             Json::Value createRdkPlugins(const ApplicationConfiguration& config,
                                          const RuntimeConfiguration& runtimeConfig,
                                          const std::vector<std::pair<std::string, std::string>>& capabilities) const;

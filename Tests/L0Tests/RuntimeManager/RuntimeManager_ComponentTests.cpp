@@ -2028,6 +2028,7 @@ uint32_t Test_DobbySpecGenerator_ResourceManagerMount()
     }
 #else
     std::cerr << "NOTE: YAML fixture support is disabled, skipping resource-manager mount test" << std::endl;
+
     return tr.failures;
 #endif
 
@@ -2229,6 +2230,84 @@ uint32_t Test_DobbySpecGenerator_GetVpuEnabledReturnsFalseForSystemApp()
     // VPU for SYSTEM app is false → spec should have "vpu":{"enable":false}
     L0Test::ExpectTrue(tr, spec.find("\"vpu\"") != std::string::npos,
                        "Generated spec has vpu section for SYSTEM app");
+
+    return tr.failures;
+}
+
+/* Test_DobbySpecGenerator_Telemetry2CapabilityAddsRtroutedMount
+ *
+ * Verifies the telemetry2.0 capability bind-mounts /tmp/rtrouted (writable,
+ * nosuid/nodev/noexec) for a SYSTEM app with VPU disabled, skips it when the
+ * socket is absent, and never adds it without the capability.
+ */
+uint32_t Test_DobbySpecGenerator_Telemetry2CapabilityAddsRtroutedMount()
+{
+    L0Test::TestResult tr;
+    const std::string rtroutedPath = "/tmp/rtrouted";
+
+    WPEFramework::Plugin::DobbySpecGenerator gen(GetAIConfigurationFixture());
+    auto appCfg = MakeValidAppConfig();
+    appCfg.mWesterosSocketPath.clear();
+
+    auto GenerateSpec = [&](const std::string& capabilities, Json::Value& root) -> bool {
+        auto rtCfg = MakeValidRuntimeConfiguration();
+        rtCfg.appType = "SYSTEM";
+        rtCfg.capabilities = capabilities;
+        std::string spec;
+        if (!gen.generate(appCfg, rtCfg, spec))
+            return false;
+        Json::CharReaderBuilder builder;
+        std::istringstream stream(spec);
+        std::string errors;
+        return Json::parseFromStream(builder, stream, &root, &errors);
+    };
+    auto FindRtroutedMount = [&](const Json::Value& root) -> const Json::Value* {
+        for (const auto& mount : root["mounts"])
+        {
+            if (rtroutedPath == mount["destination"].asString())
+                return &mount;
+        }
+        return nullptr;
+    };
+
+    const bool preExisting = (0 == access(rtroutedPath.c_str(), F_OK));
+    if (!preExisting)
+    {
+        std::ofstream placeholder(rtroutedPath);
+    }
+
+    {
+        Json::Value root;
+        L0Test::ExpectTrue(tr, GenerateSpec("dial-app,Telemetry2.0", root), "generate() succeeds with telemetry2.0");
+        L0Test::ExpectTrue(tr, !root["vpu"]["enable"].asBool(), "SYSTEM app keeps VPU disabled");
+        const Json::Value* mount = FindRtroutedMount(root);
+        L0Test::ExpectTrue(tr, nullptr != mount, "telemetry2.0 adds /tmp/rtrouted mount");
+        if (nullptr != mount)
+        {
+            std::set<std::string> options;
+            for (const auto& option : (*mount)["options"])
+                options.insert(option.asString());
+            L0Test::ExpectTrue(tr, rtroutedPath == (*mount)["source"].asString(), "rtrouted mount source is /tmp/rtrouted");
+            L0Test::ExpectTrue(tr, "bind" == (*mount)["type"].asString(), "rtrouted mount is a bind mount");
+            L0Test::ExpectTrue(tr, options.count("bind") && options.count("nosuid") && options.count("nodev") && options.count("noexec"),
+                               "rtrouted mount has bind,nosuid,nodev,noexec");
+            L0Test::ExpectTrue(tr, 0 == options.count("ro"), "rtrouted mount is writable");
+        }
+    }
+
+    {
+        Json::Value root;
+        L0Test::ExpectTrue(tr, GenerateSpec("dial-app", root), "generate() succeeds without telemetry2.0");
+        L0Test::ExpectTrue(tr, nullptr == FindRtroutedMount(root), "No rtrouted mount without telemetry2.0");
+    }
+
+    if (!preExisting)
+    {
+        std::remove(rtroutedPath.c_str());
+        Json::Value root;
+        L0Test::ExpectTrue(tr, GenerateSpec("telemetry2.0", root), "generate() succeeds when rtrouted is missing");
+        L0Test::ExpectTrue(tr, nullptr == FindRtroutedMount(root), "Missing rtrouted socket is skipped");
+    }
 
     return tr.failures;
 }
