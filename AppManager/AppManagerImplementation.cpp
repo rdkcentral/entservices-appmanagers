@@ -1707,6 +1707,7 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
     time_t launchStartTime = appManagerTelemetryReporting.getCurrentTimestampMs();
     LOGINFO("appId=%s intentSize=%zu launchArgsSize=%zu", appId.c_str(), intent.size(), launchArgs.size());
     bool installed = false;
+    Core::hresult dependencyStatus = Core::ERROR_NONE;
     PackageInfo packageData;
     mAdminLock.Lock();
     AppInfo existingAppInfo;
@@ -1737,6 +1738,24 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
         if (result == Core::ERROR_NONE)
         {
             checkInstallDetails(appId, installed, packageData.version, packageList);
+            if (installed && !packageData.version.empty()) {
+                std::vector<Exchange::IPackageInstaller::Package> dependencies;
+                dependencyStatus = mPackageManagerInstallerObject->GetPackagesRequired(appId, dependencies);
+                if (Core::ERROR_NONE != dependencyStatus) {
+                    LOGERR("Failed to query dependencies for app %s:%s: status=%d",
+                        appId.c_str(), packageData.version.c_str(), dependencyStatus);
+                } else {
+                    for (const auto& dependency : dependencies) {
+                        if (dependency.packageId.empty() || dependency.version.empty() ||
+                            (Exchange::IPackageInstaller::InstallState::INSTALLED != dependency.state)) {
+                            LOGERR("Required package %s:%s for app %s is invalid or not installed",
+                                dependency.packageId.c_str(), dependency.version.c_str(), appId.c_str());
+                            dependencyStatus = Core::ERROR_GENERAL;
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1758,6 +1777,10 @@ Core::hresult AppManagerImplementation::LaunchApp(const string& appId , const st
     }
     else if (packageData.version.empty()) {
         LOGERR("Installed package version is empty for app %s.", appId.c_str());
+        reportLaunchError(Exchange::IAppManager::APP_ERROR_UNKNOWN);
+        status = Core::ERROR_GENERAL;
+    }
+    else if (Core::ERROR_NONE != dependencyStatus) {
         reportLaunchError(Exchange::IAppManager::APP_ERROR_UNKNOWN);
         status = Core::ERROR_GENERAL;
     }

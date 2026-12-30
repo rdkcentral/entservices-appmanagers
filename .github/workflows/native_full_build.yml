@@ -7,7 +7,7 @@ on:
     branches: [ main, 'sprint/**', 'release/**', topic/RDK*, develop ]
 
 env:
-  INTERFACES_REF: "2d88856b513caf9a1bfdbe222e6f023b8f504d9d"
+  INTERFACES_REF: "b0f62e3b050f57039e17a6dcf9d10cbd6f657f88"
 
 jobs:
   build-entservices-on-pr:
