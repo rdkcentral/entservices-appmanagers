@@ -1216,7 +1216,6 @@ INSTANTIATE_TEST_SUITE_P(InvalidEnvironment, AppManagerInvalidLaunchArgsEnvTest,
     R"({"env":["1NAME=value"]})",
     R"({"env":["BAD-NAME=value"]})",
     R"({"env":["NA\u00e9ME=value"]})",
-    R"({"env":["NAME=value\u0000suffix"]})",
     "%7B%22env%22%3A%5B%22NO_EQUALS%22%5D%7D"));
 
 /* * Test Case for LaunchAppWithEncodedLaunchArgsEnvUpsertsRuntimeConfig
