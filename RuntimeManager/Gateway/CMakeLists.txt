@@ -4,6 +4,7 @@
 # Gateway needs WPEFramework dependencies
 find_package(${NAMESPACE}Plugins REQUIRED)
 find_package(CompileSettingsDebug CONFIG REQUIRED)
+find_package(${NAMESPACE}Helpers CONFIG REQUIRED)
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../helpers)
 
@@ -70,7 +71,8 @@ set_target_properties(Gateway PROPERTIES
 # Link WPEFramework dependencies
 target_link_libraries(Gateway PUBLIC
     CompileSettingsDebug::CompileSettingsDebug
-    ${NAMESPACE}Plugins::${NAMESPACE}Plugins)
+    ${NAMESPACE}Plugins::${NAMESPACE}Plugins
+    ${NAMESPACE}::${NAMESPACE}Helpers)
 
 # Link iptables libraries if found
 if(LIBIPTC_FOUND AND LIBIP4TC_FOUND)

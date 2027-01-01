@@ -58,6 +58,7 @@ option(AIMANAGERS_TELEMETRY_METRICS_SUPPORT "AIMANAGERS_TELEMETRY_METRICS_SUPPOR
 find_package(${NAMESPACE}Plugins REQUIRED)
 find_package(${NAMESPACE}Definitions REQUIRED)
 find_package( Curl REQUIRED)
+find_package(${NAMESPACE}Helpers CONFIG REQUIRED)
 if (CURL_FOUND)
     message("Yay, found curl inc=${CURL_INCLUDE_DIRS} lib=${CURL_LIBRARY}")
 endif()
@@ -93,6 +94,7 @@ target_link_libraries(${MODULE_NAME} PRIVATE
     ${NAMESPACE}Definitions::${NAMESPACE}Definitions
     ${NAMESPACE}Plugins::${NAMESPACE}Plugins
     ${CURL_LIBRARY}
+    ${NAMESPACE}::${NAMESPACE}Helpers
     )
 
 if (NOT USE_LIBPACKAGE_MOCK)

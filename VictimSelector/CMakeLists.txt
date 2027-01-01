@@ -9,6 +9,7 @@ set(PLUGIN_VICTIM_SELECTOR_STARTUPORDER "" CACHE STRING "Automatically start Vic
 find_package(${NAMESPACE}Plugins REQUIRED)
 find_package(${NAMESPACE}Definitions REQUIRED)
 find_package(CompileSettingsDebug CONFIG REQUIRED)
+find_package(${NAMESPACE}Helpers CONFIG REQUIRED)
 
 add_library(${PLUGIN_IMPLEMENTATION} SHARED
     VictimSelectorImplementation.cpp
@@ -21,7 +22,8 @@ target_link_libraries(${PLUGIN_IMPLEMENTATION} PRIVATE
     CompileSettingsDebug::CompileSettingsDebug
     AppManagersHelpers
     ${NAMESPACE}Plugins::${NAMESPACE}Plugins
-    ${NAMESPACE}Definitions::${NAMESPACE}Definitions)
+    ${NAMESPACE}Definitions::${NAMESPACE}Definitions
+    ${NAMESPACE}::${NAMESPACE}Helpers)
 
 add_library(${MODULE_NAME} SHARED
     VictimSelector.cpp
@@ -34,7 +36,8 @@ target_link_libraries(${MODULE_NAME} PRIVATE
     CompileSettingsDebug::CompileSettingsDebug
     ${NAMESPACE}Plugins::${NAMESPACE}Plugins
     ${NAMESPACE}Definitions::${NAMESPACE}Definitions
-    ${PLUGIN_IMPLEMENTATION})
+    ${PLUGIN_IMPLEMENTATION}
+    ${NAMESPACE}::${NAMESPACE}Helpers)
 
 install(TARGETS ${MODULE_NAME} ${PLUGIN_IMPLEMENTATION}
     DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/${STORAGE_DIRECTORY}/plugins)

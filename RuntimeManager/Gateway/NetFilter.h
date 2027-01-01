@@ -8,6 +8,7 @@
 #ifndef NETFILTER_H
 #define NETFILTER_H
 
+#include "../Module.h"
 #include "NetFilterLock.h"
 
 #include <string>

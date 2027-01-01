@@ -8,6 +8,7 @@
 #ifndef NETFILTERLOCK_H
 #define NETFILTERLOCK_H
 
+#include "../Module.h"
 #include <mutex>
 #include <chrono>
 #include "UtilsLogging.h"

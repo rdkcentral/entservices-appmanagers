@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "Module.h"
 #include <json/json.h>
 #include <vector>
 #include <string>

@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "Module.h"
 #include <interfaces/IOCIContainer.h>
 #include <plugins/plugins.h>
 #include "IEventHandler.h"

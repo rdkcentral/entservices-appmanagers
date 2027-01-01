@@ -8,6 +8,7 @@
 #ifndef WEBINSPECTOR_H
 #define WEBINSPECTOR_H
 
+#include "../Module.h"
 #include "Debugger.h"
 #include <string>
 #include <memory>

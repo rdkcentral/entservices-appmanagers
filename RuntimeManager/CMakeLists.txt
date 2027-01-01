@@ -53,6 +53,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 find_package(${NAMESPACE}Plugins REQUIRED)
 find_package(${NAMESPACE}Definitions REQUIRED)
 find_package(CompileSettingsDebug CONFIG REQUIRED)
+find_package(${NAMESPACE}Helpers CONFIG REQUIRED)
 
 if(ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG OR ENTOS_RALF_SUPPORT)
     find_package(yaml-cpp CONFIG REQUIRED)
@@ -83,7 +84,8 @@ target_link_libraries(${MODULE_NAME}
         CompileSettingsDebug::CompileSettingsDebug
         AppManagersHelpers
         ${NAMESPACE}Plugins::${NAMESPACE}Plugins
-        ${NAMESPACE}Definitions::${NAMESPACE}Definitions)
+        ${NAMESPACE}Definitions::${NAMESPACE}Definitions
+        ${NAMESPACE}::${NAMESPACE}Helpers)
 
 install(TARGETS ${MODULE_NAME}
     DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/${STORAGE_DIRECTORY}/plugins)
@@ -223,7 +225,8 @@ endif()
 target_link_libraries(${PLUGIN_IMPLEMENTATION} PRIVATE
     AppManagersHelpers
     CompileSettingsDebug::CompileSettingsDebug ${NAMESPACE}Plugins::${NAMESPACE}Plugins
-    ${PLUGIN_RUNTIME_MANAGER_EXTRA_LIBRARIES})
+    ${PLUGIN_RUNTIME_MANAGER_EXTRA_LIBRARIES}
+    ${NAMESPACE}::${NAMESPACE}Helpers)
 
 if(ENABLE_RDKAPPMANAGERS_RUNTIMECONFIG OR ENTOS_RALF_SUPPORT)
     target_link_libraries(${PLUGIN_IMPLEMENTATION} PRIVATE yaml-cpp)
